@@ -1,0 +1,168 @@
+/**
+ * 渲染进程能向主进程发起的全部调用，以及主进程推给渲染进程的事件。
+ * 渲染进程运行在沙箱里，没有任何 Node 能力；碰磁盘、碰密钥的事都在主进程做。
+ */
+
+import type {
+  ArticleFull,
+  ArticleHistory,
+  ArticlePatch,
+  BootState,
+  Category,
+  Change,
+  DocJson,
+  IpcResult,
+  OpenResult,
+  Prefs,
+  RecentFile,
+  SaveResult,
+  SearchRequest,
+  SearchResponse,
+  SessionInfo,
+  SessionState,
+  Tag,
+} from './types';
+
+export interface InvokeApi {
+  // ---- 应用 ----
+  boot(): BootState;
+  setPrefs(patch: Partial<Prefs>): Prefs;
+  removeRecent(path: string): RecentFile[];
+  /** 把渲染进程里发生的错误记到本机日志（只记堆栈，不记内容）。 */
+  reportError(info: { source: string; name: string; stack: string }): void;
+  /** 原生确认框。返回被点中的按钮下标。 */
+  confirm(opts: ConfirmOptions): number;
+
+  // ---- 文件 ----
+  /** 弹出“新建文件”保存对话框；选定路径后由主进程发 request-create 事件。 */
+  startNewFile(): void;
+  /** 弹出“打开文件”对话框；选定路径后由主进程发 request-open 事件。 */
+  startOpenFile(path?: string): void;
+  createFile(path: string, password: string): OpenResult;
+  openFile(path: string, password: string): OpenResult;
+  /** 用户关掉了这个路径的密码框（没有打开 / 新建成）：这个窗口又空出来了。 */
+  releaseOffer(kind: 'open' | 'create', path: string): void;
+  /** 保存。遇到需要确认的情况（文件被外部改动等）由主进程弹框询问；用户取消时抛 CANCELLED。 */
+  save(): SaveResult;
+  saveAs(): SaveResult | null;
+  /** 关闭当前文件（有未保存改动时会询问）。返回是否真的关闭了。 */
+  closeFile(): boolean;
+  /** 丢弃全部未保存的改动。 */
+  revert(): SessionState;
+  changePassword(oldPassword: string, newPassword: string): void;
+  /** skipped：恢复数据里有几篇文章没能恢复（它们的正文不在恢复数据里，文件里也没有）。 */
+  applyRecovery(): { state: SessionState; skipped: number };
+  discardRecovery(): void;
+  showInFolder(): void;
+  showBackups(): void;
+
+  // ---- 文章 ----
+  createArticle(input: { categoryId: string; inherent?: string; title?: string; doc?: DocJson; tagIds?: string[] }): Change;
+  getArticle(id: string): ArticleFull;
+  updateArticle(id: string, input: { title?: string; doc?: DocJson }): Change;
+  setArticleMeta(id: string, patch: ArticlePatch): Change;
+  trashArticles(ids: string[]): Change;
+  restoreArticles(ids: string[]): Change;
+  purgeArticles(ids: string[]): Change;
+  /**
+   * 如果这篇文章仍是“空白草稿”（新建之后什么都没写、什么都没改），就把它清掉。
+   * 是不是空白由主进程按它手里的内容判断；不是的话什么都不做。
+   */
+  discardBlankDraft(id: string): Change;
+  getHistory(id: string): ArticleHistory;
+  getVersion(id: string, t: number): { title: string; doc: DocJson };
+
+  // ---- 类别与标签 ----
+  addCategory(name: string): Change & { created: Category };
+  renameCategory(id: string, name: string): Change;
+  deleteCategory(id: string, reassignTo?: string): Change;
+  reorderCategories(ids: string[]): Change;
+  addTag(name: string): Change & { created: Tag };
+  renameTag(id: string, name: string): Change;
+  deleteTag(id: string): Change;
+  reorderTags(ids: string[]): Change;
+
+  // ---- 检索 ----
+  search(req: SearchRequest): SearchResponse;
+}
+
+export type InvokeMethod = keyof InvokeApi;
+
+export interface ConfirmOptions {
+  message: string;
+  detail?: string;
+  buttons: string[];
+  /** 默认按钮下标。 */
+  defaultId?: number;
+  /**
+   * 按 Esc、或者询问框不是被用户点掉的（退出时被系统收走）时，等同于点哪个按钮。
+   * 必须指明，而且得是那个“什么都不做”的按钮：被收走的询问绝不能算成同意。
+   */
+  cancelId: number;
+  type?: 'none' | 'info' | 'warning' | 'question' | 'error';
+}
+
+/** 菜单/快捷键触发、需要渲染进程执行的命令。 */
+export type Command =
+  | 'save'
+  | 'saveAs'
+  | 'closeFile'
+  | 'changePassword'
+  | 'revert'
+  | 'newArticle'
+  | 'trashArticle'
+  | 'showHistory'
+  | 'manage'
+  | 'undo'
+  | 'redo'
+  | 'find'
+  | 'searchAll'
+  | 'bold'
+  | 'italic'
+  | 'underline'
+  | 'strike'
+  | 'bulletList'
+  | 'orderedList'
+  | 'clearFormat'
+  | 'zoomIn'
+  | 'zoomOut'
+  | 'zoomReset'
+  | 'about'
+  | 'help';
+
+export interface EventMap {
+  command: Command;
+  /** 请显示“输入密码以打开”对话框。 */
+  'request-open': string;
+  /** 请显示“为新文件设置密码”对话框。 */
+  'request-create': string;
+  /** 文件名、脏标记等变化。 */
+  'session-info': SessionInfo;
+  /** 主进程要求把编辑器里还没同步的内容立刻送过来；处理完须调用 flushDone(token, unsynced)。 */
+  flush: number;
+  /** 当前文件已关闭，回到欢迎页。 */
+  'session-closed': null;
+  /** 后台写恢复数据失败等不打断用户的提示。 */
+  notice: { level: 'warn' | 'info'; message: string };
+}
+
+export type EventName = keyof EventMap;
+
+/** preload 暴露给页面的全部能力（window.journalPad）。 */
+export interface Bridge {
+  invoke(method: string, args: unknown[]): Promise<IpcResult<unknown>>;
+  on<K extends EventName>(event: K, listener: (payload: EventMap[K]) => void): () => void;
+  /** unsynced：界面手里还有没能交给主进程的修改（同步一直失败）。 */
+  flushDone(token: number, unsynced: boolean): void;
+}
+
+export const IPC_INVOKE = 'jp:invoke';
+export const IPC_EVENT = 'jp:event';
+export const IPC_FLUSH_DONE = 'jp:flush-done';
+
+export type Promisified<T> = {
+  [K in keyof T]: T[K] extends (...args: infer A) => infer R ? (...args: A) => Promise<R> : never;
+};
+
+/** 渲染进程里使用的、带类型的 API 形态。 */
+export type RendererApi = Promisified<InvokeApi>;

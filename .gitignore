@@ -1,0 +1,13 @@
+node_modules/
+out/
+dist/
+.toolchain/
+test-results/
+test-shots/
+playwright-report/
+*.log
+.DS_Store
+*.jp
+*.jp.bak
+# 代码审查时写的复现测试：写死了本机路径，只留在本地
+.review-repros/

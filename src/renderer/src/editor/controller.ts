@@ -1,0 +1,829 @@
+/**
+ * EditorController：整个窗口只有一个编辑器实例，这里负责
+ *   - 在文章之间切换（每篇文章各自保留光标位置和完整的撤销历史）；
+ *   - 把编辑内容及时同步给主进程（主进程那份才是“会被保存/会被恢复”的那份）；
+ *   - 给工具栏、状态栏提供当前格式、字数等状态。
+ *
+ * 不变式：屏幕上看到的文档 == 主进程里这篇文章的内容（最多滞后一次同步的间隔）。
+ */
+
+import { Editor } from '@tiptap/core';
+import { closeHistory, redoDepth, undoDepth } from '@tiptap/pm/history';
+import type { Node as PMNode, Schema } from '@tiptap/pm/model';
+import { EditorState, type Transaction } from '@tiptap/pm/state';
+import { type Mappable, Step, StepMap, StepResult } from '@tiptap/pm/transform';
+import type { SearchOptions } from '../../../shared/search';
+import { countText, docToLines, EMPTY_DOC, LEAF_PLACEHOLDER } from '../../../shared/text';
+import type { ArticleMeta, Change, DocJson } from '../../../shared/types';
+import { api, errorCode, errorMessage, reportError } from '../api';
+import { createExtensions, normalizePt, sanitizeFontFamily } from './extensions';
+import { clearFind, getFindState, replaceActive, replaceAll, selectActiveMatch, setFind, stepFind, stripFind } from './find';
+
+export type Align = 'left' | 'center' | 'right' | 'justify';
+export type ToggleCommand = 'bold' | 'italic' | 'underline' | 'strike' | 'bulletList' | 'orderedList';
+
+export interface EditorSnapshot {
+  articleId: string | null;
+  editable: boolean;
+  /** 文章含有当前版本不认识的内容，为避免损坏已按只读打开。 */
+  degraded: boolean;
+  focused: boolean;
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  strike: boolean;
+  bulletList: boolean;
+  orderedList: boolean;
+  align: Align | null;
+  /** null = 默认字体；'mixed' = 选区内不一致。 */
+  fontFamily: string | null | 'mixed';
+  fontSize: number | null | 'mixed';
+  canUndo: boolean;
+  canRedo: boolean;
+  /** 这篇文章有修改没能交给主进程（同步失败）：内容目前只在这个窗口里。 */
+  syncFailed: boolean;
+  /** 所有有修改没能交给主进程的文章（不只是屏幕上这一篇）。内容不变时是同一个数组对象。 */
+  unsynced: readonly string[];
+  words: number;
+  chars: number;
+  /** 选区内的字数（没有选区时为 0）。 */
+  selWords: number;
+  selChars: number;
+  findQuery: string;
+  findCount: number;
+  findActive: number;
+}
+
+const SYNC_DELAY_MS = 350;
+const SYNC_MAX_WAIT_MS = 1200;
+const STASH_LIMIT = 120;
+
+/**
+ * “标题从 prev 换成了 title”这件事，作为正文撤销历史里的一步。
+ *
+ * 标题不在文档里（它是标题框里的一行字），可“恢复历史版本”要把正文和标题一起换掉，撤销这一步时两样得一起回来。
+ * 做法是让这次替换的事务多带一个这样的步骤：它不改文档，但撤销历史会像对待别的步骤一样记住它、
+ * 在撤销 / 重做时把它的反向步骤放进事务里——我们看到事务里有它，就把标题换过去（见 followTitle）。
+ * 这样“是哪一步”由撤销历史自己说了算，不用靠比对正文去猜；切到别的文章再回来（撤销历史跟着编辑状态一起暂存）也照样有效。
+ */
+class TitleStep extends Step {
+  constructor(
+    readonly title: string,
+    readonly prev: string,
+  ) {
+    super();
+  }
+  apply(doc: PMNode): StepResult {
+    return StepResult.ok(doc);
+  }
+  invert(): Step {
+    return new TitleStep(this.prev, this.title);
+  }
+  map(_mapping: Mappable): Step {
+    return this;
+  }
+  override getMap(): StepMap {
+    return StepMap.empty;
+  }
+  /** 只存在于本机的撤销历史里，不参与序列化；万一被谁序列化了，也不把标题带出去。 */
+  toJSON(): { stepType: string } {
+    return { stepType: 'journalPadTitle' };
+  }
+}
+
+interface StashEntry {
+  state: EditorState;
+  scrollTop: number;
+}
+
+/** 一篇文章里没能同步给主进程的部分。 */
+interface Unsynced {
+  doc: boolean;
+  title?: string;
+}
+
+type ChangeSink = (change: Change) => void;
+type ErrorSink = (message: string) => void;
+
+// ---------------------------------------------------------------------------
+// 把 JSON 变成文档节点；遇到不认识的内容时尽量保住文字
+// ---------------------------------------------------------------------------
+
+function sanitizeJson(schema: Schema, node: DocJson): DocJson[] {
+  const type = schema.nodes[node.type];
+  const children = Array.isArray(node.content) ? node.content.flatMap((c) => sanitizeJson(schema, c)) : undefined;
+  if (!type) {
+    // 不认识的节点：行内的丢掉，块级的把其中的文字保留为普通段落。
+    if (!children) return [];
+    return children;
+  }
+  const out: DocJson = { type: node.type };
+  if (node.attrs) out.attrs = node.attrs;
+  if (typeof node.text === 'string') out.text = node.text;
+  if (children) out.content = children;
+  if (Array.isArray(node.marks)) {
+    const marks = node.marks.filter((m) => m && schema.marks[m.type]);
+    if (marks.length) out.marks = marks;
+  }
+  return [out];
+}
+
+export function buildDoc(schema: Schema, json: DocJson): { node: PMNode; exact: boolean } {
+  try {
+    const node = schema.nodeFromJSON(json);
+    node.check();
+    return { node, exact: true };
+  } catch {
+    /* 继续尝试修复 */
+  }
+  try {
+    const cleaned = sanitizeJson(schema, json)[0];
+    if (cleaned) {
+      const node = schema.nodeFromJSON(cleaned);
+      node.check();
+      return { node, exact: false };
+    }
+  } catch {
+    /* 继续 */
+  }
+  const lines = docToLines(json);
+  const paragraphs = (lines.length ? lines : ['']).map((line) => {
+    const text = line.split('\n').join(' ');
+    return schema.node('paragraph', null, text ? [schema.text(text)] : []);
+  });
+  return { node: schema.node('doc', null, paragraphs), exact: false };
+}
+
+// ---------------------------------------------------------------------------
+
+export class EditorController {
+  /** 编辑器挂在这个元素里；界面组件把它插入到页面合适的位置。 */
+  readonly host: HTMLDivElement;
+  readonly editor: Editor;
+
+  private currentId: string | null = null;
+  private degraded = false;
+  private openToken = 0;
+  /** 当前文章的标题：用户看到的最新值（可能还没同步过去）。 */
+  private titleNow = '';
+
+  private readonly stash = new Map<string, StashEntry>();
+  /**
+   * 同步失败的文章：它们最新的内容只在界面这边（编辑器里，或者暂存的状态里）。
+   * 这些内容不能丢，也不能被主进程那份旧的悄悄盖掉；保存和关闭之前要让用户知道。
+   */
+  private readonly unsynced = new Map<string, Unsynced>();
+  private scroller: HTMLElement | null = null;
+
+  private pendingDoc = false;
+  private pendingTitle: string | null = null;
+  private syncTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingSince = 0;
+  private inflight: Promise<void> = Promise.resolve();
+  /** 已经不存在的文章（被永久删除、被清掉的空白草稿）：迟到的同步结果与它们无关了。 */
+  private readonly forgotten = new Set<string>();
+  private unsyncedIdsCache: readonly string[] = [];
+  private onTitle: (title: string) => void = () => undefined;
+  /** 每次整体重置加一：重置之前发出去的同步，结果回来时已经不作数。 */
+  private epoch = 0;
+
+  private readonly listeners = new Set<() => void>();
+  private snapshot: EditorSnapshot;
+  private emitScheduled = false;
+  private statsDoc: PMNode | null = null;
+  private stats = { words: 0, chars: 0 };
+
+  private onChange: ChangeSink = () => undefined;
+  private onError: ErrorSink = () => undefined;
+
+  constructor() {
+    this.host = document.createElement('div');
+    this.host.className = 'jp-editor-host';
+    this.editor = new Editor({
+      element: this.host,
+      extensions: createExtensions(),
+      content: EMPTY_DOC,
+      editable: false,
+      injectCSS: false,
+      // 只保留“行首输入 - 或 1. 自动变成列表”这类规则；不把 *星号* 之类自动变成格式。
+      enableInputRules: ['bulletList', 'orderedList'],
+      enablePasteRules: false,
+      editorProps: {
+        attributes: { class: 'jp-doc', spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off' },
+      },
+    });
+    this.editor.on('update', () => this.markDocPending());
+    this.editor.on('transaction', ({ transaction }) => {
+      this.followTitle(transaction);
+      this.scheduleEmit();
+    });
+    this.editor.on('focus', () => this.scheduleEmit());
+    this.editor.on('blur', () => {
+      this.scheduleEmit();
+      void this.flush();
+    });
+    this.snapshot = this.computeSnapshot();
+  }
+
+  /** 由应用层注入：同步结果交给谁、出错了告诉谁。 */
+  /** onTitle：标题被程序改了（撤销 / 重做“恢复历史版本”那一步），界面上的标题框要跟着变。 */
+  connect(onChange: ChangeSink, onError: ErrorSink, onTitle?: (title: string) => void): void {
+    this.onChange = onChange;
+    this.onError = onError;
+    if (onTitle) this.onTitle = onTitle;
+  }
+
+  setScroller(el: HTMLElement | null): void {
+    this.scroller = el;
+  }
+
+  get articleId(): string | null {
+    return this.currentId;
+  }
+
+  // ---- 状态订阅 -------------------------------------------------------------
+
+  subscribe = (fn: () => void): (() => void) => {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  };
+
+  getSnapshot = (): EditorSnapshot => this.snapshot;
+
+  private scheduleEmit(): void {
+    if (this.emitScheduled) return;
+    this.emitScheduled = true;
+    queueMicrotask(() => {
+      this.emitScheduled = false;
+      this.emitNow();
+    });
+  }
+
+  private emitNow(): void {
+    this.snapshot = this.computeSnapshot();
+    for (const fn of [...this.listeners]) fn();
+  }
+
+  private computeSnapshot(): EditorSnapshot {
+    const editor = this.editor;
+    const state = editor.state;
+    const { selection, doc } = state;
+
+    if (this.statsDoc !== doc) {
+      const text = doc.textBetween(0, doc.content.size, '\n', LEAF_PLACEHOLDER);
+      const s = countText(text);
+      this.stats = { words: s.words, chars: s.chars };
+      this.statsDoc = doc;
+    }
+    let selWords = 0;
+    let selChars = 0;
+    if (!selection.empty) {
+      const s = countText(doc.textBetween(selection.from, selection.to, '\n', LEAF_PLACEHOLDER));
+      selWords = s.words;
+      selChars = s.chars;
+    }
+
+    // 选区内的字体、字号是否一致
+    const styleType = state.schema.marks.textStyle;
+    let fontFamily: EditorSnapshot['fontFamily'] = null;
+    let fontSize: EditorSnapshot['fontSize'] = null;
+    if (styleType) {
+      if (selection.empty) {
+        const mark = styleType.isInSet(state.storedMarks ?? selection.$from.marks());
+        fontFamily = (mark?.attrs.fontFamily as string | null | undefined) ?? null;
+        fontSize = (mark?.attrs.fontSize as number | null | undefined) ?? null;
+      } else {
+        let seen = 0;
+        doc.nodesBetween(selection.from, selection.to, (node) => {
+          if (!node.isText) return seen < 4000;
+          const mark = styleType.isInSet(node.marks);
+          const ff = (mark?.attrs.fontFamily as string | null | undefined) ?? null;
+          const fs = (mark?.attrs.fontSize as number | null | undefined) ?? null;
+          if (seen === 0) {
+            fontFamily = ff;
+            fontSize = fs;
+          } else {
+            if (fontFamily !== ff) fontFamily = 'mixed';
+            if (fontSize !== fs) fontSize = 'mixed';
+          }
+          seen++;
+          return false;
+        });
+      }
+    }
+
+    let align: Align | null = null;
+    for (const a of ['left', 'center', 'right', 'justify'] as const) {
+      if (editor.isActive({ textAlign: a })) align = a;
+    }
+
+    const find = getFindState(state);
+    return {
+      articleId: this.currentId,
+      editable: editor.isEditable,
+      degraded: this.degraded,
+      focused: editor.isFocused,
+      bold: editor.isActive('bold'),
+      italic: editor.isActive('italic'),
+      underline: editor.isActive('underline'),
+      strike: editor.isActive('strike'),
+      bulletList: editor.isActive('bulletList'),
+      orderedList: editor.isActive('orderedList'),
+      align,
+      fontFamily,
+      fontSize,
+      canUndo: undoDepth(state) > 0,
+      canRedo: redoDepth(state) > 0,
+      syncFailed: this.currentId !== null && this.unsynced.has(this.currentId),
+      unsynced: this.unsyncedList(),
+      words: this.stats.words,
+      chars: this.stats.chars,
+      selWords,
+      selChars,
+      findQuery: find.query,
+      findCount: find.matches.length,
+      findActive: find.active,
+    };
+  }
+
+  // ---- 与主进程同步 ---------------------------------------------------------
+
+  private markDocPending(): void {
+    // 只读状态（回收站里的文章、含未知内容而降级打开的文章）下，正文的任何变化都不往回写。
+    if (this.currentId === null || !this.editor.isEditable) return;
+    this.pendingDoc = true;
+    this.scheduleSync();
+  }
+
+  /** 标题输入框的内容变了。 */
+  setTitle(title: string): void {
+    if (this.currentId === null) return;
+    this.titleNow = title;
+    this.pendingTitle = title;
+    this.scheduleSync();
+  }
+
+  /** 当前文章的标题（含还没同步过去的输入）。 */
+  get title(): string {
+    return this.titleNow;
+  }
+
+  private scheduleSync(): void {
+    const now = Date.now();
+    if (this.syncTimer === null) this.pendingSince = now;
+    else clearTimeout(this.syncTimer);
+    const delay = Math.max(0, Math.min(SYNC_DELAY_MS, this.pendingSince + SYNC_MAX_WAIT_MS - now));
+    this.syncTimer = setTimeout(() => {
+      this.syncTimer = null;
+      void this.flush();
+    }, delay);
+  }
+
+  get hasPending(): boolean {
+    return this.pendingDoc || this.pendingTitle !== null;
+  }
+
+  /**
+   * 立刻把还没同步的内容发给主进程。
+   * 文档内容是在调用的这一刻“同步地”取出来的，所以之后马上切换文章也不会串。
+   */
+  flush(): Promise<void> {
+    if (this.syncTimer !== null) {
+      clearTimeout(this.syncTimer);
+      this.syncTimer = null;
+    }
+    const id = this.currentId;
+    if (id === null || !this.hasPending) return this.inflight;
+
+    const input: { title?: string; doc?: DocJson } = {};
+    if (this.pendingDoc) input.doc = this.editor.getJSON() as DocJson;
+    if (this.pendingTitle !== null) input.title = this.pendingTitle;
+    this.pendingDoc = false;
+    this.pendingTitle = null;
+
+    const epoch = this.epoch;
+    /** 这次同步的结果是不是已经没有意义了：发出之后会话被整体换过，或者这篇文章已经不存在。 */
+    const stale = (): boolean => epoch !== this.epoch || this.forgotten.has(id);
+    const send = api.updateArticle(id, input).then(
+      (change) => {
+        if (!stale()) this.noteSynced(id, input);
+        this.onChange(change);
+      },
+      (err: unknown) => {
+        const code = errorCode(err);
+        // 文件刚被关闭、文章刚被删除时，迟到的同步可以安全地忽略。
+        // （不然会给一篇已经不存在的文章记上“没同步”，之后每次保存、关闭都多一次警告。）
+        if (code === 'NO_SESSION' || code === 'NOT_FOUND' || stale()) return;
+        reportError('sync', err);
+        this.noteFailed(id, input);
+        this.onError(`刚才的修改没能存进后台（${errorMessage(err)}）。内容还在这个窗口里，请先不要关闭。`);
+      },
+    );
+    this.inflight = this.inflight.then(() => send);
+    return this.inflight;
+  }
+
+  /** 等所有已经发出去的同步都有了结果。 */
+  settled(): Promise<void> {
+    return this.inflight;
+  }
+
+  private noteSynced(id: string, input: { title?: string; doc?: DocJson }): void {
+    const u = this.unsynced.get(id);
+    if (!u) return;
+    // 后发的同步成功了：它带着更新的内容，之前失败的那一部分也就作数了。
+    if (input.doc) u.doc = false;
+    if (input.title !== undefined) delete u.title;
+    if (!u.doc && u.title === undefined) this.unsynced.delete(id);
+    this.scheduleEmit();
+  }
+
+  private noteFailed(id: string, input: { title?: string; doc?: DocJson }): void {
+    const u = this.unsynced.get(id) ?? { doc: false };
+    if (input.doc) u.doc = true;
+    if (input.title !== undefined) u.title = input.title;
+    this.unsynced.set(id, u);
+    // 文章还在屏幕上：内容就在编辑器里，下次有改动、切换文章或保存时会再试。
+    // 已经切走了的：内容在暂存的状态里，重新打开它时再试（见 open）。
+    if (this.currentId === id) {
+      if (input.doc) this.pendingDoc = true;
+      // 重新排队的是标题框里**现在**的标题，不是失败那次带的：这期间用户可能又改过标题，
+      // 而且新标题可能已经随后一次同步发出去了（那样的话 pendingTitle 是空的，却不代表“没有更新的”）。
+      if (input.title !== undefined) this.pendingTitle = this.titleNow;
+    }
+    this.scheduleEmit();
+  }
+
+  /** 有没有文章的修改没能交给主进程。 */
+  get hasUnsynced(): boolean {
+    return this.unsynced.size > 0;
+  }
+
+  /** 没同步成功的文章列表；内容没变时返回同一个数组对象（界面据此决定要不要重画）。 */
+  private unsyncedList(): readonly string[] {
+    const ids = [...this.unsynced.keys()];
+    const old = this.unsyncedIdsCache;
+    if (ids.length !== old.length || ids.some((id, i) => id !== old[i])) this.unsyncedIdsCache = ids;
+    return this.unsyncedIdsCache;
+  }
+
+  /** 供界面订阅：只在列表真的变了时才换对象。 */
+  getUnsynced = (): readonly string[] => this.snapshot.unsynced;
+
+  isUnsynced(id: string): boolean {
+    return this.unsynced.has(id);
+  }
+
+  unsyncedIds(): string[] {
+    return [...this.unsynced.keys()];
+  }
+
+  // ---- 切换文章 -------------------------------------------------------------
+
+  private stashCurrent(): void {
+    const id = this.currentId;
+    if (id === null) return;
+    this.stash.delete(id);
+    // 查找高亮属于查找条，不跟着文章走：暂存之前去掉。
+    this.stash.set(id, { state: stripFind(this.editor.state), scrollTop: this.scroller?.scrollTop ?? 0 });
+    if (this.stash.size <= STASH_LIMIT) return;
+    for (const key of [...this.stash.keys()]) {
+      if (this.stash.size <= STASH_LIMIT) break;
+      // 没同步成功的不能扔：暂存的状态是它最新内容的唯一一份。
+      if (key !== id && !this.unsynced.has(key)) this.stash.delete(key);
+    }
+  }
+
+  private clearPending(): void {
+    if (this.syncTimer !== null) {
+      clearTimeout(this.syncTimer);
+      this.syncTimer = null;
+    }
+    this.pendingDoc = false;
+    this.pendingTitle = null;
+  }
+
+  private emptyState(): EditorState {
+    return this.freshState(buildDoc(this.editor.schema, EMPTY_DOC).node);
+  }
+
+  private freshState(doc: PMNode): EditorState {
+    return EditorState.create({ doc, plugins: this.editor.state.plugins });
+  }
+
+  private swap(state: EditorState, editable: boolean): void {
+    this.editor.view.updateState(state);
+    if (this.editor.isEditable !== editable) this.editor.setEditable(editable, false);
+    this.statsDoc = null;
+    this.emitNow();
+  }
+
+  /**
+   * 打开一篇文章（id 为 null 表示什么都不打开）。
+   *
+   * 向主进程要内容需要一点时间；这期间屏幕上仍然是原来那篇文章，照常可以编辑（敲的字算它的）。
+   * 内容到了之后，编辑器“一次换过去”，并在同一时刻（同步地）调用 onShow——
+   * 界面上“当前是哪一篇、标题是什么”要和编辑器一起换，中间不能有“标题是新文章、正文还是旧文章”的时间。
+   *
+   * 返回 false 表示这次打开被后来的操作取代了，屏幕上不是这一篇。出错时抛出，屏幕上保持原样。
+   */
+  async open(id: string | null, onShow?: (meta: ArticleMeta | null) => void): Promise<boolean> {
+    const token = ++this.openToken;
+    // 要打开的就是屏幕上这一篇：屏幕上的就是最新的，不需要（也不能）拿主进程的回复来重建——
+    // 回复在路上的这段时间里用户可能又敲了字。
+    if (id !== null && id === this.currentId) return true;
+
+    await this.flush();
+    if (token !== this.openToken) return false;
+    const full = id === null ? null : await api.getArticle(id);
+    if (token !== this.openToken) return false; // 期间又切到了别的文章
+
+    void this.flush(); // 等待期间如果又敲了字，先交出去（内容是这一刻同步取出来的）
+    this.stashCurrent();
+    this.clearPending();
+    this.currentId = id;
+
+    if (!full || id === null) {
+      this.degraded = false;
+      this.titleNow = '';
+      this.swap(this.emptyState(), false);
+      onShow?.(null);
+      return true;
+    }
+
+    // 之前打开过：沿用那时的状态（光标、撤销历史），前提是它确实与主进程的内容一致；
+    // 如果它里面有没能同步成功的修改，那它比主进程那份新，更要留着。
+    const lost = this.unsynced.get(id);
+    let entry = this.stash.get(id);
+    if (entry && !lost?.doc && JSON.stringify(entry.state.doc.toJSON()) !== JSON.stringify(full.doc)) entry = undefined;
+
+    let state: EditorState;
+    if (entry) {
+      state = entry.state;
+      this.degraded = false;
+    } else {
+      const built = buildDoc(this.editor.schema, full.doc);
+      state = this.freshState(built.node);
+      this.degraded = !built.exact;
+    }
+    this.titleNow = lost?.title ?? full.meta.title;
+    this.swap(state, full.meta.deletedAt === null && !this.degraded);
+    if (lost) {
+      // 把上次没交成的部分重新排上队。
+      this.pendingDoc = lost.doc && entry !== undefined;
+      this.pendingTitle = lost.title ?? null;
+      if (this.hasPending) this.scheduleSync();
+      else this.unsynced.delete(id);
+    }
+    onShow?.(full.meta);
+
+    const top = entry?.scrollTop ?? 0;
+    if (this.scroller) this.scroller.scrollTop = top;
+    requestAnimationFrame(() => {
+      if (this.scroller && this.currentId === id) this.scroller.scrollTop = top;
+    });
+    return true;
+  }
+
+  /** 取消还在路上的“打开”请求（屏幕上保持现在这一篇）。 */
+  cancelOpen(): void {
+    this.openToken++;
+  }
+
+  /** 文件关闭、还原、恢复之后：之前记住的所有编辑状态都作废。 */
+  reset(): void {
+    this.openToken++;
+    this.epoch++;
+    this.clearPending();
+    this.stash.clear();
+    this.unsynced.clear();
+    this.forgotten.clear();
+    this.currentId = null;
+    this.degraded = false;
+    this.titleNow = '';
+    this.swap(this.emptyState(), false);
+  }
+
+  /** 某篇文章不存在了（被永久删除）：丢掉关于它的一切；它正在屏幕上的话，屏幕清空。别的文章不受影响。 */
+  forget(id: string): void {
+    this.forgotten.add(id);
+    this.stash.delete(id);
+    if (this.unsynced.delete(id)) this.scheduleEmit();
+    if (this.currentId !== id) return;
+    this.clearPending();
+    this.currentId = null;
+    this.degraded = false;
+    this.titleNow = '';
+    this.swap(this.emptyState(), false);
+  }
+
+  /** 用户明确要求编辑一篇“降级打开”的文章。 */
+  forceEditable(): void {
+    this.degraded = false;
+    this.editor.setEditable(true, false);
+    this.emitNow();
+  }
+
+  setEditable(editable: boolean): void {
+    if (this.editor.isEditable !== editable) {
+      this.editor.setEditable(editable && !this.degraded, false);
+      this.emitNow();
+    }
+  }
+
+  // ---- 编辑命令 -------------------------------------------------------------
+
+  focus(position?: 'start' | 'end'): void {
+    // TipTap 自己的 focus 要到下一帧才真正把焦点移过去；这一帧里敲的字会落在原来的地方
+    // （例如在标题框里按完回车紧接着打的字）。所以先当场把焦点移过去，再让它摆好光标。
+    try {
+      this.editor.view.focus();
+    } catch {
+      /* 编辑器还没有挂到页面上 */
+    }
+    this.editor.commands.focus(position);
+  }
+
+  /**
+   * 现在能不能改正文。工具栏在只读时本来就是灰的，但菜单和快捷键不看工具栏——
+   * 所以每个会改内容的命令都在这里再把一道关。
+   */
+  private get canEdit(): boolean {
+    return this.currentId !== null && this.editor.isEditable;
+  }
+
+  undo(): void {
+    if (!this.canEdit) return;
+    this.editor.chain().focus().undo().run();
+  }
+
+  redo(): void {
+    if (!this.canEdit) return;
+    this.editor.chain().focus().redo().run();
+  }
+
+  toggle(cmd: ToggleCommand): void {
+    if (!this.canEdit) return;
+    const chain = this.editor.chain().focus();
+    switch (cmd) {
+      case 'bold':
+        chain.toggleBold().run();
+        break;
+      case 'italic':
+        chain.toggleItalic().run();
+        break;
+      case 'underline':
+        chain.toggleUnderline().run();
+        break;
+      case 'strike':
+        chain.toggleStrike().run();
+        break;
+      case 'bulletList':
+        chain.toggleBulletList().run();
+        break;
+      case 'orderedList':
+        chain.toggleOrderedList().run();
+        break;
+    }
+  }
+
+  indent(dir: 1 | -1): void {
+    if (!this.canEdit) return;
+    // 调整缩进会改动文档结构；把“接下来要用的格式”（刚点的加粗等）带过去，和改对齐方式时一样。
+    const pending = this.editor.state.storedMarks;
+    const base = this.editor.chain().focus();
+    const chain = dir === 1 ? base.sinkListItem('listItem') : base.liftListItem('listItem');
+    chain
+      .command(({ tr }) => {
+        if (pending && tr.selection.empty) tr.setStoredMarks(pending);
+        return true;
+      })
+      .run();
+  }
+
+  setAlign(align: Align | null): void {
+    if (!this.canEdit) return;
+    const chain = this.editor.chain().focus();
+    if (align === null || align === 'left') chain.unsetTextAlign().run();
+    else chain.setTextAlign(align).run();
+  }
+
+  /** 设置字体；null 表示恢复默认。 */
+  setFontFamily(value: string | null): void {
+    if (!this.canEdit) return;
+    const family = value === null ? null : sanitizeFontFamily(value);
+    const chain = this.editor.chain().focus().setMark('textStyle', { fontFamily: family });
+    if (family === null) chain.removeEmptyTextStyle();
+    chain.run();
+  }
+
+  /** 设置字号（磅）；null 表示恢复默认。 */
+  setFontSize(pt: number | null): void {
+    if (!this.canEdit) return;
+    const size = pt === null ? null : normalizePt(pt);
+    const chain = this.editor.chain().focus().setMark('textStyle', { fontSize: size });
+    if (size === null) chain.removeEmptyTextStyle();
+    chain.run();
+  }
+
+  clearFormat(): void {
+    if (!this.canEdit) return;
+    this.editor
+      .chain()
+      .focus()
+      .unsetAllMarks()
+      .unsetTextAlign()
+      .command(({ tr }) => {
+        // 没有选区时：接下来输入的文字也不带任何格式。
+        if (tr.selection.empty) tr.setStoredMarks([]);
+        return true;
+      })
+      .run();
+  }
+
+  /**
+   * 用给定内容整体替换正文，可以连标题一起换（恢复历史版本时使用）。
+   * 这是一步普通的编辑，可以撤销：撤销时正文和标题一起回到替换之前。
+   * 返回是否可以替换（内容和标题本来就一样时什么都不做，也算可以）。
+   */
+  replaceContent(doc: DocJson, title?: string): boolean {
+    const id = this.currentId;
+    if (id === null || !this.canEdit) return false;
+    const { node } = buildDoc(this.editor.schema, doc);
+    const state = this.editor.state;
+    const sameDoc = node.content.eq(state.doc.content);
+    const retitle = title !== undefined && title !== this.titleNow;
+    // 什么都不会变：不往撤销历史里塞一步“看不出变化”的操作。
+    if (sameDoc && !retitle) return true;
+    const tr = state.tr;
+    if (!sameDoc) tr.replaceWith(0, state.doc.content.size, node.content).scrollIntoView();
+    if (retitle) tr.step(new TitleStep(title, this.titleNow)); // 标题由 followTitle 在事务生效时换过去
+    this.editor.view.dispatch(closeHistory(tr)); // 独立成一步，撤销一次正好回到恢复之前
+    this.closeUndoGroup();
+    return true;
+  }
+
+  /** 由程序（而不是用户在标题框里打字）改标题：照常同步，并通知界面更新标题框。 */
+  private applyTitle(title: string): void {
+    this.titleNow = title;
+    this.pendingTitle = title;
+    this.scheduleSync();
+    this.onTitle(title);
+  }
+
+  /**
+   * 事务里带着“换标题”的步骤（恢复历史版本，或者撤销 / 重做那一步）：把标题换过去。
+   * 只在标题仍是那一步换之前的样子时才动——恢复之后用户自己又改过标题的话，撤销正文不去碰他新起的标题。
+   */
+  private followTitle(tr: Transaction): void {
+    if (this.currentId === null) return;
+    for (const step of tr.steps) {
+      if (step instanceof TitleStep && this.titleNow === step.prev) this.applyTitle(step.title);
+    }
+  }
+
+  /**
+   * 让接下来的编辑另起一步撤销（而不是并入刚才那一步）。
+   * 保存之后调用：这样“撤销”不会一下子越过保存点。
+   */
+  closeUndoGroup(): void {
+    const view = this.editor.view;
+    view.dispatch(closeHistory(view.state.tr));
+  }
+
+  // ---- 查找 ----------------------------------------------------------------
+
+  find(query: string, options: SearchOptions, activeIndex?: number): void {
+    setFind(this.editor.view, query, options, activeIndex);
+  }
+
+  findStep(dir: 1 | -1): void {
+    stepFind(this.editor.view, dir);
+  }
+
+  findClear(selectMatch = false): void {
+    if (selectMatch) selectActiveMatch(this.editor.view);
+    clearFind(this.editor.view);
+  }
+
+  replaceOne(replacement: string): boolean {
+    if (!this.canEdit) return false;
+    return replaceActive(this.editor.view, replacement);
+  }
+
+  replaceEvery(replacement: string): number {
+    if (!this.canEdit) return 0;
+    return replaceAll(this.editor.view, replacement);
+  }
+
+  /** 当前选中的文字（用来预填查找框）。 */
+  selectedText(): string {
+    const { state } = this.editor;
+    const { from, to, empty } = state.selection;
+    if (empty) return '';
+    const text = state.doc.textBetween(from, to, '\n');
+    return text.includes('\n') || text.length > 100 ? '' : text;
+  }
+}
+
+export const controller = new EditorController();

@@ -1,0 +1,71 @@
+# 打包配置。产物在 dist/ 下。
+appId: app.journalpad.editor
+productName: 日本
+copyright: 日本（Journal Pad）—— 本地、加密的文章编辑器
+
+directories:
+  output: dist
+  buildResources: build
+
+# 应用只需要编译产物；node_modules 里的东西都已经打进了 out/。
+files:
+  - out/**/*
+  - package.json
+asar: true
+npmRebuild: false
+# 不发布、不自动更新。仓库在 GitHub 上：不写这一行的话，打 dmg / zip、Windows 安装包、AppImage 时
+# electron-builder 会默认往应用里放一份自动更新配置（app-update.yml）。
+publish: null
+
+# 只保留需要的界面语言资源，减小体积。
+electronLanguages:
+  - zh_CN
+  - en
+
+fileAssociations:
+  - ext: jp
+    name: 日本文件
+    description: 日本加密文件
+    role: Editor
+    icon: build/icon.icns
+
+mac:
+  category: public.app-category.productivity
+  icon: build/icon.icns
+  darkModeSupport: true
+  # 没有 Apple 开发者证书：做本机（ad-hoc）签名即可在这台电脑上运行。
+  identity: "-"
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  target:
+    - target: dir
+  extendInfo:
+    CFBundleDisplayName: 日本
+    LSApplicationCategoryType: public.app-category.productivity
+    NSRequiresAquaSystemAppearance: false
+
+dmg:
+  title: 日本
+  sign: false
+
+win:
+  target:
+    - target: nsis
+  icon: build/icon.png
+
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+
+linux:
+  target:
+    - target: AppImage
+  category: Office
+
+# 关掉运行时不需要、且可能被别的程序利用的 Electron 能力。
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableCookieEncryption: false
+  onlyLoadAppFromAsar: true

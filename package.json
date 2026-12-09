@@ -1,0 +1,50 @@
+{
+  "name": "journal-pad",
+  "productName": "日本",
+  "version": "0.1.0",
+  "description": "日本（Journal Pad）—— 本地、加密、以“文章”为单位的写作与日记编辑器",
+  "main": "./out/main/index.js",
+  "author": "duyi",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/duyiblue/journal-pad.git"
+  },
+  "homepage": "https://github.com/duyiblue/journal-pad",
+  "private": true,
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "start": "electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json && tsc --noEmit -p tsconfig.e2e.json && tsc --noEmit -p tsconfig.rtest.json",
+    "test": "vitest run",
+    "test:renderer": "vitest run --config vitest.renderer.config.mts",
+    "test:e2e": "electron-vite build && playwright test",
+    "dist": "electron-vite build && electron-builder --mac --dir",
+    "test:dist": "node scripts/verify-dist.mjs",
+    "dist:dmg": "electron-vite build && electron-builder --mac"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@tiptap/core": "^3.35.0",
+    "@tiptap/extension-text-align": "^3.35.0",
+    "@tiptap/extension-text-style": "^3.35.0",
+    "@tiptap/extensions": "^3.35.0",
+    "@tiptap/pm": "^3.35.0",
+    "@tiptap/starter-kit": "^3.35.0",
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "electron": "^45.4.1",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "lucide-react": "^1.77.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8",
+    "vitest": "^5.1.1",
+    "zustand": "^5.1.0"
+  }
+}

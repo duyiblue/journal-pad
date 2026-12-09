@@ -1,0 +1,232 @@
+/** 界面状态。只放数据和最简单的更新；有流程的操作在 actions.ts。 */
+
+import { create } from 'zustand';
+import type { SearchOptions } from '../../shared/search';
+import {
+  DEFAULT_PREFS,
+  type ArticleMeta,
+  type Category,
+  type Change,
+  type Prefs,
+  type RecentFile,
+  type RecoveryInfo,
+  type SearchResponse,
+  type SessionInfo,
+  type SessionState,
+  type Tag,
+} from '../../shared/types';
+import type { Nav, TimeSel } from './derive';
+
+export type DialogState =
+  | { kind: 'password-open'; path: string }
+  | { kind: 'password-create'; path: string }
+  | { kind: 'password-change' }
+  | { kind: 'recovery' }
+  | { kind: 'manage'; tab: 'categories' | 'tags' }
+  | { kind: 'history'; articleId: string }
+  | { kind: 'delete-category'; id: string }
+  | { kind: 'time-range' }
+  | { kind: 'defaults' }
+  | { kind: 'about' }
+  | { kind: 'help' }
+  | {
+      kind: 'prompt';
+      title: string;
+      label: string;
+      initial: string;
+      placeholder?: string;
+      confirmLabel: string;
+      /** 返回错误提示（字符串）表示不通过；返回 null 表示通过并关闭。 */
+      submit: (value: string) => Promise<string | null>;
+    };
+
+export interface Toast {
+  id: number;
+  level: 'info' | 'warn' | 'error';
+  message: string;
+}
+
+export interface AppState {
+  phase: 'loading' | 'welcome' | 'workspace';
+  platform: 'darwin' | 'win32' | 'linux';
+  appVersion: string;
+  testMode: boolean;
+  prefs: Prefs;
+  recentFiles: RecentFile[];
+
+  // ---- 当前文件 ----
+  info: SessionInfo | null;
+  categories: Category[];
+  tags: Tag[];
+  articles: Map<string, ArticleMeta>;
+  recovery: RecoveryInfo | null;
+
+  // ---- 浏览与筛选 ----
+  nav: Nav;
+  tagFilter: string[];
+  tagMode: 'all' | 'any';
+  timeSel: TimeSel | null;
+  query: string;
+  searchOptions: SearchOptions;
+  /** 最近一次检索的结果；query 为空时为 null。 */
+  search: SearchResponse | null;
+
+  // ---- 编辑 ----
+  currentId: string | null;
+  titleDraft: string;
+  findOpen: boolean;
+  /**
+   * 打开查找条时预填的内容及要跳到的位置（来自跨文章检索、选中的文字）。
+   * query 为 null 表示“查找词保持不变，只是把焦点放回查找框”。
+   */
+  findSeed: { query: string | null; options: SearchOptions; index?: number; nonce: number } | null;
+  lastCategoryId: string | null;
+  saving: boolean;
+  /**
+   * 正在做一件“做完之前谁也不能动”的事（目前只有“放弃未保存的修改”）时，这里是给用户看的一句话。
+   * 期间整个页面不可操作（和有对话框开着时一样），也不能切换、新建文章。
+   */
+  busy: string | null;
+  /** 最近一次成功保存的时间，用于状态栏的“已保存”提示。 */
+  savedFlashAt: number;
+
+  dialog: DialogState | null;
+  toasts: Toast[];
+}
+
+const emptySession = {
+  info: null,
+  categories: [] as Category[],
+  tags: [] as Tag[],
+  articles: new Map<string, ArticleMeta>(),
+  recovery: null,
+  nav: { kind: 'all' } as Nav,
+  tagFilter: [] as string[],
+  tagMode: 'all' as const,
+  timeSel: null,
+  query: '',
+  search: null,
+  currentId: null,
+  titleDraft: '',
+  findOpen: false,
+  findSeed: null,
+  lastCategoryId: null,
+  saving: false,
+  busy: null,
+  savedFlashAt: 0,
+};
+
+export const useStore = create<AppState>()(() => ({
+  phase: 'loading',
+  platform: 'darwin',
+  appVersion: '',
+  testMode: false,
+  prefs: { ...DEFAULT_PREFS },
+  recentFiles: [],
+  searchOptions: {},
+  dialog: null,
+  toasts: [],
+  ...emptySession,
+}));
+
+export const getState = useStore.getState;
+export const setState = useStore.setState;
+
+/** 进入一个文件的工作区。 */
+export function loadSession(session: SessionState, recovery: RecoveryInfo | null): void {
+  const articles = new Map<string, ArticleMeta>();
+  for (const a of session.articles) articles.set(a.id, a);
+  setState({
+    ...emptySession,
+    phase: 'workspace',
+    info: session.info,
+    categories: session.categories,
+    tags: session.tags,
+    articles,
+    recovery,
+    dialog: recovery ? { kind: 'recovery' } : null,
+  });
+}
+
+/** 文件内容被整体替换（还原、恢复之后）：保留浏览位置，丢弃已失效的引用。 */
+/**
+ * 指着一篇已经不存在的文章（或一个已经不存在的类别）的对话框什么都画不出来，却仍然把整个页面挡在后面
+ *（页面是 inert 的，菜单命令也被挡掉），只能关窗口。所以数据一变就核对：对象没了，对话框跟着关。
+ */
+function pruneDialog(dialog: DialogState | null, articles: Map<string, ArticleMeta>, categories: Category[]): DialogState | null {
+  if (dialog?.kind === 'history' && !articles.has(dialog.articleId)) return null;
+  if (dialog?.kind === 'delete-category' && !categories.some((c) => c.id === dialog.id)) return null;
+  return dialog;
+}
+
+export function replaceSessionData(session: SessionState): void {
+  const articles = new Map<string, ArticleMeta>();
+  for (const a of session.articles) articles.set(a.id, a);
+  const s = getState();
+  const nav: Nav =
+    s.nav.kind === 'category' && !session.categories.some((c) => c.id === (s.nav as { id: string }).id)
+      ? { kind: 'all' }
+      : s.nav;
+  const tagIds = new Set(session.tags.map((t) => t.id));
+  setState({
+    info: session.info,
+    categories: session.categories,
+    tags: session.tags,
+    articles,
+    nav,
+    tagFilter: s.tagFilter.filter((t) => tagIds.has(t)),
+    search: null,
+    dialog: pruneDialog(s.dialog, articles, session.categories),
+  });
+}
+
+export function clearSession(): void {
+  setState({ ...emptySession, phase: 'welcome', dialog: null });
+}
+
+/** 合并主进程返回的增量。 */
+export function applyChange(change: Change): void {
+  const s = getState();
+  const patch: Partial<AppState> = { info: change.info };
+  if (change.articles?.length || change.removedIds?.length) {
+    const articles = new Map(s.articles);
+    for (const a of change.articles ?? []) articles.set(a.id, a);
+    for (const id of change.removedIds ?? []) articles.delete(id);
+    patch.articles = articles;
+  }
+  if (change.categories) {
+    patch.categories = change.categories;
+    if (s.nav.kind === 'category' && !change.categories.some((c) => c.id === (s.nav as { id: string }).id)) {
+      patch.nav = { kind: 'all' };
+    }
+    if (s.lastCategoryId && !change.categories.some((c) => c.id === s.lastCategoryId)) patch.lastCategoryId = null;
+  }
+  if (change.tags) {
+    patch.tags = change.tags;
+    const ids = new Set(change.tags.map((t) => t.id));
+    if (s.tagFilter.some((t) => !ids.has(t))) patch.tagFilter = s.tagFilter.filter((t) => ids.has(t));
+  }
+  const dialog = pruneDialog(s.dialog, patch.articles ?? s.articles, patch.categories ?? s.categories);
+  if (dialog !== s.dialog) patch.dialog = dialog;
+  setState(patch);
+}
+
+let toastSeq = 0;
+
+export function toast(message: string, level: Toast['level'] = 'info', ttlMs = level === 'error' ? 8000 : 4000): void {
+  const id = ++toastSeq;
+  setState((s) => ({ toasts: [...s.toasts.filter((t) => t.message !== message), { id, level, message }].slice(-4) }));
+  window.setTimeout(() => dismissToast(id), ttlMs);
+}
+
+export function dismissToast(id: number): void {
+  setState((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
+}
+
+export function openDialog(dialog: DialogState): void {
+  setState({ dialog });
+}
+
+export function closeDialog(): void {
+  setState({ dialog: null });
+}

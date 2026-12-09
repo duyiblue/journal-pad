@@ -1,0 +1,102 @@
+/**
+ * 只读的文章——回收站里的，以及含有当前版本不认识的内容、为保护它而“降级只读”打开的——
+ * 不管命令从哪里来（工具栏、菜单、快捷键），都不能被改动。
+ */
+
+import { afterEach, expect, it } from 'vitest';
+import type { Command } from '../../src/shared/api';
+import { bootRenderer, paraDoc, typeText, type Rig } from './harness';
+
+let rig: Rig | undefined;
+afterEach(async () => {
+  await rig?.dispose();
+  rig = undefined;
+});
+
+const EDITING: Command[] = ['undo', 'redo', 'bold', 'italic', 'underline', 'strike', 'bulletList', 'orderedList', 'clearFormat'];
+
+it('回收站里的文章：撤销、格式等菜单命令一概不起作用', async () => {
+  rig = await bootRenderer();
+  const { main, actions, controller, getState } = rig;
+  await actions.newArticle();
+  const a = rig.current();
+  typeText(controller, '第一句。');
+  controller.closeUndoGroup();
+  typeText(controller, '第二句。');
+  await main.settle();
+  await actions.trashArticle(a);
+  await actions.openFromList(a); // 到回收站里看它
+  expect(controller.articleId).toBe(a);
+  expect(controller.getSnapshot().editable).toBe(false);
+  const before = JSON.stringify(main.vault.getDoc(a));
+
+  for (const cmd of EDITING) await actions.runCommand(cmd);
+  controller.undo();
+  controller.toggle('bulletList');
+  controller.indent(1);
+  controller.setAlign('center');
+  controller.setFontSize(20);
+  controller.setFontFamily('serif');
+  controller.clearFormat();
+  expect(controller.replaceContent(paraDoc('换成别的'))).toBe(false);
+  controller.find('第一句', {});
+  expect(controller.replaceOne('改掉')).toBe(false);
+  expect(controller.replaceEvery('改掉')).toBe(0);
+  await main.settle();
+
+  expect(JSON.stringify(main.vault.getDoc(a))).toBe(before);
+  expect(rig.screen()).toBe('第一句。第二句。');
+  expect(main.vault.getMeta(a).deletedAt).not.toBeNull();
+  expect(getState().toasts.filter((t) => t.level !== 'info')).toEqual([]);
+
+  // 还原之后又可以正常编辑和撤销
+  await actions.restoreArticle(a);
+  expect(controller.getSnapshot().editable).toBe(true);
+  await actions.runCommand('undo');
+  await main.settle();
+  expect(main.text(a)).toBe('第一句。');
+});
+
+it('含未知内容、降级只读打开的文章：任何命令都不会把“清洗过”的内容写回去', async () => {
+  let special = '';
+  rig = await bootRenderer((main, category) => {
+    // 一篇由更新的版本写下的文章：里面有当前版本不认识的节点
+    special = main.vault.createArticle(
+      {
+        categoryId: category,
+        title: '来自新版本',
+        doc: {
+          type: 'doc',
+          content: [
+            { type: 'paragraph', content: [{ type: 'text', text: '认识的段落' }] },
+            { type: 'futureWidget', attrs: { payload: '不认识但很重要的数据' } },
+          ],
+        },
+      },
+      Date.now(),
+    ).id;
+  });
+  const { main, actions, controller } = rig;
+  await actions.selectArticle(special);
+  expect(controller.getSnapshot()).toMatchObject({ degraded: true, editable: false });
+
+  for (const cmd of EDITING) await actions.runCommand(cmd);
+  controller.toggle('bold');
+  controller.replaceContent(paraDoc('换成别的'));
+  await main.settle();
+  expect(JSON.stringify(main.vault.getDoc(special))).toContain('futureWidget');
+  expect(main.vault.isDirty).toBe(false);
+
+  // 标题不涉及正文，可以改；改标题不会连带把正文写回去
+  actions.changeTitle('来自新版本（改了标题）');
+  await main.settle();
+  expect(main.vault.getMeta(special).title).toBe('来自新版本（改了标题）');
+  expect(JSON.stringify(main.vault.getDoc(special))).toContain('futureWidget');
+
+  // 用户明确选择“仍要编辑”之后，才按普通文章对待
+  controller.forceEditable();
+  typeText(controller, '动手改了');
+  await main.settle();
+  expect(JSON.stringify(main.vault.getDoc(special))).not.toContain('futureWidget');
+  expect(main.text(special)).toContain('动手改了');
+});

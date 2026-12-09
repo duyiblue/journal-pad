@@ -1,0 +1,244 @@
+/** 主进程与渲染进程共用的数据类型。 */
+
+import type { ErrorInfo } from './errors';
+import type { Range, SearchOptions, Snippet } from './search';
+
+// ---------------------------------------------------------------------------
+// 文档内容
+// ---------------------------------------------------------------------------
+
+export interface MarkJson {
+  type: string;
+  attrs?: Record<string, unknown>;
+}
+
+/** ProseMirror 文档节点的 JSON 形式。 */
+export interface DocJson {
+  type: string;
+  attrs?: Record<string, unknown>;
+  content?: DocJson[];
+  marks?: MarkJson[];
+  text?: string;
+}
+
+// ---------------------------------------------------------------------------
+// 类别、标签、文章
+// ---------------------------------------------------------------------------
+
+export interface Category {
+  id: string;
+  name: string;
+  createdAt: number;
+}
+
+export interface Tag {
+  id: string;
+  name: string;
+  createdAt: number;
+}
+
+/** 文件级设置（随文件加密保存）。目前为空，留给以后的版本。 */
+export type FileSettings = Record<string, unknown>;
+
+export interface ArticleMeta {
+  id: string;
+  title: string;
+  /** 每篇文章有且只有一个类别。 */
+  categoryId: string;
+  tagIds: string[];
+  /** 固有时间：'YYYY-MM-DDTHH:mm:ss' 的本地墙上时间，默认等于创建时间，用户可改。 */
+  inherent: string;
+  /** 创建时间（epoch 毫秒）。 */
+  createdAt: number;
+  /** 当前内容最近一次被修改的时间（epoch 毫秒）。 */
+  editedAt: number;
+  /** 进入回收站的时间；null 表示未删除。 */
+  deletedAt: number | null;
+  words: number;
+  chars: number;
+  excerpt: string;
+  /** 已保存的修改次数（“历次修改时间”的条数）。 */
+  modifiedCount: number;
+  /** 可恢复的历史版本数。 */
+  versionCount: number;
+  /** 相对上次保存，这篇文章有未保存的改动。 */
+  dirty: boolean;
+  /** 自创建以来还没被保存过。 */
+  isNew: boolean;
+}
+
+export interface ArticleFull {
+  meta: ArticleMeta;
+  doc: DocJson;
+}
+
+export interface VersionInfo {
+  /** 该版本内容的修改时间，同时也是它的标识。 */
+  t: number;
+  title: string;
+  words: number;
+}
+
+export interface ArticleHistory {
+  createdAt: number;
+  /** 历次修改时间（每次保存时，若标题或正文有变化则记录一条）。 */
+  modified: number[];
+  /** 仍保留着完整内容、可以预览和恢复的历史版本（旧 → 新）。 */
+  versions: VersionInfo[];
+}
+
+export interface ArticlePatch {
+  categoryId?: string;
+  tagIds?: string[];
+  inherent?: string;
+}
+
+// ---------------------------------------------------------------------------
+// 会话（一个窗口里打开的一个文件）
+// ---------------------------------------------------------------------------
+
+export interface SessionInfo {
+  path: string;
+  name: string;
+  dirty: boolean;
+  fileCreatedAt: number;
+  savedAt: number;
+  saveCount: number;
+}
+
+export interface SessionState {
+  info: SessionInfo;
+  categories: Category[];
+  tags: Tag[];
+  articles: ArticleMeta[];
+}
+
+/** 一次修改操作之后，渲染进程需要同步的增量。 */
+export interface Change {
+  articles?: ArticleMeta[];
+  removedIds?: string[];
+  categories?: Category[];
+  tags?: Tag[];
+  info: SessionInfo;
+}
+
+export interface RecoveryInfo {
+  /** 恢复数据最后一次写入的时间。 */
+  writtenAt: number;
+  /** 涉及的文章数。 */
+  articleCount: number;
+  /** 除了文章，类别表 / 标签表 / 文件设置是否也有没保存的改动。 */
+  otherChanges: boolean;
+  /** 恢复数据是否正好基于磁盘上这一版文件。 */
+  baseMatches: boolean;
+  /** 恢复数据所基于的那次保存的时间。 */
+  baseSavedAt: number;
+}
+
+export interface OpenResult {
+  state: SessionState;
+  /** 若发现上次异常退出留下的未保存改动，则不为 null。 */
+  recovery: RecoveryInfo | null;
+}
+
+export interface SaveResult {
+  info: SessionInfo;
+  /** 这次保存涉及到的文章的最新元数据（脏标记、版本数都会变）。 */
+  articles: ArticleMeta[];
+  /** 只有保存时做过兜底修复（见 Vault.prepareSave）才会带上：整份类别 / 标签表。 */
+  categories?: Category[];
+  tags?: Tag[];
+}
+
+// ---------------------------------------------------------------------------
+// 检索
+// ---------------------------------------------------------------------------
+
+export interface SearchRequest {
+  query: string;
+  options: SearchOptions;
+  /** 是否包含回收站里的文章。 */
+  includeTrash?: boolean;
+}
+
+export interface SearchHit {
+  id: string;
+  /** 标题里的匹配位置。 */
+  titleRanges: Range[];
+  /** 正文里的匹配数（上限见 SearchResponse.countCap）。 */
+  count: number;
+  /** 正文第一处匹配的上下文。 */
+  snippet: Snippet | null;
+}
+
+export interface SearchResponse {
+  query: string;
+  hits: SearchHit[];
+  countCap: number;
+  elapsedMs: number;
+}
+
+// ---------------------------------------------------------------------------
+// 应用级状态与偏好（不加密，存在本机的应用数据目录；不含任何文章内容）
+// ---------------------------------------------------------------------------
+
+export interface RecentFile {
+  path: string;
+  name: string;
+  openedAt: number;
+}
+
+export type SortKey = 'inherent' | 'created' | 'edited' | 'title';
+
+export interface Prefs {
+  /** 正文默认字体（CSS font-family 值）；空字符串表示跟随系统。 */
+  defaultFontFamily: string;
+  /** 正文默认字号（pt）。 */
+  defaultFontSize: number;
+  /** 编辑区缩放百分比。 */
+  zoom: number;
+  sortKey: SortKey;
+  sortDesc: boolean;
+  sidebarWidth: number;
+  listWidth: number;
+  /** 文章列表里是否显示正文摘要。 */
+  showExcerpt: boolean;
+}
+
+export const DEFAULT_PREFS: Prefs = {
+  defaultFontFamily: '',
+  defaultFontSize: 12,
+  zoom: 100,
+  sortKey: 'inherent',
+  sortDesc: true,
+  sidebarWidth: 210,
+  listWidth: 300,
+  showExcerpt: true,
+};
+
+export interface BootState {
+  platform: 'darwin' | 'win32' | 'linux';
+  appVersion: string;
+  prefs: Prefs;
+  recentFiles: RecentFile[];
+  /** 窗口里已经有打开的文件（界面重新加载后恢复现场时使用）。 */
+  session: SessionState | null;
+  /** 该文件有尚未处理的崩溃恢复数据。 */
+  recovery: RecoveryInfo | null;
+  /** 启动时要求为这个路径新建文件。 */
+  pendingCreatePath: string | null;
+  /** 启动时要求直接打开的文件（双击文件、拖到图标上）。 */
+  pendingOpenPath: string | null;
+  /** 窗口一出现就要显示的对话框（没有任何窗口时从菜单点了“关于”或“使用说明”）。 */
+  pendingInfo: 'about' | 'help' | null;
+  /** 自动化测试模式。 */
+  testMode: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// IPC 包装
+// ---------------------------------------------------------------------------
+
+export type IpcResult<T> = { ok: true; value: T } | { ok: false; error: ErrorInfo };
+
+export type { Range, SearchOptions, Snippet };

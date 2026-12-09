@@ -1,0 +1,103 @@
+import { useEffect } from 'react';
+import { bootApp, newArticle, openFind, saveFile, saveFileAs, searchFocus } from './actions';
+import { reportError } from './api';
+import { DialogHost } from './components/Dialogs';
+import { Toasts } from './components/Toasts';
+import { Welcome } from './components/Welcome';
+import { Workspace } from './components/Workspace';
+import { fieldUndo, installFieldHistory } from './fieldHistory';
+import { imeKey } from './ime';
+import { getState, toast, useStore } from './store';
+
+let booted = false;
+
+function isNativeField(el: Element | null): boolean {
+  return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
+}
+
+/** 这个按键归我们了：既不要默认行为，也不要再传给编辑器（它自己也绑了一些组合键，例如 ⇧⌘S 是删除线）。 */
+function claim(e: KeyboardEvent): void {
+  e.preventDefault();
+  e.stopPropagation();
+}
+
+/**
+ * 全局快捷键（捕获阶段）。菜单里也挂着同样的快捷键，但按键会先到页面这里；
+ * 这里处理并阻止默认行为之后，菜单就不会再触发一次。
+ *
+ * 在 macOS 上，除了 ⌘ 组合键，也认 Ctrl+S / Ctrl+Z / Ctrl+Y（从 Windows 带来的习惯）。
+ * 但 Ctrl+N、Ctrl+F 不认：在 macOS 的文本框里它们是“下一行”“前进一格”，不能抢走。
+ */
+function onKeyDown(e: KeyboardEvent): void {
+  if (imeKey(e) || e.altKey) return;
+  if (!e.metaKey && !e.ctrlKey) return;
+  const s = getState();
+  const mac = s.platform === 'darwin';
+  const key = e.key.toLowerCase();
+  /** 这个平台上的“主”修饰键：macOS 是 ⌘，其他系统是 Ctrl。 */
+  const main = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+  const ctrlOnMac = mac && e.ctrlKey && !e.metaKey;
+
+  // 普通输入框（标题、搜索框、对话框里的输入框……）里的撤销 / 重做：
+  // 一律由我们自己记的那一小段历史来做，不交给浏览器内核那条“全页面共用”的撤销栈（见 fieldHistory.ts）。
+  const undo = (main || ctrlOnMac) && key === 'z' && !e.shiftKey;
+  const redo = ((main || ctrlOnMac) && key === 'z' && e.shiftKey) || ((mac ? ctrlOnMac : main) && key === 'y');
+  if ((undo || redo) && isNativeField(document.activeElement)) {
+    claim(e);
+    fieldUndo(document.activeElement, redo ? 'redo' : 'undo');
+    return;
+  }
+  if (s.phase !== 'workspace' || s.dialog || s.recovery || s.busy !== null) return;
+
+  if ((main || ctrlOnMac) && key === 's') {
+    claim(e);
+    void (e.shiftKey ? saveFileAs() : saveFile());
+  } else if (main && key === 'f') {
+    claim(e);
+    if (e.shiftKey) for (const fn of [...searchFocus.listeners]) fn();
+    else openFind();
+  } else if (main && key === 'n' && !e.shiftKey) {
+    claim(e);
+    void newArticle();
+  }
+}
+
+export function App(): React.JSX.Element {
+  const phase = useStore((s) => s.phase);
+  const platform = useStore((s) => s.platform);
+  // 有对话框开着（包括“等待决定是否恢复”）时，后面的页面整个不可操作：点不到、Tab 不到、键盘输入也进不去。
+  // “正在放弃未保存的修改…”这样的忙碌状态也一样。
+  const blocked = useStore((s) => s.dialog !== null || s.recovery !== null || s.busy !== null);
+  const busy = useStore((s) => s.busy);
+
+  useEffect(() => {
+    if (booted) return;
+    booted = true;
+    bootApp().catch((err: unknown) => {
+      reportError('boot', err);
+      toast('启动时出了点问题，请重新打开软件。', 'error');
+    });
+  }, []);
+
+  useEffect(() => {
+    installFieldHistory();
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, []);
+
+  return (
+    <div className={`app platform-${platform}`}>
+      <div className="app-main" inert={blocked}>
+        {phase === 'welcome' && <Welcome />}
+        {phase === 'workspace' && <Workspace />}
+      </div>
+      <DialogHost />
+      {busy !== null && (
+        <div className="busy-veil" role="status" aria-live="polite" data-testid="busy">
+          <div className="busy-card">{busy}</div>
+        </div>
+      )}
+      <Toasts />
+    </div>
+  );
+}

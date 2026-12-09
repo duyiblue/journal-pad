@@ -1,0 +1,240 @@
+import { expect, test } from '@playwright/test';
+import { addTag, answerPrompt, createFile, launch, MOD, rowTitles, save, writeArticle, type Running } from './helpers';
+
+let r: Running;
+test.beforeEach(async () => {
+  r = await launch();
+  await createFile(r);
+});
+test.afterEach(async () => {
+  await r?.cleanup();
+});
+
+test('新文件没有任何类别和标签；第一篇文章要求先建类别', async () => {
+  const { page } = r;
+  await expect(page.locator('.side-empty', { hasText: '还没有类别' })).toBeVisible();
+  await expect(page.locator('.side-empty', { hasText: '还没有标签' })).toBeVisible();
+  await page.getByTestId('new-article').click();
+  await expect(page.getByTestId('dlg-prompt')).toContainText('先创建一个类别');
+  // 取消的话什么也不会创建
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('article-row')).toHaveCount(0);
+
+  await page.getByTestId('new-article').click();
+  await answerPrompt(r, '日记');
+  await expect(page.getByTestId('nav-category-日记')).toContainText('1');
+  await expect(page.getByTestId('meta-category')).toHaveValue(/.+/);
+  await expect(page.getByTestId('title-input')).toBeFocused();
+});
+
+test('类别：每篇文章恰好一个；新建、切换、筛选、重命名、删除时迁移', async () => {
+  const { page } = r;
+  await writeArticle(r, '甲', '甲的内容');
+  await page.getByTestId('add-category').click();
+  await answerPrompt(r, '随感');
+  // 同名类别被拒绝
+  await page.getByTestId('add-category').click();
+  await page.getByTestId('prompt-input').fill('随感');
+  await page.getByTestId('prompt-ok').click();
+  await expect(page.getByTestId('dlg-prompt')).toContainText('同名');
+  await page.keyboard.press('Escape');
+
+  // 在文章上切换类别
+  await page.getByTestId('meta-category').selectOption({ label: '随感' });
+  await expect(page.getByTestId('nav-category-随感')).toContainText('1');
+  await expect(page.getByTestId('nav-category-日记')).toContainText('0');
+
+  // 从文章上直接新建类别并归入
+  await page.getByTestId('meta-category').selectOption({ label: '新建类别…' });
+  await answerPrompt(r, '事件');
+  await expect(page.getByTestId('nav-category-事件')).toContainText('1');
+  await expect(page.getByTestId('nav-category-随感')).toContainText('0');
+  await expect(page.locator('.article-row .row-cat')).toHaveText('事件');
+
+  // 按类别筛选
+  await page.getByTestId('nav-category-日记').click();
+  await expect(page.getByTestId('article-row')).toHaveCount(0);
+  await expect(page.getByTestId('filter-chips')).toContainText('类别：日记');
+  // 在筛选状态下新建：新文章归入这个类别
+  await writeArticle(r, '乙', '乙的内容');
+  await expect(page.locator('.article-row .row-cat')).toHaveText('日记');
+  await page.getByTestId('nav-category-事件').click();
+  expect(await rowTitles(r)).toEqual(['甲']);
+  await page.getByTestId('nav-all').click();
+  await expect(page.getByTestId('article-row')).toHaveCount(2);
+
+  // 管理：重命名
+  await page.getByTestId('nav-manage').click();
+  const manage = page.getByTestId('dlg-manage');
+  const row = (name: string) => manage.locator('.manage-row', { hasText: name });
+  await row('事件').getByTitle('重命名').click();
+  await manage.locator('.manage-edit input').fill('大事');
+  await manage.locator('.manage-edit input').press('Enter');
+  await expect(row('大事')).toHaveCount(1);
+  await expect(page.getByTestId('nav-category-大事')).toContainText('1');
+
+  // 删除空类别：直接确认
+  await r.queueAnswer(0);
+  await row('随感').getByTitle('删除').click();
+  await expect(row('随感')).toHaveCount(0);
+
+  // 删除有文章的类别：必须指定去向
+  await row('大事').getByTitle('删除').click();
+  const del = page.getByTestId('dlg-delete-category');
+  await expect(del).toContainText('1');
+  await del.locator('select').selectOption({ label: '日记' });
+  await del.getByRole('button', { name: '移动文章并删除类别' }).click();
+  await expect(del).toHaveCount(0);
+  await expect(page.getByTestId('nav-category-日记')).toContainText('2');
+  await expect(page.getByTestId('nav-category-大事')).toHaveCount(0);
+
+  // 保存后重开仍然如此（由存储层保证，这里只确认可以保存）
+  await save(r);
+});
+
+test('标签：可以没有、可以多个；多标签筛选的两种方式；删除标签', async () => {
+  const { page } = r;
+  await writeArticle(r, '甲', '有两个标签');
+  await addTag(r, '学校');
+  await addTag(r, '工作');
+  await writeArticle(r, '乙', '只有一个标签');
+  // 选已有的标签
+  await page.getByTestId('meta-add-tag').click();
+  await page.getByTestId('tag-menu').locator('.menu-item', { hasText: '工作' }).click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('meta-tag')).toHaveText(['工作']);
+  await writeArticle(r, '丙', '没有标签');
+  await expect(page.getByTestId('meta-tag')).toHaveCount(0);
+
+  await expect(page.getByTestId('nav-tag-学校')).toContainText('1');
+  await expect(page.getByTestId('nav-tag-工作')).toContainText('2');
+
+  // 单个标签
+  await page.getByTestId('nav-tag-工作').click();
+  expect((await rowTitles(r)).sort()).toEqual(['乙', '甲']);
+  // 多选：默认“同时满足”
+  await page.getByTestId('nav-tag-学校').click({ modifiers: [MOD] });
+  expect(await rowTitles(r)).toEqual(['甲']);
+  await expect(page.getByTestId('tag-mode')).toHaveText('同时满足');
+  await page.getByTestId('tag-mode').click();
+  await expect(page.getByTestId('tag-mode')).toHaveText('任一满足');
+  expect((await rowTitles(r)).sort()).toEqual(['乙', '甲']);
+  // 清除筛选
+  await page.getByRole('button', { name: '全部清除' }).click();
+  await expect(page.getByTestId('article-row')).toHaveCount(3);
+
+  // 从文章上摘掉一个标签
+  await page.getByTestId('article-row').filter({ hasText: '甲' }).click();
+  await page.getByTestId('meta-tag').filter({ hasText: '学校' }).getByTitle('移除这个标签').click();
+  await expect(page.getByTestId('meta-tag')).toHaveText(['工作']);
+  await expect(page.getByTestId('nav-tag-学校')).toContainText('0');
+
+  // 删除标签：从所有文章上摘掉
+  await page.getByTestId('nav-manage').click();
+  const manage = page.getByTestId('dlg-manage');
+  await manage.getByRole('button', { name: /标签/ }).first().click();
+  await r.queueAnswer(0);
+  await manage.locator('.manage-row', { hasText: '工作' }).getByTitle('删除').click();
+  await expect(manage.locator('.manage-row', { hasText: '工作' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('nav-tag-工作')).toHaveCount(0);
+  await expect(page.getByTestId('meta-tag')).toHaveCount(0);
+});
+
+test('固有时间：默认等于创建时间，可单独修改；据此排序、分组、筛选', async () => {
+  const { page } = r;
+  const now = new Date();
+  const thisYear = String(now.getFullYear());
+  const thisMonthLabel = `${now.getFullYear()}年${now.getMonth() + 1}月`;
+
+  await writeArticle(r, '今天写的', '今天');
+  const inherent = page.getByTestId('meta-inherent');
+  await expect(inherent).toContainText(`${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日`);
+  await expect(inherent).not.toHaveClass(/changed/);
+
+  await writeArticle(r, '补写的旧日记', '其实写的是去年三月的事');
+  await inherent.click();
+  await page.getByTestId('inherent-input').fill('2025-03-15T08:30');
+  await expect(inherent).toContainText('2025年3月15日 周六 08:30');
+  await expect(inherent).toHaveClass(/changed/);
+  await page.keyboard.press('Escape');
+  // 创建时间不受影响
+  await expect(page.getByTestId('statusbar')).toContainText(`创建 ${thisYear}-`);
+
+  await writeArticle(r, '更早的', '前年的事');
+  await inherent.click();
+  await page.getByTestId('inherent-input').fill('2024-12-31T23:59');
+  await page.keyboard.press('Escape');
+
+  // 默认按固有时间从新到旧，并按月分组
+  expect(await rowTitles(r)).toEqual(['今天写的', '补写的旧日记', '更早的']);
+  await expect(page.locator('.list-group')).toHaveText([new RegExp(thisMonthLabel), /2025年3月/, /2024年12月/]);
+  await page.getByTestId('sort-dir').click();
+  expect(await rowTitles(r)).toEqual(['更早的', '补写的旧日记', '今天写的']);
+  // 按创建时间排序：与固有时间无关
+  await page.getByTestId('sort-key').selectOption('created');
+  expect(await rowTitles(r)).toEqual(['今天写的', '补写的旧日记', '更早的']);
+  await page.getByTestId('sort-key').selectOption('inherent');
+  await page.getByTestId('sort-dir').click();
+
+  // 侧边栏的年、月
+  await page.getByTestId('nav-year-2025').click();
+  expect(await rowTitles(r)).toEqual(['补写的旧日记']);
+  await expect(page.getByTestId('filter-chips')).toContainText('2025年');
+  await page.locator('.side-year', { hasText: '2024年' }).locator('.side-twisty').click();
+  await page.getByTestId('nav-month-2024-12').click();
+  expect(await rowTitles(r)).toEqual(['更早的']);
+  await page.getByTestId('nav-month-2024-12').click(); // 再点一次取消
+  await expect(page.getByTestId('article-row')).toHaveCount(3);
+
+  // 自定义范围
+  await page.getByTestId('time-range').click();
+  await page.getByTestId('range-from').fill('2024-12-01');
+  await page.getByTestId('range-to').fill('2025-03-15');
+  await page.getByTestId('time-range-ok').click();
+  expect(await rowTitles(r)).toEqual(['补写的旧日记', '更早的']);
+  await page.getByRole('button', { name: '全部清除' }).click();
+
+  // 恢复为创建时间
+  await page.getByTestId('article-row').filter({ hasText: '补写的旧日记' }).click();
+  await inherent.click();
+  await page.getByTestId('inherent-reset').click();
+  await page.keyboard.press('Escape');
+  await expect(inherent).not.toHaveClass(/changed/);
+  await expect(page.getByTestId('nav-year-2025')).toHaveCount(0);
+
+  // 修改固有时间不算修改内容：保存后“修改时间”仍是首次保存的那一次
+  await save(r);
+  await inherent.click();
+  await page.getByTestId('inherent-input').fill('2025-06-01T10:00');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('save-state')).toHaveClass(/dirty/);
+  await save(r);
+  await expect(page.getByTestId('open-history')).not.toContainText('共');
+});
+
+test('筛选条件可以叠加：类别 + 标签 + 时间', async () => {
+  const { page } = r;
+  await writeArticle(r, '日记·学校', 'a');
+  await addTag(r, '学校');
+  await writeArticle(r, '日记·工作', 'b');
+  await addTag(r, '工作');
+  await page.getByTestId('add-category').click();
+  await answerPrompt(r, '随感');
+  await writeArticle(r, '随感·学校', 'c');
+  await page.getByTestId('meta-category').selectOption({ label: '随感' });
+  await addTag(r, '学校');
+  await page.getByTestId('meta-inherent').click();
+  await page.getByTestId('inherent-input').fill('2020-01-01T00:00');
+  await page.keyboard.press('Escape');
+
+  await page.getByTestId('nav-tag-学校').click();
+  expect((await rowTitles(r)).sort()).toEqual(['日记·学校', '随感·学校']);
+  await page.getByTestId('nav-category-随感').click();
+  expect(await rowTitles(r)).toEqual(['随感·学校']);
+  await page.getByTestId('nav-year-2020').click();
+  expect(await rowTitles(r)).toEqual(['随感·学校']);
+  await page.getByTestId('nav-category-日记').click();
+  await expect(page.getByTestId('article-row')).toHaveCount(0);
+  await expect(page.locator('.list-empty')).toContainText('没有符合条件的文章');
+});

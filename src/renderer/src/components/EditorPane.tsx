@@ -1,0 +1,149 @@
+import { FilePenLine, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import { formatInstant } from '../../../shared/time';
+import { changeTitle, focusRequest, newArticle, purgeArticle, restoreArticle } from '../actions';
+import { controller } from '../editor/controller';
+import { SYSTEM_FONT_STACK } from '../editor/fonts';
+import { resetFieldHistory } from '../fieldHistory';
+import { imeKey } from '../ime';
+import { useStore } from '../store';
+import { FindBar } from './FindBar';
+import { MetaBar } from './MetaBar';
+import { StatusBar } from './StatusBar';
+import { Toolbar } from './Toolbar';
+
+export function EditorPane(): React.JSX.Element {
+  const meta = useStore((s) => (s.currentId ? (s.articles.get(s.currentId) ?? null) : null));
+  const titleDraft = useStore((s) => s.titleDraft);
+  const findOpen = useStore((s) => s.findOpen);
+  const prefs = useStore((s) => s.prefs);
+  const locked = useStore((s) => s.recovery !== null);
+  const hasArticles = useStore((s) => s.articles.size > 0);
+  const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const hostRef = useRef<HTMLDivElement>(null);
+  const titleRef = useRef<HTMLInputElement>(null);
+  const open = meta !== null;
+
+  // 把（全局唯一的）编辑器挂到页面里。
+  useLayoutEffect(() => {
+    if (!open) return;
+    const host = hostRef.current;
+    host?.appendChild(controller.host);
+    controller.setScroller(scrollRef.current);
+    return () => {
+      controller.setScroller(null);
+      controller.host.remove();
+    };
+  }, [open]);
+
+  useEffect(() => {
+    const onFocus = (): void => {
+      const target = focusRequest.target;
+      focusRequest.target = null;
+      requestAnimationFrame(() => {
+        if (target === 'title') {
+          titleRef.current?.focus();
+          titleRef.current?.select();
+        } else if (target === 'body') controller.focus();
+      });
+    };
+    focusRequest.listeners.add(onFocus);
+    return () => {
+      focusRequest.listeners.delete(onFocus);
+    };
+  }, []);
+
+  // 换了一篇文章：标题框里“撤销”能回到的，只能是这一篇的标题。
+  const articleId = meta?.id ?? null;
+  useEffect(() => {
+    resetFieldHistory(titleRef.current);
+  }, [articleId]);
+
+  const trashed = meta !== null && meta.deletedAt !== null;
+  const readOnly = trashed || locked;
+
+  const pageStyle = {
+    '--doc-font': prefs.defaultFontFamily || SYSTEM_FONT_STACK,
+    '--doc-size': `${prefs.defaultFontSize}pt`,
+    '--zoom': String(prefs.zoom / 100),
+    zoom: prefs.zoom / 100,
+  } as React.CSSProperties;
+
+  return (
+    <section className="editor-pane" data-testid="editor-pane">
+      <Toolbar />
+      <div className="editor-area">
+        {open && findOpen && <FindBar />}
+        {meta === null ? (
+          <div className="editor-empty">
+            <FilePenLine size={40} strokeWidth={1.2} />
+            <p>{hasArticles ? '从左边的列表里选一篇文章，或者' : '这个文件里还没有文章。'}</p>
+            <button className="btn primary" onClick={() => void newArticle()} disabled={locked} data-testid="empty-new">
+              <Plus size={15} /> 新建文章
+            </button>
+          </div>
+        ) : (
+          <div className="editor-scroll" ref={scrollRef} data-testid="editor-scroll">
+            {trashed && (
+              <div className="banner" data-testid="trash-banner">
+                <span>
+                  这篇文章在回收站里{meta.deletedAt ? `（删除于 ${formatInstant(meta.deletedAt)}）` : ''}，目前只能查看。
+                </span>
+                <button className="btn small" onClick={() => void restoreArticle(meta.id)} disabled={locked} data-testid="restore-article">
+                  <RotateCcw size={13} /> 还原
+                </button>
+                <button className="btn small danger" onClick={() => void purgeArticle(meta.id)} disabled={locked} data-testid="purge-article">
+                  <Trash2 size={13} /> 永久删除
+                </button>
+              </div>
+            )}
+            {snap.degraded && !trashed && (
+              <div className="banner warn">
+                <span>这篇文章里有当前版本不认识的内容。为避免损坏，已按只读方式打开。</span>
+                <button className="btn small" onClick={() => controller.forceEditable()}>
+                  仍要编辑（不认识的内容会被舍弃）
+                </button>
+              </div>
+            )}
+            <div className="page" style={pageStyle}>
+              <input
+                ref={titleRef}
+                className="title-input"
+                value={titleDraft}
+                placeholder="标题"
+                disabled={readOnly}
+                maxLength={300}
+                spellCheck={false}
+                data-testid="title-input"
+                onChange={(e) => changeTitle(e.target.value)}
+                onBlur={() => void controller.flush()}
+                onKeyDown={(e) => {
+                  // 输入法选词期间的回车、方向键是给输入法的，不是“跳到正文”。
+                  if (imeKey(e)) return;
+                  if (e.key === 'Enter' || e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    controller.focus('start');
+                  }
+                }}
+              />
+              <MetaBar meta={meta} disabled={readOnly} />
+              <div className="page-rule" />
+              <div className="page-body" ref={hostRef} />
+              <div
+                className="page-fill"
+                onMouseDown={(e) => {
+                  // 点正文下方的空白处：把光标放到文末。
+                  e.preventDefault();
+                  if (snap.editable) controller.focus('end');
+                }}
+              />
+            </div>
+          </div>
+        )}
+      </div>
+      <StatusBar meta={meta} />
+    </section>
+  );
+}

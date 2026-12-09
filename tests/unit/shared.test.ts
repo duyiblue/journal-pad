@@ -1,0 +1,226 @@
+import { describe, expect, it } from 'vitest';
+import { searchVault } from '../../src/main/search';
+import { Vault } from '../../src/main/vault';
+import { compileQuery, countMatches, findAll, makeSnippet } from '../../src/shared/search';
+import { countText, docToLines, docToText, isDocEmpty, makeExcerpt } from '../../src/shared/text';
+import {
+  formatStampCompact,
+  formatStampDate,
+  inputValueToStamp,
+  isValidStamp,
+  stampToInputValue,
+  stampWeekday,
+  toLocalStamp,
+} from '../../src/shared/time';
+import type { DocJson } from '../../src/shared/types';
+import { doc } from './helpers';
+
+describe('字数统计', () => {
+  it('中文按字、西文按词', () => {
+    expect(countText('').words).toBe(0);
+    expect(countText('你好世界').words).toBe(4);
+    expect(countText('Hello world').words).toBe(2);
+    expect(countText('你好，world。').words).toBe(5);
+    expect(countText('今天学了 TypeScript 和 React 18').words).toBe(8);
+    expect(countText('  多个   空格\n\n和换行\t ').words).toBe(7);
+    expect(countText("don't stop-believing").words).toBe(2);
+    expect(countText('3.14 是圆周率').words).toBe(5);
+  });
+
+  it('字符数不计空白；代理对算一个字符', () => {
+    expect(countText('a b\nc').chars).toBe(3);
+    expect(countText('你 好').chars).toBe(2);
+    expect(countText('𠮷野家').chars).toBe(3); // 𠮷 在扩展 B 区
+    expect(countText('𠮷野家').words).toBe(3);
+    expect(countText('😀😀').chars).toBe(2);
+    expect(countText('全角　空格').chars).toBe(4);
+  });
+
+  it('日文、韩文也按字计', () => {
+    expect(countText('こんにちは').words).toBe(5);
+    expect(countText('안녕하세요').words).toBe(5);
+  });
+});
+
+describe('文档 → 纯文本', () => {
+  const rich: DocJson = {
+    type: 'doc',
+    content: [
+      {
+        type: 'paragraph',
+        content: [
+          { type: 'text', text: '普通' },
+          { type: 'text', text: '加粗', marks: [{ type: 'bold' }] },
+          { type: 'hardBreak' },
+          { type: 'text', text: '换行后' },
+        ],
+      },
+      { type: 'paragraph' },
+      {
+        type: 'bulletList',
+        content: [
+          { type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: '第一项' }] }] },
+          {
+            type: 'listItem',
+            content: [
+              { type: 'paragraph', content: [{ type: 'text', text: '第二项' }] },
+              {
+                type: 'orderedList',
+                content: [{ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: '嵌套' }] }] }],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  it('每个文本块一行，格式标记不影响文本', () => {
+    expect(docToLines(rich)).toEqual(['普通加粗\n换行后', '', '第一项', '第二项', '嵌套']);
+    expect(docToText(rich)).toBe('普通加粗\n换行后\n\n第一项\n第二项\n嵌套');
+  });
+
+  it('空文档与异常输入', () => {
+    expect(isDocEmpty(doc())).toBe(true);
+    expect(isDocEmpty(doc('', '  '))).toBe(true);
+    expect(isDocEmpty(doc('x'))).toBe(false);
+    expect(docToText(null)).toBe('');
+    expect(docToText({ type: 'doc' })).toBe('');
+  });
+
+  it('摘要压缩空白并截断', () => {
+    expect(makeExcerpt('  第一行\n\n  第二行   尾巴 ')).toBe('第一行 第二行 尾巴');
+    expect(makeExcerpt('字'.repeat(500), 10)).toBe('字'.repeat(10));
+  });
+});
+
+describe('精确检索', () => {
+  const all = (text: string, q: string, o = {}): [number, number][] => findAll(text, compileQuery(q, o)!);
+
+  it('字面量匹配，特殊字符不被当成正则', () => {
+    expect(all('a.b a+b a*b (x) [y] $5 ^ \\ {1}', '.')).toEqual([[1, 2]]);
+    expect(all('1+1=2, (1+1)*2=4', '1+1')).toEqual([
+      [0, 3],
+      [8, 11],
+    ]);
+    expect(all('价格是 $5.00', '$5.00')).toEqual([[4, 9]]);
+    expect(all('路径 C:\\Users\\me', '\\Users')).toEqual([[5, 11]]);
+    expect(all('a-b-c', '-')).toEqual([
+      [1, 2],
+      [3, 4],
+    ]);
+    expect(compileQuery('')).toBeNull();
+  });
+
+  it('中文是子串匹配，连续出现不重叠', () => {
+    expect(all('我爱北京天安门，天安门上太阳升', '天安门')).toEqual([
+      [4, 7],
+      [8, 11],
+    ]);
+    expect(all('哈哈哈哈哈', '哈哈')).toEqual([
+      [0, 2],
+      [2, 4],
+    ]);
+    expect(all('没有这个词', '爱情')).toEqual([]);
+  });
+
+  it('默认不区分大小写，可以打开区分', () => {
+    expect(all('Apple apple APPLE', 'apple').length).toBe(3);
+    expect(all('Apple apple APPLE', 'apple', { caseSensitive: true })).toEqual([[6, 11]]);
+  });
+
+  it('全字匹配只约束西文单词，中文两侧不受限', () => {
+    expect(all('art party start art.', 'art', { wholeWord: true })).toEqual([
+      [0, 3],
+      [16, 19],
+    ]);
+    expect(all('我的art作品 smart', 'art', { wholeWord: true })).toEqual([[2, 5]]);
+    expect(all('一生的爱情故事', '爱情', { wholeWord: true })).toEqual([[3, 5]]);
+    expect(all('v2 v20 v2.1', 'v2', { wholeWord: true })).toEqual([
+      [0, 2],
+      [7, 9],
+    ]);
+  });
+
+  it('计数与上限', () => {
+    const re = compileQuery('的')!;
+    expect(countMatches('的'.repeat(50), re)).toBe(50);
+    expect(countMatches('的'.repeat(50), re, 10)).toBe(10);
+    expect(countMatches('', re)).toBe(0);
+  });
+
+  it('摘要片段：不跨行，标出匹配位置', () => {
+    const text = '第一行不相关\n' + '前'.repeat(30) + '关键词' + '后'.repeat(60) + '\n第三行';
+    const start = text.indexOf('关键词');
+    const s = makeSnippet(text, [start, start + 3]);
+    expect(s.text.startsWith('…')).toBe(true);
+    expect(s.text.endsWith('…')).toBe(true);
+    expect(s.text.includes('\n')).toBe(false);
+    expect(s.text.slice(s.range[0], s.range[1])).toBe('关键词');
+
+    const short = makeSnippet('  开头就是关键词', [6, 9]);
+    expect(short.text).toBe('开头就是关键词');
+    expect(short.text.slice(short.range[0], short.range[1])).toBe('关键词');
+  });
+
+  it('跨文章检索：标题和正文都搜，回收站默认不搜', () => {
+    const v = Vault.createEmpty(0);
+    const cat = v.addCategory('日记', 0).id;
+    const a = v.createArticle({ categoryId: cat, title: '关于爱情', doc: doc('爱情是什么？', '没人说得清爱情。') }, 1);
+    const b = v.createArticle({ categoryId: cat, title: '工作', doc: doc('今天加班。') }, 2);
+    const c = v.createArticle({ categoryId: cat, title: '旧事', doc: doc('那时候的爱情') }, 3);
+    v.trash([c.id], 4);
+
+    const r = searchVault(v, { query: '爱情', options: {} });
+    expect(r.hits.map((h) => h.id)).toEqual([a.id]);
+    expect(r.hits[0]).toMatchObject({ count: 2, titleRanges: [[2, 4]] });
+    expect(r.hits[0]!.snippet!.text).toContain('爱情是什么');
+
+    expect(searchVault(v, { query: '爱情', options: {}, includeTrash: true }).hits.length).toBe(2);
+    expect(searchVault(v, { query: '加班', options: {} }).hits.map((h) => h.id)).toEqual([b.id]);
+    expect(searchVault(v, { query: '工作', options: {} }).hits[0]).toMatchObject({ id: b.id, count: 0, snippet: null });
+    expect(searchVault(v, { query: '', options: {} }).hits).toEqual([]);
+
+    // 编辑之后立刻能搜到新内容
+    v.updateArticle(b.id, { doc: doc('今天加班。', '突然想到爱情。') }, 5);
+    expect(searchVault(v, { query: '爱情', options: {} }).hits.length).toBe(2);
+  });
+});
+
+describe('固有时间', () => {
+  it('合法性检查', () => {
+    expect(isValidStamp('2026-12-08T21:30:00')).toBe(true);
+    expect(isValidStamp('2024-02-29T00:00:00')).toBe(true);
+    expect(isValidStamp('2026-02-29T00:00:00')).toBe(false);
+    expect(isValidStamp('2026-13-01T00:00:00')).toBe(false);
+    expect(isValidStamp('2026-12-08T24:00:00')).toBe(false);
+    expect(isValidStamp('2026-12-08 21:30:00')).toBe(false);
+    expect(isValidStamp('2026-12-08')).toBe(false);
+    expect(isValidStamp(12345)).toBe(false);
+  });
+
+  it('与物理时间、输入框的互转', () => {
+    const ms = new Date(2026, 11, 8, 21, 30, 5).getTime();
+    expect(toLocalStamp(ms)).toBe('2026-12-08T21:30:05');
+    expect(stampToInputValue('2026-12-08T21:30:05')).toBe('2026-12-08T21:30');
+    expect(inputValueToStamp('2026-12-05T08:15')).toBe('2026-12-05T08:15:00');
+    expect(inputValueToStamp('2026-12-08T21:30', '2026-12-08T21:30:05')).toBe('2026-12-08T21:30:05');
+    expect(inputValueToStamp('')).toBeNull();
+    expect(inputValueToStamp('2026-02-31T08:15')).toBeNull();
+    expect(inputValueToStamp('12026-02-01T08:15')).toBeNull();
+  });
+
+  it('格式化与星期（与时区无关）', () => {
+    expect(stampWeekday('2026-12-08T00:00:00')).toBe('周二');
+    expect(stampWeekday('2000-01-01T23:59:59')).toBe('周六');
+    expect(formatStampDate('2026-12-08T21:30:00')).toBe('2026年12月8日 周二');
+    expect(formatStampCompact('2026-12-08T21:30:00')).toBe('2026-12-08 21:30');
+    expect(formatStampCompact('2026-12-08T21:30:00', false)).toBe('2026-12-08');
+  });
+
+  it('字符串顺序就是时间顺序', () => {
+    const stamps = ['2026-12-08T21:30:00', '2025-01-01T00:00:00', '2026-02-03T04:05:06', '2026-12-08T09:00:00'];
+    const sorted = [...stamps].sort();
+    expect(sorted).toEqual(['2025-01-01T00:00:00', '2026-02-03T04:05:06', '2026-12-08T09:00:00', '2026-12-08T21:30:00']);
+  });
+});

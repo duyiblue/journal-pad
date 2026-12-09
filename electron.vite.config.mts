@@ -1,0 +1,42 @@
+import react from '@vitejs/plugin-react';
+import { defineConfig } from 'electron-vite';
+import type { Plugin } from 'vite';
+
+/**
+ * 正式构建使用 index.html 里那条严格的内容安全策略（禁止一切网络连接）。
+ * 开发模式下界面由本机的 Vite 服务提供，热更新需要内联脚本和 WebSocket，
+ * 所以只在开发模式把策略放宽到“仅限本机”。
+ */
+function devContentSecurityPolicy(): Plugin {
+  const devPolicy = [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data:",
+    "font-src 'self' data:",
+    "connect-src 'self' ws://localhost:* ws://127.0.0.1:*",
+    "base-uri 'none'",
+    "form-action 'none'",
+    "frame-src 'none'",
+    "object-src 'none'",
+  ].join('; ');
+  return {
+    name: 'journal-pad-dev-csp',
+    apply: 'serve',
+    transformIndexHtml(html) {
+      return html.replace(/(http-equiv="Content-Security-Policy"\s+content=")[^"]*(")/, `$1${devPolicy}$2`);
+    },
+  };
+}
+
+export default defineConfig({
+  main: {},
+  preload: {},
+  renderer: {
+    plugins: [react(), devContentSecurityPolicy()],
+    build: {
+      // 所有界面资源都打包进应用，运行时不从任何地方下载东西。
+      assetsInlineLimit: 0,
+    },
+  },
+});

@@ -1,0 +1,387 @@
+/**
+ * 界面逻辑的测试台：真实的 actions / store / 编辑器控制器，对面接一个“假的主进程”。
+ *
+ * 假的主进程并不假在数据上——它背后是一个真正的 FileSession（真实的 Vault、真实的加密文件，写在临时目录里），
+ * 假的只是 Electron 那一层：这里的各个调用照着 src/main/app/ipc.ts 逐个对应着写，没有窗口、菜单和系统对话框。
+ *
+ * 它存在的意义是“线路可控”：界面和主进程之间的消息严格按顺序、带延迟地传递，测试可以把某一条回复
+ * 扣在路上（gateReply），在这个空当里让“用户”打字、切换文章——这类时序在真实应用里只有碰巧才遇得到。
+ */
+
+import { vi } from 'vitest';
+import { FileSession } from '../../src/main/fileSession';
+import { searchVault } from '../../src/main/search';
+import { saveResultOf, stateOf } from '../../src/main/sessionView';
+import type { ConfirmOptions, EventMap, EventName } from '../../src/shared/api';
+import { toErrorInfo, JournalPadError } from '../../src/shared/errors';
+import { docToText } from '../../src/shared/text';
+import { DEFAULT_PREFS, type BootState, type Change, type DocJson, type RecoveryInfo } from '../../src/shared/types';
+import { makeTempEnv, type TempEnv } from '../unit/helpers';
+
+export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+const PW = 'correct-horse-battery';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Handler = (...args: any[]) => unknown;
+
+interface Gate {
+  method: string;
+  arrived: () => void;
+  hold: Promise<void>;
+}
+
+export class FakeMain {
+  hasSession = true;
+  /** 原生确认框的回答（按顺序取用）；用完了就按“取消”算。 */
+  confirmAnswers: number[] = [];
+  /** 弹出过的确认框。 */
+  confirms: ConfirmOptions[] = [];
+  /** 界面上报的错误。 */
+  reported: { source: string; name: string }[] = [];
+  /** 线路上发生过的事，按时间顺序。 */
+  log: string[] = [];
+  /** 单程延迟。 */
+  latencyMs = 1;
+  /** 启动时要不要假装有待处理的恢复数据。 */
+  recovery: RecoveryInfo | null = null;
+
+  private readonly listeners = new Map<string, Set<(payload: unknown) => void>>();
+  private inTail: Promise<void> = Promise.resolve();
+  private outTail: Promise<void> = Promise.resolve();
+  private pending = 0;
+  private gates: Gate[] = [];
+  private readonly arrivals: string[] = [];
+  private flushSeq = 0;
+  private readonly flushWaiters = new Map<number, (unsynced: boolean) => void>();
+
+  private constructor(
+    readonly session: FileSession,
+    readonly env: TempEnv,
+  ) {}
+
+  static async create(): Promise<FakeMain> {
+    const env = await makeTempEnv();
+    const session = await FileSession.create(env.file(), PW, env.env);
+    return new FakeMain(session, env);
+  }
+
+  get vault(): FileSession['vault'] {
+    return this.session.vault;
+  }
+
+  /** 主进程里这篇文章的正文（纯文字）。 */
+  text(id: string): string {
+    return docToText(this.vault.getDoc(id));
+  }
+
+  // ---- 线路 -----------------------------------------------------------------
+
+  /**
+   * 把下一条名为 method 的调用的“回复”扣在路上（它后面的回复也跟着排队，就像主进程卡了一下）。
+   * arrived：这条调用已经到达主进程并处理完了；release()：放行。
+   */
+  gateReply(method: string): { arrived: Promise<void>; release: () => void } {
+    let arrived!: () => void;
+    let release!: () => void;
+    const arrivedP = new Promise<void>((r) => (arrived = r));
+    const hold = new Promise<void>((r) => (release = r));
+    this.gates.push({ method, arrived, hold });
+    return { arrived: arrivedP, release };
+  }
+
+  /** 等到（从现在算起）第 n 条名为 method 的调用到达主进程。 */
+  waitArrival(method: string, n = 1): Promise<void> {
+    const count = (): number => this.arrivals.filter((m) => m === method).length;
+    const target = count() + n;
+    return new Promise((resolve) => {
+      const tick = (): void => {
+        if (count() >= target) resolve();
+        else setTimeout(tick, 0);
+      };
+      tick();
+    });
+  }
+
+  invoke(method: string, args: unknown[]): Promise<unknown> {
+    const payload = structuredClone(args);
+    this.pending++;
+    return new Promise((resolve) => {
+      this.inTail = this.inTail
+        .then(() => sleep(this.latencyMs))
+        .then(() => {
+          this.arrivals.push(method);
+          this.log.push(`> ${method}(${summarize(payload)})`);
+          let result: Promise<unknown>;
+          try {
+            const fn = this.handlers[method];
+            if (!fn) throw new JournalPadError('INVALID', '未知的调用');
+            result = Promise.resolve(fn(...payload));
+          } catch (err) {
+            result = Promise.reject(err);
+          }
+          const at = this.gates.findIndex((g) => g.method === method);
+          const gate = at >= 0 ? this.gates.splice(at, 1)[0]! : null;
+          gate?.arrived();
+          void result
+            .then(
+              (value) => ({ ok: true as const, value }),
+              (err: unknown) => ({ ok: false as const, error: toErrorInfo(err) }),
+            )
+            .then((res) => {
+              const reply = structuredClone(res);
+              this.outTail = this.outTail
+                .then(() => gate?.hold)
+                .then(() => sleep(this.latencyMs))
+                .then(() => {
+                  this.log.push(`< ${method} ${reply.ok ? 'ok' : reply.error.code}`);
+                  this.pending--;
+                  resolve(reply);
+                });
+            });
+        });
+    });
+  }
+
+  on(event: string, listener: (payload: unknown) => void): () => void {
+    let set = this.listeners.get(event);
+    if (!set) this.listeners.set(event, (set = new Set()));
+    set.add(listener);
+    return () => set.delete(listener);
+  }
+
+  /** 主进程发给界面的事件，和回复走同一条有序的线路。 */
+  emit<K extends EventName>(event: K, payload: EventMap[K]): void {
+    const cloned = structuredClone(payload);
+    this.outTail = this.outTail.then(() => {
+      for (const fn of [...(this.listeners.get(event) ?? [])]) fn(cloned);
+    });
+  }
+
+  flushDone(token: number, unsynced: boolean): void {
+    this.flushWaiters.get(token)?.(unsynced);
+  }
+
+  /** 相当于主进程的 requestFlush：让界面把没同步的内容交过来，返回它是否报告“还有交不出来的”。 */
+  requestFlush(): Promise<boolean> {
+    return new Promise((resolve) => {
+      const token = ++this.flushSeq;
+      this.flushWaiters.set(token, (unsynced) => {
+        this.flushWaiters.delete(token);
+        resolve(unsynced);
+      });
+      this.emit('flush', token);
+    });
+  }
+
+  /** 等到线路上没有在途的消息，并且界面的防抖定时器都已经触发过。 */
+  async settle(ms = 450): Promise<void> {
+    for (;;) {
+      await sleep(ms);
+      if (this.pending > 0) continue;
+      await sleep(25);
+      if (this.pending === 0) return;
+    }
+  }
+
+  async dispose(): Promise<void> {
+    try {
+      await this.session.idle();
+      if (!this.session.isClosed) await this.session.close('discard');
+    } finally {
+      await this.env.cleanup();
+    }
+  }
+
+  // ---- 各个调用：照着 src/main/app/ipc.ts 写 ---------------------------------
+
+  private need(): FileSession {
+    if (!this.hasSession || this.session.isClosed) throw new JournalPadError('NO_SESSION', '当前没有打开的文件');
+    return this.session;
+  }
+
+  private changed(change: Omit<Change, 'info'>): Change {
+    const s = this.session;
+    s.noteMutation();
+    this.emit('session-info', s.info());
+    return { ...change, info: s.info() };
+  }
+
+  handlers: Record<string, Handler> = {
+    boot: (): BootState => ({
+      platform: 'darwin',
+      appVersion: 'test',
+      prefs: { ...DEFAULT_PREFS },
+      recentFiles: [],
+      session: this.hasSession ? stateOf(this.session) : null,
+      recovery: this.hasSession ? this.recovery : null,
+      pendingOpenPath: null,
+      pendingCreatePath: null,
+      pendingInfo: null,
+      testMode: true,
+    }),
+    setPrefs: (patch: object) => ({ ...DEFAULT_PREFS, ...patch }),
+    removeRecent: () => [],
+    reportError: (info: { source: string; name: string }) => {
+      this.reported.push({ source: info.source, name: info.name });
+    },
+    confirm: (opts: ConfirmOptions) => {
+      this.confirms.push(opts);
+      return this.confirmAnswers.shift() ?? opts.cancelId ?? 1;
+    },
+
+    save: async () => {
+      const s = this.need();
+      const repairs = s.vault.repairCount;
+      await s.save();
+      this.emit('session-info', s.info());
+      return saveResultOf(s, s.takeSavedIds(), repairs);
+    },
+    revert: async () => {
+      const s = this.need();
+      await s.revert();
+      this.emit('session-info', s.info());
+      return stateOf(s);
+    },
+    closeFile: () => {
+      this.hasSession = false;
+      this.emit('session-closed', null);
+      return true;
+    },
+
+    createArticle: (input: Parameters<FileSession['vault']['createArticle']>[0]) =>
+      this.changed({ articles: [this.need().vault.createArticle(input, Date.now())] }),
+    getArticle: (id: string) => ({ meta: this.need().vault.getMeta(id), doc: this.need().vault.getDoc(id) }),
+    updateArticle: (id: string, input: { title?: string; doc?: DocJson }) =>
+      this.changed({ articles: [this.need().vault.updateArticle(id, input ?? {}, Date.now())] }),
+    setArticleMeta: (id: string, patch: object) => this.changed({ articles: [this.need().vault.setMeta(id, patch ?? {})] }),
+    trashArticles: (ids: string[]) => this.changed({ articles: this.need().vault.trash(ids, Date.now()) }),
+    restoreArticles: (ids: string[]) => this.changed({ articles: this.need().vault.restore(ids) }),
+    purgeArticles: (ids: string[]) => this.changed({ removedIds: this.need().vault.purgeTrashed(ids) }),
+    discardBlankDraft: (id: string) => {
+      const s = this.need();
+      const removedIds = s.vault.discardBlankDrafts([id]);
+      if (removedIds.length === 0) return { info: s.info() };
+      return this.changed({ removedIds });
+    },
+    getHistory: (id: string) => this.need().vault.getHistory(id),
+    getVersion: (id: string, t: number) => this.need().vault.getVersionDoc(id, t),
+
+    addCategory: (name: string) => {
+      const created = this.need().vault.addCategory(name, Date.now());
+      return { ...this.changed({ categories: [...this.vault.categories] }), created };
+    },
+    renameCategory: (id: string, name: string) => {
+      this.need().vault.renameCategory(id, name);
+      return this.changed({ categories: [...this.vault.categories] });
+    },
+    deleteCategory: (id: string, reassignTo?: string) => {
+      const articles = this.need().vault.deleteCategory(id, reassignTo);
+      return this.changed({ articles, categories: [...this.vault.categories] });
+    },
+    addTag: (name: string) => {
+      const created = this.need().vault.addTag(name, Date.now());
+      return { ...this.changed({ tags: [...this.vault.tags] }), created };
+    },
+    renameTag: (id: string, name: string) => {
+      this.need().vault.renameTag(id, name);
+      return this.changed({ tags: [...this.vault.tags] });
+    },
+    deleteTag: (id: string) => {
+      const articles = this.need().vault.deleteTag(id);
+      return this.changed({ articles, tags: [...this.vault.tags] });
+    },
+
+    search: (req: { query: string; options?: { caseSensitive?: boolean; wholeWord?: boolean }; includeTrash?: boolean }) =>
+      searchVault(this.need().vault, {
+        query: String(req.query).slice(0, 500),
+        options: { caseSensitive: req.options?.caseSensitive === true, wholeWord: req.options?.wholeWord === true },
+        includeTrash: req.includeTrash === true,
+      }),
+  };
+}
+
+function summarize(payload: unknown[]): string {
+  return payload
+    .map((p) => {
+      if (typeof p === 'string') return p.length > 14 ? `${p.slice(0, 12)}…` : p;
+      if (Array.isArray(p)) return `[${p.length}]`;
+      if (p && typeof p === 'object') {
+        const o = p as { doc?: DocJson; title?: unknown };
+        const bits: string[] = [];
+        if (o.doc) bits.push(`doc="${docToText(o.doc).slice(0, 30)}"`);
+        if (typeof o.title === 'string') bits.push(`title="${o.title}"`);
+        return `{${bits.join(' ')}}`;
+      }
+      return String(p);
+    })
+    .join(', ');
+}
+
+type Actions = typeof import('../../src/renderer/src/actions');
+type Store = typeof import('../../src/renderer/src/store');
+type Controller = (typeof import('../../src/renderer/src/editor/controller'))['controller'];
+
+export interface Rig {
+  main: FakeMain;
+  actions: Actions;
+  store: Store;
+  controller: Controller;
+  getState: Store['getState'];
+  setState: Store['setState'];
+  /** 当前文章的 id（一定有的时候用）。 */
+  current: () => string;
+  /** 屏幕上（编辑器里）的正文。 */
+  screen: () => string;
+  dispose: () => Promise<void>;
+}
+
+/**
+ * 启动一套全新的界面逻辑，接到一个全新的假主进程上。文件里已经有一个类别“日记”，并且保存过一次。
+ * prepare 可以在界面启动之前往文件里放东西。
+ */
+export async function bootRenderer(prepare?: (main: FakeMain, category: string) => void | Promise<void>): Promise<Rig> {
+  vi.resetModules(); // 界面这几层都是模块级的单例：每次测试都要重新加载一份
+  const main = await FakeMain.create();
+  const category = main.vault.addCategory('日记', Date.now()).id;
+  await prepare?.(main, category);
+  main.session.noteMutation();
+  await main.session.save();
+  main.session.takeSavedIds();
+  (globalThis as unknown as { __jpMain: FakeMain }).__jpMain = main;
+
+  const actions = await import('../../src/renderer/src/actions');
+  const store = await import('../../src/renderer/src/store');
+  const { controller } = await import('../../src/renderer/src/editor/controller');
+  await actions.bootApp();
+  return {
+    main,
+    actions,
+    store,
+    controller,
+    getState: store.getState,
+    setState: store.setState,
+    current: () => {
+      const id = store.getState().currentId;
+      if (!id) throw new Error('当前没有打开的文章');
+      return id;
+    },
+    screen: () => controller.editor.getText({ blockSeparator: '\n' }),
+    dispose: () => main.dispose(),
+  };
+}
+
+/** 模拟用户在正文里打字（一次普通的输入）。 */
+export function typeText(controller: Controller, text: string): void {
+  const view = controller.editor.view;
+  view.dispatch(view.state.tr.insertText(text));
+}
+
+export function paraDoc(...lines: string[]): DocJson {
+  return {
+    type: 'doc',
+    content: (lines.length ? lines : ['']).map((t) =>
+      t ? { type: 'paragraph', content: [{ type: 'text', text: t }] } : { type: 'paragraph' },
+    ),
+  };
+}

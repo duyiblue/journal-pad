@@ -1,0 +1,190 @@
+/**
+ * 原子写文件：要么完整地换成新内容，要么保持旧内容不变，绝不会留下写了一半的文件。
+ *
+ * 步骤：写到同目录下的临时文件 → 刷盘 → 读回来逐字节核对 → 原子改名覆盖 → 刷目录。
+ * 任何一步失败，原文件都原封不动。
+ */
+
+import { randomBytes } from 'node:crypto';
+import { constants as FS } from 'node:fs';
+import { copyFile, mkdir, open, readdir, readFile, rename, stat, unlink } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
+import { FILE_EXTENSION } from '../../shared/brand';
+import { JournalPadError } from '../../shared/errors';
+
+const TMP_RE = /^\.(.+)\.[0-9a-f]{12}\.tmp$/;
+
+function tmpPathFor(target: string): string {
+  return join(dirname(target), `.${basename(target)}.${randomBytes(6).toString('hex')}.tmp`);
+}
+
+async function renameWithRetry(from: string, to: string): Promise<void> {
+  // Windows 上目标文件被杀毒软件、索引服务短暂占用时会失败，稍等再试。
+  const delays = process.platform === 'win32' ? [0, 50, 150, 400, 1000] : [0];
+  let lastErr: unknown;
+  for (const delay of delays) {
+    if (delay) await new Promise((r) => setTimeout(r, delay));
+    try {
+      await rename(from, to);
+      return;
+    } catch (err) {
+      lastErr = err;
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES') break;
+    }
+  }
+  throw lastErr;
+}
+
+export interface AtomicWriteOptions {
+  /** 新建文件时的权限（已有文件沿用原权限）。默认仅本人可读写。 */
+  mode?: number;
+  /** 写完后读回核对。默认开启。 */
+  verify?: boolean;
+  /** 是否强制刷盘。默认开启；对无关紧要的文件可以关掉。 */
+  sync?: boolean;
+}
+
+export async function writeFileAtomic(target: string, data: Buffer, opts: AtomicWriteOptions = {}): Promise<void> {
+  const dir = dirname(target);
+  let mode = opts.mode ?? 0o600;
+  try {
+    mode = (await stat(target)).mode & 0o777;
+  } catch {
+    /* 目标还不存在 */
+  }
+
+  const tmp = tmpPathFor(target);
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    handle = await open(tmp, 'wx', mode);
+    await handle.writeFile(data);
+    if (opts.sync !== false) await handle.sync();
+    await handle.close();
+    handle = undefined;
+
+    if (opts.verify !== false) {
+      const back = await readFile(tmp);
+      if (!back.equals(data)) {
+        throw new JournalPadError('IO', '写入校验失败：磁盘上的数据与要保存的不一致，原文件未被改动');
+      }
+    }
+    await renameWithRetry(tmp, target);
+  } catch (err) {
+    if (handle) await handle.close().catch(() => undefined);
+    await unlink(tmp).catch(() => undefined);
+    throw err;
+  }
+
+  if (opts.sync !== false && process.platform !== 'win32') {
+    // 把“改名”这件事本身也刷到磁盘上。
+    try {
+      const dh = await open(dir, 'r');
+      try {
+        await dh.sync();
+      } finally {
+        await dh.close();
+      }
+    } catch {
+      /* 有些文件系统不支持对目录 fsync，忽略 */
+    }
+  }
+}
+
+/** 清理上次异常退出时残留的临时文件（只删属于同一个目标文件、且已经放了一阵子的）。 */
+export async function cleanStaleTemps(target: string, olderThanMs = 10 * 60_000): Promise<void> {
+  const dir = dirname(target);
+  const base = basename(target);
+  try {
+    const now = Date.now();
+    for (const name of await readdir(dir)) {
+      const m = TMP_RE.exec(name);
+      if (!m || m[1] !== base) continue;
+      const p = join(dir, name);
+      try {
+        if (now - (await stat(p)).mtimeMs > olderThanMs) await unlink(p);
+      } catch {
+        /* 忽略 */
+      }
+    }
+  } catch {
+    /* 忽略 */
+  }
+}
+
+/** 读取文件开头的若干字节；文件不存在返回 null。 */
+export async function readHead(path: string, length: number): Promise<Buffer | null> {
+  let handle: Awaited<ReturnType<typeof open>>;
+  try {
+    handle = await open(path, 'r');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw err;
+  }
+  try {
+    const buf = Buffer.alloc(length);
+    const { bytesRead } = await handle.read(buf, 0, length, 0);
+    return buf.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
+}
+
+export async function removeIfExists(path: string): Promise<void> {
+  try {
+    await unlink(path);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+  }
+}
+
+export async function fileExists(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 自动备份
+// ---------------------------------------------------------------------------
+
+const BACKUP_RE = new RegExp(`^\\d{4}-\\d{2}-\\d{2}\\.${FILE_EXTENSION}$`);
+
+/**
+ * 每个自然日第一次覆盖保存之前，把磁盘上现有的文件原样拷一份到备份目录（文件本身是加密的，
+ * 备份也就是加密的）。只保留最近 keep 份。
+ * 返回这一天的备份现在是否存在（刚建的或早就有的）；source 不存在、无可备份时返回 false。
+ */
+export async function backupDaily(source: string, backupDir: string, day: string, keep = 7): Promise<boolean> {
+  if (!(await fileExists(source))) return false;
+  await mkdir(backupDir, { recursive: true, mode: 0o700 });
+  const target = join(backupDir, `${day}.${FILE_EXTENSION}`);
+  if (!(await fileExists(target))) {
+    const tmp = `${target}.${randomBytes(4).toString('hex')}.part`;
+    try {
+      await copyFile(source, tmp, FS.COPYFILE_EXCL);
+      await rename(tmp, target);
+    } catch (err) {
+      await unlink(tmp).catch(() => undefined);
+      throw err;
+    }
+  }
+  const names = (await readdir(backupDir)).filter((n) => BACKUP_RE.test(n)).sort();
+  for (const name of names.slice(0, Math.max(0, names.length - keep))) {
+    await unlink(join(backupDir, name)).catch(() => undefined);
+  }
+  return true;
+}
+
+export async function clearBackups(backupDir: string): Promise<void> {
+  try {
+    for (const name of await readdir(backupDir)) {
+      if (BACKUP_RE.test(name) || name.endsWith('.part')) await unlink(join(backupDir, name)).catch(() => undefined);
+    }
+  } catch {
+    /* 目录不存在 */
+  }
+}

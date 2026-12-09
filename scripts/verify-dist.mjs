@@ -1,0 +1,279 @@
+#!/usr/bin/env node
+/**
+ * 打包成品的冒烟验证。
+ *
+ * 端到端测试（npm run test:e2e）跑的是 out/ 里未打包的构建。这个脚本补上最后一段：
+ * 经过 asar 打包、fuses、签名之后，dist/ 里那个真正交给人用的应用还能不能用。它会：
+ *
+ *   1. 生成一个用“正式强度”密钥派生（scrypt N = 2^18）加密的示例文件；
+ *   2. 启动打包好的应用并让它打开这个文件：错误的密码被拒绝，正确的密码能进去；
+ *   3. 新建一篇文章、加粗、保存；确认这期间整个进程树没有任何对外的网络连接；
+ *   4. 退出后用独立的 Python 解密工具确认改动确实写进了文件，且磁盘上没有明文；
+ *   5. 再启动一次，从“最近打开”进入，确认内容和格式都在。
+ *
+ * 动手之前先核对成品的 Info.plist：应用名、标识、关联的文件扩展名都和配置一致。
+ *
+ * 用法：npm run dist && npm run test:dist
+ *
+ * 打包后的应用关掉了主进程的调试入口（fuse），所以这里只能通过 Chromium 的远程调试端口
+ * 操作界面；要弹系统对话框的流程（新建文件、另存为、关闭时的询问）不在这里测，
+ * 它们由端到端测试覆盖。目前只支持 macOS 的打包产物。
+ */
+
+import { chromium } from '@playwright/test';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+/** 应用名（Electron 用 package.json 的 productName；.app 和可执行文件都叫这个名字）。 */
+const PRODUCT = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).productName;
+const PASSWORD = 'correct-horse-battery'; // 示例文件的密码（见 tests/unit/generate.test.ts）
+const SEEDED = 25;
+const TITLE = '成品验证';
+const BODY = '这一段是在打包后的应用里写下的';
+
+function step(message) {
+  console.log(`  ✓ ${message}`);
+}
+
+function fail(message) {
+  throw new Error(message);
+}
+
+function findApp() {
+  if (process.platform !== 'darwin') fail('目前只支持验证 macOS 的打包产物');
+  const dist = join(ROOT, 'dist');
+  const dirs = existsSync(dist) ? readdirSync(dist).filter((n) => n.startsWith('mac')) : [];
+  for (const d of dirs) {
+    const bin = join(dist, d, `${PRODUCT}.app`, 'Contents', 'MacOS', PRODUCT);
+    if (existsSync(bin)) return bin;
+  }
+  return fail('没有找到打包好的应用，请先运行 npm run dist');
+}
+
+function freePort() {
+  return new Promise((res, rej) => {
+    const srv = createServer();
+    srv.once('error', rej);
+    srv.listen(0, '127.0.0.1', () => {
+      const { port } = srv.address();
+      srv.close(() => res(port));
+    });
+  });
+}
+
+async function waitFor(what, fn, timeoutMs = 20_000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      const value = await fn();
+      if (value) return value;
+    } catch {
+      /* 还没准备好 */
+    }
+    if (Date.now() > deadline) fail(`等待超时：${what}`);
+    await new Promise((r) => setTimeout(r, 150));
+  }
+}
+
+/** 启动打包好的应用，返回进程和已经连上的页面。 */
+async function launch(bin, userData, args) {
+  const port = await freePort();
+  const env = { ...process.env, JOURNAL_PAD_USER_DATA: userData };
+  for (const k of ['ELECTRON_RUN_AS_NODE', 'JOURNAL_PAD_TEST', 'JOURNAL_PAD_KDF_LOGN', 'ELECTRON_RENDERER_URL']) delete env[k];
+  const proc = spawn(bin, [...args, `--remote-debugging-port=${port}`], { env, stdio: 'ignore' });
+  const exited = new Promise((res) => proc.once('exit', (code, signal) => res({ code, signal })));
+  try {
+    await waitFor('应用启动', async () => (await fetch(`http://127.0.0.1:${port}/json/version`)).ok);
+    const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
+    const page = await waitFor('窗口出现', () => browser.contexts().flatMap((c) => c.pages())[0]);
+    page.setDefaultTimeout(20_000);
+    return { proc, exited, browser, page };
+  } catch (err) {
+    proc.kill('SIGKILL');
+    throw err;
+  }
+}
+
+/** 像用户按 ⌘Q 那样让应用自己退出；确认它是正常退出的。 */
+async function quit(app) {
+  await app.browser.close().catch(() => undefined);
+  app.proc.kill('SIGTERM');
+  const result = await Promise.race([app.exited, new Promise((r) => setTimeout(() => r(null), 15_000))]);
+  if (result === null) {
+    app.proc.kill('SIGKILL');
+    fail('应用没有在 15 秒内退出');
+  }
+}
+
+function externalSockets(pid) {
+  const children = spawnSync('pgrep', ['-P', String(pid)]).stdout.toString().trim().split('\n').filter(Boolean);
+  const out = spawnSync('lsof', ['-nP', '-a', '-i', '-p', [pid, ...children].join(',')]).stdout.toString();
+  return out
+    .split('\n')
+    .slice(1)
+    .filter((line) => line.trim() && !/127\.0\.0\.1|\[::1\]|localhost/.test(line));
+}
+
+async function filesUnder(dir) {
+  const out = [];
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const p = join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...(await filesUnder(p)));
+    else if (entry.isFile()) out.push(p);
+  }
+  return out;
+}
+
+/** 成品 Info.plist 里的应用名、标识、关联的扩展名，必须和 package.json、electron-builder.yml 一致。 */
+function checkBundleInfo(bin) {
+  const plist = join(dirname(bin), '..', 'Info.plist');
+  const read = (key) => {
+    const r = spawnSync('plutil', ['-extract', key, 'raw', '-o', '-', plist]);
+    return r.status === 0 ? r.stdout.toString('utf8').trim() : null;
+  };
+  const yml = readFileSync(join(ROOT, 'electron-builder.yml'), 'utf8');
+  const appId = /^appId:\s*(\S+)\s*$/m.exec(yml)?.[1];
+  const ext = /^\s*- ext:\s*(\S+)\s*$/m.exec(yml)?.[1];
+  for (const key of ['CFBundleName', 'CFBundleDisplayName']) {
+    if (read(key) !== PRODUCT) fail(`Info.plist 的 ${key} 是“${read(key)}”，应该是“${PRODUCT}”`);
+  }
+  if (!appId || read('CFBundleIdentifier') !== appId) fail(`Info.plist 的 CFBundleIdentifier 是 ${read('CFBundleIdentifier')}，应该是 ${appId}`);
+  if (!ext || read('CFBundleDocumentTypes.0.CFBundleTypeExtensions.0') !== ext) {
+    fail(`Info.plist 关联的扩展名是 ${read('CFBundleDocumentTypes.0.CFBundleTypeExtensions.0')}，应该是 ${ext}`);
+  }
+  step(`成品的名字（${PRODUCT}）、标识（${appId}）、关联的扩展名（.${ext}）与配置一致`);
+  // 这个软件不自动更新：包里不应该有自动更新的配置。
+  if (existsSync(join(dirname(bin), '..', 'Resources', 'app-update.yml'))) fail('包里出现了自动更新配置 app-update.yml');
+}
+
+async function unlock(page, password) {
+  await page.getByTestId('pw-input').fill(password);
+  await page.getByTestId('pw-submit').click();
+}
+
+async function main() {
+  const bin = findApp();
+  console.log(`验证打包成品：${bin}`);
+  checkBundleInfo(bin);
+  const tmp = await mkdtemp(join(tmpdir(), 'journal-pad-dist-'));
+  const file = join(tmp, '成品验证.jp');
+  const userData = join(tmp, 'userData');
+  let app = null;
+  try {
+    // 1. 示例文件（正式强度的密钥派生）
+    const gen = spawnSync(process.execPath, [join(ROOT, 'node_modules', 'vitest', 'vitest.mjs'), 'run', 'tests/unit/generate.test.ts'], {
+      cwd: ROOT,
+      env: { ...process.env, JOURNAL_PAD_GEN_OUT: file, JOURNAL_PAD_GEN_COUNT: String(SEEDED), JOURNAL_PAD_GEN_KDF: 'default' },
+    });
+    if (gen.status !== 0 || !existsSync(file)) fail(`生成示例文件失败：\n${gen.stdout}${gen.stderr}`);
+    const before = await readFile(file);
+    if (before[10] !== 18) fail(`示例文件的密钥派生强度不对（log2 N = ${before[10]}）`);
+    step(`生成示例文件：${SEEDED} 篇文章，scrypt N = 2^18`);
+
+    // 2. 打开：错误密码 / 正确密码
+    app = await launch(bin, userData, [file]);
+    let { page } = app;
+    await page.getByTestId('dlg-open').waitFor();
+    await unlock(page, 'not-the-password');
+    await page.getByTestId('pw-error').waitFor();
+    if (await page.getByTestId('workspace').count()) fail('错误的密码竟然打开了文件');
+    const t0 = Date.now();
+    await unlock(page, PASSWORD);
+    await page.getByTestId('workspace').waitFor();
+    step(`错误密码被拒绝；正确密码解锁成功（${Date.now() - t0} ms）`);
+    await waitFor('文章列表', async () => (await page.getByTestId('nav-all').innerText()).includes(String(SEEDED)));
+
+    // 3. 新建、加粗、保存
+    await page.getByTestId('new-article').click();
+    const title = page.getByTestId('title-input');
+    // 等新文章显示出来（标题框是空的、焦点在里面）再输入：在那之前，屏幕上仍然是原来那一篇，
+    // 这时打的字是算它的（见 docs/ARCHITECTURE.md 第 4 节“切换文章”）。
+    await waitFor('新文章显示出来', () => title.evaluate((el) => el === document.activeElement && el.value === ''));
+    await title.fill(TITLE);
+    await title.press('Enter');
+    await page.keyboard.type(BODY); // 回车的同时焦点已经进了正文
+    await waitFor('正文写进去了', async () => (await page.locator('.page-body .jp-doc').innerText()).trim() === BODY);
+    if ((await title.inputValue()) !== TITLE) fail('标题没有填上');
+    await page.keyboard.press('Meta+a');
+    await page.keyboard.press('Meta+b');
+    await page.locator('.page-body .jp-doc strong').waitFor();
+    await waitFor('出现未保存标记', async () => /dirty/.test((await page.getByTestId('save-state').getAttribute('class')) ?? ''));
+    if (!(await readFile(file)).equals(before)) fail('还没有按保存，文件却已经变了');
+    await page.keyboard.press('Meta+s');
+    await waitFor('保存完成', async () => !/dirty/.test((await page.getByTestId('save-state').getAttribute('class')) ?? ''));
+    step('新建文章、加粗、⌘S 保存（保存之前文件一个字节都没变）');
+
+    const external = externalSockets(app.proc.pid);
+    if (external.length) fail(`发现对外的网络连接：\n${external.join('\n')}`);
+    const blocked = await page.evaluate(() => fetch('https://example.com/').then(() => 'reached', () => 'blocked'));
+    if (blocked !== 'blocked') fail('页面竟然能发出网络请求');
+    step('没有任何对外的网络连接，页面发不出请求');
+
+    await quit(app);
+    app = null;
+
+    // 4. 文件内容与明文检查
+    const after = await readFile(file);
+    if (after.equals(before)) fail('保存之后文件没有变化');
+    if (after.length % 65536 !== 0 || after[10] !== 18) fail('保存后的文件长度或密钥派生参数不对');
+    // config.json 里会有文件路径（含文件名“成品验证”），所以标题那几个字只在文件本体里检查。
+    const secrets = [BODY, PASSWORD, '日记', '今天起得很早'];
+    const others = await filesUnder(userData);
+    for (const p of [file, ...others]) {
+      const raw = await readFile(p);
+      for (const secret of p === file ? [TITLE, ...secrets] : secrets) {
+        if (raw.includes(Buffer.from(secret))) fail(`磁盘上出现了明文：${p}`);
+      }
+    }
+    step(`文件和应用数据目录（${others.length} 个文件）里都没有明文`);
+
+    const py = spawnSync('python3', ['-c', 'import cryptography']);
+    if (py.status !== 0) {
+      console.log('  - 跳过 Python 交叉验证（没有 python3 或 cryptography 包）');
+    } else {
+      const json = execFileSync('python3', [join(ROOT, 'tools', 'decrypt.py'), file, '--json', '-'], {
+        env: { ...process.env, JOURNAL_PAD_PASSWORD: PASSWORD },
+        maxBuffer: 64 * 1024 * 1024,
+      }).toString();
+      const data = JSON.parse(json);
+      const written = data.articles.find((a) => a.title === TITLE);
+      if (data.articles.length !== SEEDED + 1 || !written) {
+        const untitled = data.articles.filter((a) => !a.title).length;
+        fail(`解密出来的文章数量不对（${data.articles.length} 篇，应为 ${SEEDED + 1}；其中没有标题的 ${untitled} 篇），或者找不到刚写的那一篇（${written ? '找到了' : '没找到'}）`);
+      }
+      if (!JSON.stringify(written).includes(BODY) || !JSON.stringify(written).includes('bold')) fail('刚写的内容或格式没有写进文件');
+      step(`独立的 Python 工具解密成功：${data.articles.length} 篇，刚写的那一篇内容和格式都在`);
+    }
+
+    // 5. 再次启动，从“最近打开”进入
+    app = await launch(bin, userData, []);
+    page = app.page;
+    await page.locator('.recent-item').first().click();
+    await page.getByTestId('dlg-open').waitFor();
+    await unlock(page, PASSWORD);
+    await page.getByTestId('workspace').waitFor();
+    await page.getByTestId('search-input').fill(BODY);
+    await page.getByTestId('article-row').first().click();
+    await waitFor('重新打开后看到刚写的文章', async () => (await page.locator('.page-body .jp-doc strong').innerText()) === BODY);
+    if (await page.getByTestId('dlg-recovery').count()) fail('正常退出之后不应该出现“恢复”提示');
+    step('重新启动，从“最近打开”进入：内容和格式都在，没有多余的恢复提示');
+    await quit(app);
+    app = null;
+
+    console.log('打包成品验证通过。');
+  } finally {
+    if (app) app.proc.kill('SIGKILL');
+    await rm(tmp, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+main().catch((err) => {
+  console.error(`\n打包成品验证失败：${err?.message ?? err}`);
+  process.exit(1);
+});

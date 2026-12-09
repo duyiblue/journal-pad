@@ -1,0 +1,361 @@
+/**
+ * Vault 的模型测试：随机执行各种修改操作（包括“保存进行到一半”时插进来的操作、保存失败、放弃修改），
+ * 每一步都和一个朴素的参照模型对表：内存里的内容、各种“有改动”标记、写进文件的内容，
+ * 以及“此刻崩溃，凭上次保存的文件 + 恢复日志能不能原样恢复”。
+ *
+ * 重点是“空白草稿”规则：
+ *   - 空白草稿（新建之后从来没有过内容、标题，也没动过属性的文章）不算改动、不进恢复日志、不写进文件；
+ *   - 其余任何改动都必须算改动、必须进恢复日志、保存后必须在文件里。
+ *     写过字又清空了的文章不是空白草稿。
+ *
+ * 环境变量：VAULT_SEEDS（默认 150）、VAULT_START、VAULT_STEPS（默认 120）、VAULT_ONLY（只跑这一个种子，并打印操作序列）。
+ */
+
+import { expect, it } from 'vitest';
+import { parseJournal, Vault } from '../../src/main/vault';
+import { countText, docToText } from '../../src/shared/text';
+import type { DocJson } from '../../src/shared/types';
+import { doc } from './helpers';
+
+function mulberry32(a: number): () => number {
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+interface MArticle {
+  title: string;
+  doc: string;
+  cat: string;
+  tags: string[];
+  inherent: string;
+  deletedAt: number | null;
+}
+interface MState {
+  cats: [string, string][];
+  tags: [string, string][];
+  articles: Map<string, MArticle>;
+}
+
+const cloneState = (s: MState): MState => ({
+  cats: s.cats.map((c) => [...c] as [string, string]),
+  tags: s.tags.map((t) => [...t] as [string, string]),
+  articles: new Map([...s.articles].map(([id, a]) => [id, { ...a, tags: [...a.tags] }])),
+});
+
+const sameArticle = (a: MArticle, b: MArticle): boolean =>
+  a.title === b.title &&
+  a.doc === b.doc &&
+  a.cat === b.cat &&
+  a.inherent === b.inherent &&
+  a.deletedAt === b.deletedAt &&
+  JSON.stringify([...a.tags].sort()) === JSON.stringify([...b.tags].sort());
+
+const isEmptyDoc = (json: string): boolean => countText(docToText(JSON.parse(json) as DocJson)).chars === 0;
+
+function run(seed: number, steps: number): string[] {
+  const rnd = mulberry32(seed);
+  const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rnd() * xs.length)]!;
+  const problems: string[] = [];
+  const trace: string[] = [];
+  const problem = (m: string): void => {
+    problems.push(`${m}（第 ${trace.length} 步：${trace.at(-1)}）`);
+  };
+
+  let now = Date.UTC(2026, 11, 8, 12, 0, 0);
+  const tick = (): number => (now += 1000);
+  const vault = Vault.createEmpty(now);
+  let saved: MState = { cats: [], tags: [], articles: new Map() };
+  let working: MState = { cats: [], tags: [], articles: new Map() };
+  /** 这次打开期间新建、从来没有过内容和标题、属性没被动过、还没进过文件的文章。 */
+  const drafts = new Set<string>();
+  let lastPayload: Buffer;
+  let n = 0;
+
+  const isBlank = (id: string): boolean => {
+    const a = working.articles.get(id);
+    return !!a && drafts.has(id) && a.title === '' && isEmptyDoc(a.doc) && a.deletedAt === null;
+  };
+  const modelDirty = (): boolean => {
+    if (JSON.stringify(saved.cats) !== JSON.stringify(working.cats)) return true;
+    if (JSON.stringify(saved.tags) !== JSON.stringify(working.tags)) return true;
+    for (const [id, a] of working.articles) {
+      if (isBlank(id)) continue;
+      const s = saved.articles.get(id);
+      if (!s || !sameArticle(a, s)) return true;
+    }
+    for (const id of saved.articles.keys()) if (!working.articles.has(id)) return true;
+    return false;
+  };
+  const readVault = (v: Vault, skipBlank: boolean): MState => {
+    const articles = new Map<string, MArticle>();
+    for (const a of v.states()) {
+      if (skipBlank && v.isBlankDraft(a.id)) continue;
+      articles.set(a.id, {
+        title: a.title,
+        doc: a.content.json,
+        cat: a.categoryId,
+        tags: [...a.tagIds],
+        inherent: a.inherent,
+        deletedAt: a.deletedAt,
+      });
+    }
+    return { cats: v.categories.map((c) => [c.id, c.name]), tags: v.tags.map((t) => [t.id, t.name]), articles };
+  };
+  const diff = (expected: MState, actual: MState, what: string): void => {
+    if (JSON.stringify(expected.cats) !== JSON.stringify(actual.cats)) problem(`${what}：类别表不一样`);
+    if (JSON.stringify(expected.tags) !== JSON.stringify(actual.tags)) problem(`${what}：标签表不一样`);
+    for (const [id, e] of expected.articles) {
+      const a = actual.articles.get(id);
+      if (!a) problem(`${what}：少了文章 ${id}（“${e.title}” / ${e.doc.slice(0, 60)}）`);
+      else if (!sameArticle(a, e)) problem(`${what}：文章 ${id} 不一样：应为 ${JSON.stringify(e)}，实际 ${JSON.stringify(a)}`);
+    }
+    for (const id of actual.articles.keys()) if (!expected.articles.has(id)) problem(`${what}：多了文章 ${id}`);
+  };
+  const withoutBlank = (s: MState): MState => {
+    const out = cloneState(s);
+    for (const id of [...out.articles.keys()]) if (isBlank(id)) out.articles.delete(id);
+    return out;
+  };
+
+  const check = (): void => {
+    diff(working, readVault(vault, false), '内存里的内容');
+    const dirty = modelDirty();
+    if (vault.isDirty !== dirty) problem(`isDirty 是 ${vault.isDirty}，应为 ${dirty}`);
+    let dirtyCount = 0;
+    for (const [id, a] of working.articles) {
+      const s = saved.articles.get(id);
+      const blank = isBlank(id);
+      if (vault.isBlankDraft(id) !== blank) problem(`文章 ${id}：isBlankDraft 是 ${vault.isBlankDraft(id)}，应为 ${blank}`);
+      const meta = vault.getMeta(id);
+      const expectDirty = !blank && (!s || !sameArticle(a, s));
+      if (meta.dirty !== expectDirty) problem(`文章 ${id}：dirty 是 ${meta.dirty}，应为 ${expectDirty}`);
+      if (meta.isNew !== !s) problem(`文章 ${id}：isNew 是 ${meta.isNew}，应为 ${!s}`);
+      if (expectDirty) dirtyCount++;
+    }
+    for (const id of saved.articles.keys()) if (!working.articles.has(id)) dirtyCount++;
+    if (vault.dirtyArticleCount !== dirtyCount) problem(`dirtyArticleCount 是 ${vault.dirtyArticleCount}，应为 ${dirtyCount}`);
+
+    // 恢复日志：此刻崩溃，凭“上次保存的文件 + 日志”恢复出来的应该正好是现在的内容（空白草稿除外）。
+    const journal = parseJournal(JSON.parse(JSON.stringify(vault.exportJournal(now))));
+    const fresh = Vault.fromPayload(lastPayload);
+    if (fresh.journalIsNoop(journal) !== !dirty) problem(`journalIsNoop 是 ${fresh.journalIsNoop(journal)}，但 isDirty 应为 ${dirty}`);
+    const r = fresh.applyJournal(journal, now);
+    if (r.skipped) problem(`恢复时跳过了 ${r.skipped} 篇`);
+    diff(withoutBlank(working), readVault(fresh, false), '崩溃恢复');
+    if (fresh.isDirty !== dirty) problem(`恢复之后 isDirty 是 ${fresh.isDirty}，应为 ${dirty}`);
+  };
+
+  const save = (interleave: number, fail: boolean): void => {
+    const atPrepare = cloneState(working);
+    const blankAtPrepare = new Set([...working.articles.keys()].filter(isBlank));
+    const prepared = vault.prepareSave(tick(), 'test');
+    const expectFile = cloneState(atPrepare);
+    for (const id of blankAtPrepare) expectFile.articles.delete(id);
+    // 写盘期间（异步）用户继续操作
+    for (let i = 0; i < interleave; i++) step(false);
+    if (fail) {
+      trace.push('  保存失败（没有 commit）');
+      return;
+    }
+    const bytes = Buffer.concat(prepared.parts);
+    prepared.commit();
+    trace.push('  commit');
+    lastPayload = bytes;
+    const before = saved;
+    saved = expectFile;
+    for (const id of expectFile.articles.keys()) drafts.delete(id);
+    diff(expectFile, readVault(Vault.fromPayload(bytes), false), '写进文件的内容');
+    // touched：相对上一版有出入、并且（保存前或保存后）在文件里的文章。
+    const expectTouched = new Set<string>();
+    for (const [id, a] of expectFile.articles) {
+      const s = before.articles.get(id);
+      if (!s || !sameArticle(a, s)) expectTouched.add(id);
+    }
+    for (const id of before.articles.keys()) if (!expectFile.articles.has(id)) expectTouched.add(id);
+    const got = [...prepared.touched].sort();
+    if (JSON.stringify(got) !== JSON.stringify([...expectTouched].sort())) {
+      problem(`touched 是 [${got.join(',')}]，应为 [${[...expectTouched].sort().join(',')}]`);
+    }
+  };
+
+  const texts = ['', '', '甲', '乙丙', '  ', 'hello world'];
+  const liveIds = (): string[] => [...working.articles.keys()];
+
+  function step(allowSave: boolean): void {
+    const r = rnd();
+    const ids = liveIds();
+    const id = ids.length ? pick(ids) : null;
+    try {
+      if (r < 0.14) {
+        if (!working.cats.length) return;
+        const cat = pick(working.cats)[0];
+        const tags = working.tags.filter(() => rnd() < 0.2).map((t) => t[0]);
+        const withText = rnd() < 0.2;
+        const meta = vault.createArticle({ categoryId: cat, tagIds: tags, ...(withText ? { doc: doc(`初稿${n++}`), title: rnd() < 0.5 ? '题' : '' } : {}) }, tick());
+        trace.push(`create ${meta.id}${withText ? '（带内容）' : ''}`);
+        working.articles.set(meta.id, {
+          title: withText ? meta.title : '',
+          doc: JSON.stringify(withText ? vault.getDoc(meta.id) : doc()),
+          cat,
+          tags,
+          inherent: meta.inherent,
+          deletedAt: null,
+        });
+        if (!withText) drafts.add(meta.id);
+      } else if (r < 0.4) {
+        if (!id) return;
+        const a = working.articles.get(id)!;
+        const input: { title?: string; doc?: DocJson } = {};
+        if (rnd() < 0.6) {
+          const s = saved.articles.get(id);
+          const text = pick(texts);
+          input.doc = s && rnd() < 0.25 ? (JSON.parse(s.doc) as DocJson) : doc(text.trim() ? `${text}${rnd() < 0.5 ? n++ : ''}` : text);
+          if (rnd() < 0.3) input.doc = doc(); // 清空
+        }
+        if (rnd() < 0.4) input.title = rnd() < 0.3 ? '' : `标题${rnd() < 0.5 ? n++ : ''}`;
+        trace.push(`update ${id} ${JSON.stringify(input).slice(0, 80)}`);
+        vault.updateArticle(id, input, tick());
+        if (input.doc) a.doc = JSON.stringify(input.doc);
+        if (input.title !== undefined) a.title = input.title;
+        // 主进程见过它的内容或标题了：从此是普通文章，再清空也不算空白草稿。
+        if (a.title !== '' || !isEmptyDoc(a.doc)) drafts.delete(id);
+      } else if (r < 0.5) {
+        if (!id) return;
+        const a = working.articles.get(id)!;
+        const patch: { categoryId?: string; tagIds?: string[]; inherent?: string } = {};
+        const k = rnd();
+        if (k < 0.35 && working.cats.length) patch.categoryId = pick(working.cats)[0];
+        else if (k < 0.7) patch.tagIds = working.tags.filter(() => rnd() < 0.4).map((t) => t[0]);
+        else patch.inherent = rnd() < 0.3 ? a.inherent : `2026-11-${String(1 + Math.floor(rnd() * 28)).padStart(2, '0')}T08:00:00`;
+        trace.push(`setMeta ${id} ${JSON.stringify(patch)}`);
+        const before = JSON.stringify([a.cat, a.tags, a.inherent]);
+        vault.setMeta(id, patch);
+        if (patch.categoryId !== undefined) a.cat = patch.categoryId;
+        if (patch.tagIds !== undefined) a.tags = patch.tagIds;
+        if (patch.inherent !== undefined) a.inherent = patch.inherent;
+        // 标签只是换了顺序也算“动过”（vault.setMeta 的判断）
+        if (before !== JSON.stringify([a.cat, a.tags, a.inherent])) drafts.delete(id);
+      } else if (r < 0.56) {
+        if (!id) return;
+        const a = working.articles.get(id)!;
+        if (a.deletedAt !== null) return;
+        trace.push(`trash ${id}`);
+        const t = tick();
+        vault.trash([id], t);
+        a.deletedAt = t;
+        drafts.delete(id);
+      } else if (r < 0.6) {
+        if (!id) return;
+        const a = working.articles.get(id)!;
+        if (a.deletedAt === null) return;
+        trace.push(`restore ${id}`);
+        vault.restore([id]);
+        a.deletedAt = null;
+      } else if (r < 0.64) {
+        if (!id) return;
+        trace.push(`purge ${id}`);
+        vault.purge([id]);
+        working.articles.delete(id);
+        drafts.delete(id);
+      } else if (r < 0.72) {
+        if (!id) return;
+        const targets = ids.filter(() => rnd() < 0.5);
+        trace.push(`discardBlankDrafts [${targets.join(',')}]`);
+        const expectRemoved = targets.filter(isBlank);
+        const removed = vault.discardBlankDrafts(targets);
+        if (JSON.stringify([...removed].sort()) !== JSON.stringify([...expectRemoved].sort())) {
+          problem(`discardBlankDrafts 清掉了 [${removed.join(',')}]，应为 [${expectRemoved.join(',')}]`);
+        }
+        for (const x of removed) {
+          working.articles.delete(x);
+          drafts.delete(x);
+        }
+      } else if (r < 0.77) {
+        const name = `类别${n++}`;
+        trace.push(`addCategory ${name}`);
+        const c = vault.addCategory(name, tick());
+        working.cats.push([c.id, c.name]);
+      } else if (r < 0.8) {
+        if (working.cats.length < 2) return;
+        const victim = pick(working.cats)[0];
+        const target = pick(working.cats.filter((c) => c[0] !== victim))[0];
+        trace.push(`deleteCategory ${victim} -> ${target}`);
+        vault.deleteCategory(victim, target);
+        working.cats = working.cats.filter((c) => c[0] !== victim);
+        for (const a of working.articles.values()) if (a.cat === victim) a.cat = target;
+      } else if (r < 0.82) {
+        if (!working.cats.length) return;
+        const c = pick(working.cats);
+        const name = rnd() < 0.3 ? (saved.cats.find((x) => x[0] === c[0])?.[1] ?? c[1]) : `类别改${n++}`;
+        if (working.cats.some((x) => x[0] !== c[0] && x[1] === name)) return;
+        trace.push(`renameCategory ${c[0]} ${name}`);
+        vault.renameCategory(c[0], name);
+        c[1] = name;
+      } else if (r < 0.86) {
+        const name = `标签${n++}`;
+        trace.push(`addTag ${name}`);
+        const t = vault.addTag(name, tick());
+        working.tags.push([t.id, t.name]);
+      } else if (r < 0.89) {
+        if (!working.tags.length) return;
+        const victim = pick(working.tags)[0];
+        trace.push(`deleteTag ${victim}`);
+        vault.deleteTag(victim);
+        working.tags = working.tags.filter((t) => t[0] !== victim);
+        for (const a of working.articles.values()) a.tags = a.tags.filter((t) => t !== victim);
+      } else if (r < 0.9) {
+        if (working.tags.length < 2) return;
+        const order = [...working.tags].sort(() => rnd() - 0.5);
+        trace.push('reorderTags');
+        vault.reorderTags(order.map((t) => t[0]));
+        working.tags = order;
+      } else if (r < 0.93) {
+        trace.push('revert');
+        vault.revert();
+        working = cloneState(saved);
+        drafts.clear();
+      } else if (allowSave) {
+        const interleave = rnd() < 0.5 ? 0 : 1 + Math.floor(rnd() * 3);
+        const fail = rnd() < 0.15;
+        trace.push(`save（写盘期间插入 ${interleave} 步${fail ? '，最后失败' : ''}）`);
+        save(interleave, fail);
+      }
+    } catch (err) {
+      problem(`操作抛出了异常：${String((err as Error)?.message)}`);
+    }
+  }
+
+  // 初始：一个类别，保存一次
+  working.cats.push(((c) => [c.id, c.name] as [string, string])(vault.addCategory('日记', tick())));
+  {
+    const prepared = vault.prepareSave(tick(), 'test');
+    lastPayload = Buffer.concat(prepared.parts);
+    prepared.commit();
+    saved = cloneState(working);
+  }
+  check();
+  for (let i = 0; i < steps && problems.length === 0; i++) {
+    step(true);
+    check();
+  }
+  if (problems.length && process.env.VAULT_ONLY) console.log(trace.join('\n'));
+  return problems.map((p) => `[种子 ${seed}] ${p}`);
+}
+
+const SEEDS = Number(process.env.VAULT_SEEDS ?? 150);
+const START = Number(process.env.VAULT_START ?? 1);
+const STEPS = Number(process.env.VAULT_STEPS ?? 120);
+const ONLY = process.env.VAULT_ONLY ? Number(process.env.VAULT_ONLY) : null;
+
+it(`Vault 模型测试：${ONLY ? `种子 ${ONLY}` : `种子 ${START}–${START + SEEDS - 1}`}，每个 ${STEPS} 步`, () => {
+  const failures: string[] = [];
+  for (let seed = ONLY ?? START; seed < (ONLY ? ONLY + 1 : START + SEEDS) && failures.length < 12; seed++) {
+    failures.push(...run(seed, STEPS).slice(0, 3));
+  }
+  expect(failures).toEqual([]);
+}, 3_600_000);

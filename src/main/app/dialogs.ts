@@ -1,0 +1,150 @@
+/**
+ * 原生对话框的统一入口。
+ * 自动化测试没法点击系统对话框，所以测试模式下改为从一个预先排好的队列里取“用户的选择”。
+ */
+
+import { app, dialog, type BrowserWindow, type MessageBoxOptions } from 'electron';
+import { existsSync } from 'node:fs';
+import { basename, extname } from 'node:path';
+import { APP_NAME, FILE_EXTENSION } from '../../shared/brand';
+
+export interface MessageOptions {
+  message: string;
+  detail?: string;
+  buttons: string[];
+  defaultId?: number;
+  cancelId?: number;
+  type?: 'none' | 'info' | 'warning' | 'question' | 'error';
+}
+
+export interface TestHooks {
+  /** 依次作为之后各个消息框的“被点中的按钮下标”。 */
+  messageResponses: number[];
+  /** 依次作为之后各个“保存到…”对话框选中的路径（null 表示取消）。 */
+  savePaths: (string | null)[];
+  /** 依次作为之后各个“打开…”对话框选中的路径。 */
+  openPaths: (string | null)[];
+  /** 弹出过的所有消息框，供断言。 */
+  shown: { message: string; detail?: string; buttons: string[] }[];
+  /**
+   * 为 true 时，队列空了不当作“取消”，而是一直等到队列里有了答案：
+   * 用来模拟“对话框开着、用户还没点”的那段时间。
+   */
+  holdWhenEmpty: boolean;
+}
+
+declare global {
+  // eslint-disable-next-line no-var
+  var __journalPadTest: TestHooks | undefined;
+}
+
+export function enableTestHooks(): void {
+  globalThis.__journalPadTest = { messageResponses: [], savePaths: [], openPaths: [], shown: [], holdWhenEmpty: false };
+}
+
+function alive(win: BrowserWindow | null | undefined): win is BrowserWindow {
+  return !!win && !win.isDestroyed();
+}
+
+/**
+ * 对话框不是被用户点掉的（窗口关闭、程序退出时被系统收走）时，返回值不一定是某个按钮：
+ * 一律当作“取消”。调用方因此可以放心地只认自己的按钮下标。
+ */
+function normalizeResponse(response: number, opts: MessageOptions): number {
+  if (!Number.isInteger(response) || response < 0 || response >= opts.buttons.length) return opts.cancelId ?? 0;
+  return response;
+}
+
+/** 每个窗口此刻开着几个询问框（挂在窗口上的那种）。 */
+const asking = new WeakMap<BrowserWindow, number>();
+
+/**
+ * 这个窗口上是不是正开着一个询问框，等用户回答。
+ *
+ * 询问框挡得住鼠标和键盘，却挡不住菜单栏：不拦的话，用户（或者一个顺手按下的快捷键）可以在询问框背后
+ * 新建、删除、撤销、保存……等他回答完，面对的已经不是提问时的那个局面。所以菜单命令在这期间一律不执行
+ *（见 menu.ts 的 command）；关闭、退出也作罢（见 windows.ts 的 closeWindowFlow / closeFileFlow）。
+ */
+export function isAsking(win: BrowserWindow | null | undefined): boolean {
+  return alive(win) && (asking.get(win) ?? 0) > 0;
+}
+
+export async function showMessage(win: BrowserWindow | null | undefined, opts: MessageOptions): Promise<number> {
+  const owner = alive(win) ? win : null;
+  if (owner) asking.set(owner, (asking.get(owner) ?? 0) + 1);
+  try {
+    const hooks = globalThis.__journalPadTest;
+    if (hooks) {
+      hooks.shown.push({ message: opts.message, detail: opts.detail, buttons: [...opts.buttons] });
+      while (hooks.holdWhenEmpty && hooks.messageResponses.length === 0) await new Promise((r) => setTimeout(r, 20));
+      const queued = hooks.messageResponses.shift();
+      return normalizeResponse(queued ?? opts.cancelId ?? 0, opts);
+    }
+    const o: MessageBoxOptions = {
+      type: opts.type ?? 'question',
+      message: opts.message,
+      detail: opts.detail,
+      buttons: opts.buttons,
+      defaultId: opts.defaultId ?? 0,
+      cancelId: opts.cancelId,
+      noLink: true,
+    };
+    const result = owner ? await dialog.showMessageBox(owner, o) : await dialog.showMessageBox(o);
+    return normalizeResponse(result.response, opts);
+  } finally {
+    if (owner) asking.set(owner, Math.max(0, (asking.get(owner) ?? 1) - 1));
+  }
+}
+
+const FILTERS = [{ name: `${APP_NAME}文件`, extensions: [FILE_EXTENSION] }];
+
+export function ensureExtension(path: string): string {
+  return extname(path).toLowerCase() === `.${FILE_EXTENSION}` ? path : `${path}.${FILE_EXTENSION}`;
+}
+
+export async function pickSavePath(
+  win: BrowserWindow | null | undefined,
+  opts: { title: string; defaultPath?: string; buttonLabel?: string },
+): Promise<string | null> {
+  const hooks = globalThis.__journalPadTest;
+  if (hooks) {
+    const p = hooks.savePaths.shift();
+    return p ? ensureExtension(p) : null;
+  }
+  const o = {
+    title: opts.title,
+    defaultPath: opts.defaultPath ?? `${app.getPath('documents')}/我的日记本.${FILE_EXTENSION}`,
+    buttonLabel: opts.buttonLabel,
+    filters: FILTERS,
+    properties: ['createDirectory', 'showOverwriteConfirmation'] as ('createDirectory' | 'showOverwriteConfirmation')[],
+  };
+  const result = alive(win) ? await dialog.showSaveDialog(win, o) : await dialog.showSaveDialog(o);
+  if (result.canceled || !result.filePath) return null;
+  const finalPath = ensureExtension(result.filePath);
+  // 系统对话框只对“用户输入的那个名字”做过覆盖确认。如果扩展名是我们补上的（有些系统不会自动补），
+  // 补完之后恰好撞上一个已有的文件，必须再问一次——否则会悄悄把它覆盖掉。
+  if (finalPath !== result.filePath && existsSync(finalPath)) {
+    const choice = await showMessage(win, {
+      type: 'warning',
+      message: `“${basename(finalPath)}”已经存在。要替换它吗？`,
+      detail: '替换之后，原来那个文件里的内容将无法找回。',
+      buttons: ['替换', '取消'],
+      defaultId: 1,
+      cancelId: 1,
+    });
+    if (choice !== 0) return null;
+  }
+  return finalPath;
+}
+
+export async function pickOpenPath(win: BrowserWindow | null | undefined): Promise<string | null> {
+  const hooks = globalThis.__journalPadTest;
+  if (hooks) return hooks.openPaths.shift() ?? null;
+  const o = {
+    title: `打开${APP_NAME}文件`,
+    filters: [...FILTERS, { name: '所有文件', extensions: ['*'] }],
+    properties: ['openFile'] as 'openFile'[],
+  };
+  const result = alive(win) ? await dialog.showOpenDialog(win, o) : await dialog.showOpenDialog(o);
+  return result.canceled || !result.filePaths[0] ? null : result.filePaths[0];
+}

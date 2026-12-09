@@ -1,0 +1,413 @@
+/**
+ * 随机交错测试：把打字、改标题、切换、新建、删除、还原、撤销、保存……按随机的顺序和间隔混在一起，
+ * 线路延迟和写盘耗时（保存要多久才写完）也各不相同，然后检查“无论怎么交错都必须成立”的几条：
+ *
+ *   每一步之后  界面上的“当前文章”和编辑器显示的是同一篇
+ *   全部停下后  每篇文章在主进程里的内容，正是它最后一次在屏幕上时的样子（正文和标题）
+ *               有内容的文章一篇都不会少；没人碰过的空白草稿一篇都不会多
+ *               界面记着的元数据、“有改动”标记和主进程一致
+ *               没有任何报错
+ *   最后保存    从磁盘上重新打开文件，读到的就是上面这些内容
+ *
+ * 三种节奏：
+ *   any    任何时刻都可能打字（比人手快得多：专门去踩切换途中的空当）
+ *   human  点列表会让编辑器先失去焦点，切换完成、过了反应时间之后才接着打字
+ *   chaos  在 any 的基础上再加：主进程拒收某篇文章的同步、保存失败、放弃全部修改、
+ *          永久删除、清空回收站、恢复历史版本、查找替换。故障最后会解除，
+ *          解除之后上面那几条照样必须成立（被用户亲手永久删除或放弃的内容除外）。
+ *
+ * 环境变量：FUZZ_SEEDS（每种节奏跑多少个种子，默认 20）、FUZZ_START（起始种子）、
+ * FUZZ_STEPS（每个种子多少步，默认 50）、FUZZ_ONLY（只跑这一个种子，并打印全过程）。
+ */
+
+import { expect, it, vi } from 'vitest';
+
+// “写 .jp 文件”这一步可以放慢，制造“保存还在写盘”的空当：打字、切换、删除、放弃修改都可能落在里面。
+const W = globalThis as unknown as { __jpFuzzWriteDelay: number };
+W.__jpFuzzWriteDelay = 0;
+vi.mock('../../src/main/storage/atomic', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../src/main/storage/atomic')>();
+  return {
+    ...real,
+    writeFileAtomic: async (target: string, data: Buffer, opts?: Parameters<typeof real.writeFileAtomic>[2]) => {
+      const ms = target.endsWith('.jp') ? (globalThis as unknown as { __jpFuzzWriteDelay: number }).__jpFuzzWriteDelay : 0;
+      if (ms > 0) await new Promise((r) => setTimeout(r, ms));
+      return real.writeFileAtomic(target, data, opts);
+    },
+  };
+});
+
+import { FileSession } from '../../src/main/fileSession';
+import type { ConfirmOptions } from '../../src/shared/api';
+import { JournalPadError } from '../../src/shared/errors';
+import { docToText } from '../../src/shared/text';
+import type { DocJson } from '../../src/shared/types';
+import { bootRenderer, sleep, typeText } from './harness';
+
+function mulberry32(a: number): () => number {
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+type Mode = 'any' | 'human' | 'chaos';
+
+async function run(seed: number, mode: Mode, steps: number): Promise<{ problems: string[]; trace: string[]; log: string[] }> {
+  const rnd = mulberry32(seed);
+  const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rnd() * xs.length)]!;
+  const rig = await bootRenderer();
+  const { main, actions, controller, getState } = rig;
+  main.latencyMs = pick([0, 1, 1, 2, 4]);
+  // 写盘耗时（毫秒）。由种子直接决定，不占用随机数序列。
+  W.__jpFuzzWriteDelay = [0, 0, 3, 0, 15, 50][seed % 6]!;
+
+  const problems: string[] = [];
+  const trace: string[] = [];
+  /** 每篇文章最后一次在屏幕上时的样子。 */
+  const lastDoc = new Map<string, string>();
+  const lastTitle = new Map<string, string>();
+  /** 在屏幕上出现过的文章（放弃修改之后 lastDoc 会清空，这个不清）。 */
+  const seen = new Set<string>();
+  let n = 0;
+  let focusInEditor = true;
+  let focusBackAt = 0;
+
+  // ---- 故障注入与“用户亲手丢掉的东西”（只在 chaos 里用到） ----------------------
+  const chaos = mode === 'chaos';
+  /** 这些文章的正文同步会被主进程拒收（真实情况：单篇文章超过大小上限）。 */
+  const rejecting = new Set<string>();
+  /** 接下来这么多次保存会失败。 */
+  let failSaves = 0;
+  /** 用户亲手永久删除过（或清空回收站时在回收站里）的文章：不见了是应该的。 */
+  const maybeGone = new Set<string>();
+  let injected = false;
+  /** 主进程真的执行过几次“放弃修改”。被拒绝的、没有可放弃的那些次不算：它们什么都不该丢。 */
+  let reverted = 0;
+  if (chaos) {
+    const realRevert = main.handlers.revert!;
+    main.handlers.revert = async () => {
+      const state = await realRevert();
+      reverted++;
+      return state;
+    };
+    const realUpdate = main.handlers.updateArticle!;
+    main.handlers.updateArticle = (id: string, input: { doc?: DocJson }) => {
+      if (input?.doc && rejecting.has(id)) throw new JournalPadError('INVALID', '单篇文章内容过大');
+      return realUpdate(id, input);
+    };
+    const realSave = main.handlers.save!;
+    main.handlers.save = () => {
+      if (failSaves > 0) {
+        failSaves--;
+        throw new JournalPadError('IO', '写入磁盘失败');
+      }
+      return realSave();
+    };
+    main.handlers.confirm = (opts: ConfirmOptions) => {
+      main.confirms.push(opts);
+      // “有修改没能存进后台，这次保存不会包含它们”：有时先存其余的，有时取消
+      if (opts.message.includes('没能存进后台')) return rnd() < 0.5 ? 0 : 1;
+      return 0; // 永久删除、清空回收站、放弃修改：都点确定
+    };
+  }
+
+  const normalize = (doc: DocJson): string => JSON.stringify(controller.editor.schema.nodeFromJSON(doc).toJSON());
+  const observe = (): void => {
+    const cur = getState().currentId;
+    const shown = controller.articleId;
+    if (cur !== shown) problems.push(`界面当前文章 ${cur} ≠ 编辑器里的 ${shown}（第 ${trace.length} 步之后）`);
+    if (shown && cur === shown) {
+      seen.add(shown);
+      lastDoc.set(shown, JSON.stringify(controller.editor.getJSON()));
+      lastTitle.set(shown, getState().titleDraft);
+    }
+  };
+
+  /** chaos 独有的操作。返回 true 表示这一步已经用掉了。 */
+  const chaosStep = async (): Promise<boolean> => {
+    const cur = getState().currentId;
+    const meta = cur ? getState().articles.get(cur) : undefined;
+    const c = rnd();
+    if (c < 0.2) {
+      if (!cur) return false;
+      rejecting.add(cur);
+      injected = true;
+      trace.push(`break-sync ${cur}`);
+    } else if (c < 0.38) {
+      rejecting.clear();
+      trace.push('heal-sync');
+      void controller.flush();
+    } else if (c < 0.46) {
+      failSaves = 1;
+      injected = true;
+      trace.push('fail-next-save');
+    } else if (c < 0.56) {
+      if (!cur || !meta || meta.deletedAt === null) return false;
+      maybeGone.add(cur);
+      trace.push(`purge ${cur}`);
+      void actions.purgeArticle(cur);
+    } else if (c < 0.62) {
+      const inTrash = [...getState().articles.values()].filter((a) => a.deletedAt !== null).map((a) => a.id);
+      if (inTrash.length === 0) return false;
+      for (const id of inTrash) maybeGone.add(id);
+      trace.push(`empty-trash (${inTrash.length})`);
+      void actions.emptyTrash();
+    } else if (c < 0.7) {
+      // 放弃全部未保存的修改。一半的时候等手头的事都落定再做，一半的时候和别的操作搅在一起。
+      // 真的放弃了的话，对内容的预期从头算起（之前在屏幕上见过的样子已经被用户亲手放弃了）。
+      // 没有真的放弃（排在它前面的保存没成、被拒绝了；或者没有可放弃的）：什么都不该丢，预期照旧。
+      trace.push('revert');
+      const before = reverted;
+      const forget = (): void => {
+        if (reverted === before) {
+          trace.push('（这次没有放弃任何东西）');
+          return;
+        }
+        lastDoc.clear();
+        lastTitle.clear();
+      };
+      if (rnd() < 0.5) {
+        await main.settle();
+        await actions.revertFile();
+        await main.settle();
+        forget();
+      } else {
+        void actions.revertFile().finally(forget);
+      }
+    } else if (c < 0.82) {
+      // 只读的文章（回收站里的、正在被删除的）不能恢复历史版本：界面会拒绝并提示，这里就不去试了
+      if (!cur || !meta || meta.isNew || !controller.editor.isEditable || !main.vault.hasArticle(cur)) return false;
+      const versions = main.vault.getHistory(cur).versions;
+      if (versions.length === 0) return false;
+      const t = pick(versions).t;
+      trace.push(`restore-version ${cur}`);
+      actions.restoreVersion(cur, main.vault.getVersionDoc(cur, t));
+    } else {
+      if (!cur || !controller.editor.isEditable) return false;
+      trace.push('find-replace');
+      controller.find(pick(['〈', '〉', '1', '2']), {});
+      if (rnd() < 0.5) controller.replaceOne(pick(['', '#', '〈〈']));
+      else controller.replaceEvery(pick(['', '#']));
+      controller.find('', {});
+    }
+    return true;
+  };
+
+  try {
+    await actions.newArticle();
+    observe();
+    await actions.newArticle();
+    observe();
+
+    for (let i = 0; i < steps; i++) {
+      if (chaos && rnd() < 0.2 && (await chaosStep())) {
+        observe();
+        continue;
+      }
+      const r = rnd();
+      const cur = getState().currentId;
+      const meta = cur ? getState().articles.get(cur) : undefined;
+      if (mode === 'human' && !focusInEditor && Date.now() >= focusBackAt) focusInEditor = true;
+      const mayType = mode === 'any' || focusInEditor;
+
+      if (r < 0.3) {
+        if (cur && controller.editor.isEditable && mayType) {
+          const tok = `〈${n++}〉`;
+          typeText(controller, tok);
+          trace.push(`type ${tok} -> ${cur}`);
+        }
+      } else if (r < 0.38) {
+        if (cur && mayType) {
+          const tok = `《${n++}》`;
+          actions.changeTitle(getState().titleDraft + tok);
+          trace.push(`title ${tok} -> ${cur}`);
+        }
+      } else if (r < 0.56) {
+        const ids = [...getState().articles.keys()];
+        if (ids.length) {
+          const id = pick(ids);
+          trace.push(`select ${id}`);
+          if (mode === 'human') {
+            void controller.flush(); // 鼠标按在列表上，编辑器先失去焦点
+            focusInEditor = false;
+            focusBackAt = Date.now() + 150;
+          }
+          void actions.openFromList(id);
+        }
+      } else if (r < 0.64) {
+        trace.push('new');
+        void actions.newArticle();
+      } else if (r < 0.68) {
+        if (cur && meta?.deletedAt === null) {
+          trace.push(`trash ${cur}`);
+          void actions.trashArticle(cur);
+        }
+      } else if (r < 0.71) {
+        if (cur && meta && meta.deletedAt !== null) {
+          trace.push(`restore ${cur}`);
+          void actions.restoreArticle(cur);
+        }
+      } else if (r < 0.74) {
+        if (cur && meta?.deletedAt === null) {
+          const day = String(1 + Math.floor(rnd() * 28)).padStart(2, '0');
+          trace.push(`date ${cur}`);
+          void actions.patchArticle(cur, { inherent: `2026-11-${day}T08:00:00` });
+        }
+      } else if (r < 0.79) {
+        if (cur && mayType) {
+          trace.push(rnd() < 0.7 ? 'undo' : 'redo');
+          if (trace.at(-1) === 'undo') controller.undo();
+          else controller.redo();
+        }
+      } else if (r < 0.85) {
+        trace.push('save');
+        void actions.saveFile();
+      } else if (r < 0.89) {
+        trace.push('blur');
+        void controller.flush();
+      } else {
+        const ms = pick([1, 2, 5, 20, 400]);
+        trace.push(`wait ${ms}`);
+        await sleep(ms);
+      }
+      observe();
+      const gap = pick([-1, -1, 0, 0, 1, 2, 3, 8]);
+      if (gap >= 0) {
+        await sleep(gap);
+        observe();
+      }
+    }
+
+    await main.settle();
+    await controller.flush();
+    await main.settle(80);
+    observe();
+
+    if (chaos) {
+      // 故障解除。之前交不出去的内容都还在界面手里：回到那几篇文章，它们会自己补交。
+      rejecting.clear();
+      failSaves = 0;
+      for (let round = 0; round < 3 && controller.hasUnsynced; round++) {
+        for (const id of controller.unsyncedIds()) {
+          if (!getState().articles.has(id)) continue;
+          await actions.selectArticle(id);
+          observe();
+          await controller.flush();
+          await main.settle(80);
+        }
+      }
+      observe();
+    }
+
+    // ---- 全部停下之后 --------------------------------------------------------
+    const vault = main.vault;
+    for (const [id, doc] of lastDoc) {
+      const title = lastTitle.get(id) ?? '';
+      if (!vault.hasArticle(id)) {
+        if (maybeGone.has(id)) continue; // 用户亲手永久删除的
+        const text = docToText(JSON.parse(doc) as DocJson).trim();
+        if (text !== '' || title !== '') problems.push(`有内容的文章 ${id} 不见了（标题“${title}”，正文“${text}”）`);
+        continue;
+      }
+      if (normalize(vault.getDoc(id)) !== doc) {
+        problems.push(`文章 ${id} 的正文：主进程里是“${main.text(id)}”，最后在屏幕上是“${docToText(JSON.parse(doc) as DocJson)}”`);
+      }
+      if (vault.getMeta(id).title !== title) problems.push(`文章 ${id} 的标题：主进程里是“${vault.getMeta(id).title}”，标题框里是“${title}”`);
+    }
+    for (const a of vault.states()) {
+      if (vault.isBlankDraft(a.id) && a.id !== controller.articleId) problems.push(`没人碰过的空白草稿 ${a.id} 留在了文件里`);
+      if (!seen.has(a.id)) problems.push(`文章 ${a.id} 从来没有显示过，却留了下来`);
+    }
+    const inStore = [...getState().articles.values()].sort((x, y) => x.id.localeCompare(y.id));
+    const inMain = vault.listMetas().sort((x, y) => x.id.localeCompare(y.id));
+    if (JSON.stringify(inStore) !== JSON.stringify(inMain)) {
+      const bad = inMain.find((m) => JSON.stringify(m) !== JSON.stringify(getState().articles.get(m.id)));
+      problems.push(`界面记着的元数据和主进程不一致：${JSON.stringify(bad)} 对 ${JSON.stringify(bad && getState().articles.get(bad.id))}`);
+    }
+    if (getState().info?.dirty !== vault.isDirty) problems.push(`“有改动”标记：界面 ${getState().info?.dirty}，主进程 ${vault.isDirty}`);
+    if (controller.hasUnsynced) {
+      const detail = controller
+        .unsyncedIds()
+        .map((id) => `${id}（界面${getState().articles.has(id) ? '有' : '没有'}这篇，主进程${vault.hasArticle(id) ? '有' : '没有'}）`)
+        .join('、');
+      problems.push(`有内容没能同步：${detail}`);
+    }
+    const complaints = getState()
+      .toasts.filter((t) => t.level !== 'info')
+      .map((t) => t.message)
+      // 注入的故障该报就得报，它们不算问题。“放弃修改”排在一次没存成（或者被取消）的保存后面时如实拒绝，也是该有的
+      .filter(
+        (m) =>
+          !(
+            injected &&
+            (m.includes('没能存进后台') || m.startsWith('保存失败') || m.startsWith('没有放弃任何修改：刚才的保存没有成功'))
+          ),
+      )
+      // “还原”的回话还没到界面，测试手就又点了“永久删除”：主进程不删（它已经不在回收站里了），界面如实说一句
+      .filter((m) => !(chaos && m.startsWith('没有删除：这篇文章已经不在回收站里了')));
+    if (complaints.length) problems.push(`界面报了错：${complaints.join(' | ')}`);
+    // 注入了同步故障时，界面会把每次失败记进日志（来源 sync），这是应该的
+    const reported = main.reported.filter((x) => !(injected && x.source === 'sync'));
+    if (reported.length) problems.push(`界面上报了内部错误：${reported.map((x) => x.source).join(',')}`);
+    if (getState().saving) problems.push('保存状态卡在“正在保存”');
+
+    // ---- 最后保存，再从磁盘上读回来 ------------------------------------------
+    if (!(await actions.saveFile())) problems.push('最后一次保存没有成功');
+    await main.settle(60);
+    if (vault.isDirty) problems.push('保存之后仍然显示有改动');
+    const disk = await FileSession.open(main.env.file(), 'correct-horse-battery', main.env.env);
+    try {
+      for (const a of vault.states()) {
+        if (vault.isBlankDraft(a.id)) {
+          if (disk.vault.hasArticle(a.id)) problems.push(`空白草稿 ${a.id} 被写进了文件`);
+          continue;
+        }
+        if (!disk.vault.hasArticle(a.id)) {
+          problems.push(`文章 ${a.id} 没有写进文件`);
+          continue;
+        }
+        if (JSON.stringify(disk.vault.getDoc(a.id)) !== JSON.stringify(vault.getDoc(a.id))) problems.push(`文章 ${a.id}：文件里的正文和内存里的不一样`);
+        const onDisk = disk.vault.getMeta(a.id);
+        if (onDisk.title !== a.title || onDisk.deletedAt !== a.deletedAt || onDisk.inherent !== a.inherent) {
+          problems.push(`文章 ${a.id}：文件里的标题 / 回收站状态 / 固有时间和内存里的不一样`);
+        }
+      }
+      if (disk.recoveryInfo) problems.push('刚保存完的文件，重新打开却提示有东西要恢复');
+    } finally {
+      await disk.close('keep');
+    }
+    return { problems, trace, log: main.log };
+  } finally {
+    W.__jpFuzzWriteDelay = 0;
+    await rig.dispose();
+  }
+}
+
+const SEEDS = Number(process.env.FUZZ_SEEDS ?? 20);
+const START = Number(process.env.FUZZ_START ?? 1);
+const STEPS = Number(process.env.FUZZ_STEPS ?? 50);
+const ONLY = process.env.FUZZ_ONLY ? Number(process.env.FUZZ_ONLY) : null;
+
+for (const mode of ['any', 'human', 'chaos'] as const) {
+  it(
+    `随机交错（${mode}）：${ONLY ? `种子 ${ONLY}` : `种子 ${START}–${START + SEEDS - 1}`}，每个 ${STEPS} 步`,
+    async () => {
+      const failures: string[] = [];
+      for (let seed = ONLY ?? START; seed < (ONLY ? ONLY + 1 : START + SEEDS); seed++) {
+        const res = await run(seed, mode, STEPS);
+        if (ONLY) {
+          console.log(res.trace.join('\n'));
+          console.log('---- 线路 ----');
+          console.log(res.log.join('\n'));
+        }
+        for (const p of res.problems) failures.push(`[${mode} 种子 ${seed}] ${p}`);
+      }
+      expect(failures).toEqual([]);
+    },
+    3_600_000,
+  );
+}
