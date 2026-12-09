@@ -1,6 +1,7 @@
 /** 界面状态。只放数据和最简单的更新；有流程的操作在 actions.ts。 */
 
 import { create } from 'zustand';
+import type { Lang, Messages } from '../../shared/i18n';
 import type { SearchOptions } from '../../shared/search';
 import {
   DEFAULT_PREFS,
@@ -31,14 +32,17 @@ export type DialogState =
   | { kind: 'help' }
   | {
       kind: 'prompt';
-      title: string;
-      label: string;
+      /** 对话框上的标题、说明、按钮用哪一组文案（见 i18n 的 ask）：存的是哪一组，而不是文字本身，换语言时跟着变。 */
+      text: PromptText;
       initial: string;
-      placeholder?: string;
-      confirmLabel: string;
       /** 返回错误提示（字符串）表示不通过；返回 null 表示通过并关闭。 */
       submit: (value: string) => Promise<string | null>;
     };
+
+export type PromptText = keyof Messages['ask'];
+
+/** 正在做的、做完之前谁也不能动的事（屏幕中间显示的那句话见 i18n 的 busy）。 */
+export type BusyKind = keyof Messages['busy'];
 
 export interface Toast {
   id: number;
@@ -48,6 +52,10 @@ export interface Toast {
 
 export interface AppState {
   phase: 'loading' | 'welcome' | 'workspace';
+  /** 这台电脑上还没选过界面语言：先显示语言选择页，别的都等选完再说。 */
+  chooseLanguage: boolean;
+  /** 按系统语言猜的那一种（语言选择页上默认选中它）。 */
+  systemLanguage: Lang;
   platform: 'darwin' | 'win32' | 'linux';
   appVersion: string;
   testMode: boolean;
@@ -83,10 +91,10 @@ export interface AppState {
   lastCategoryId: string | null;
   saving: boolean;
   /**
-   * 正在做一件“做完之前谁也不能动”的事（目前只有“放弃未保存的修改”）时，这里是给用户看的一句话。
-   * 期间整个页面不可操作（和有对话框开着时一样），也不能切换、新建文章。
+   * 正在做一件“做完之前谁也不能动”的事（目前只有“放弃未保存的修改”）。
+   * 期间整个页面不可操作（和有对话框开着时一样），也不能切换、新建文章；屏幕中间显示一句说明。
    */
-  busy: string | null;
+  busy: BusyKind | null;
   /** 最近一次成功保存的时间，用于状态栏的“已保存”提示。 */
   savedFlashAt: number;
 
@@ -118,6 +126,8 @@ const emptySession = {
 
 export const useStore = create<AppState>()(() => ({
   phase: 'loading',
+  chooseLanguage: false,
+  systemLanguage: 'zh',
   platform: 'darwin',
   appVersion: '',
   testMode: false,

@@ -2,6 +2,7 @@ import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { reportError } from './api';
+import { useT } from './i18n';
 import './styles/app.css';
 
 window.addEventListener('error', (e) => reportError('window.error', e.error));
@@ -12,6 +13,22 @@ for (const type of ['dragover', 'drop'] as const) {
   window.addEventListener(type, (e) => {
     if (e.dataTransfer?.types.includes('Files')) e.preventDefault();
   });
+}
+
+/** 出错页：告诉用户东西没丢，并提供重新加载的按钮。 */
+function FatalPage(): React.JSX.Element {
+  const t = useT();
+  return (
+    <div className="fatal">
+      <h1>{t.fatal.title}</h1>
+      <p>{t.fatal.safe}</p>
+      <p>{t.fatal.hint}</p>
+      {/* 主进程只放行“重新加载自己”这一种跳转（见 windows.ts 的 will-navigate）。 */}
+      <button className="btn primary" onClick={() => window.location.reload()} data-testid="fatal-reload">
+        {t.fatal.reload}
+      </button>
+    </div>
+  );
 }
 
 /**
@@ -31,17 +48,7 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean
 
   override render(): ReactNode {
     if (!this.state.failed) return this.props.children;
-    return (
-      <div className="fatal">
-        <h1>界面出了点问题</h1>
-        <p>你的内容没有丢失：已同步的修改都保存在后台，并已写入崩溃恢复数据。</p>
-        <p>点击下面的按钮重新加载界面，就能回到刚才的文件继续编辑。</p>
-        {/* 主进程只放行“重新加载自己”这一种跳转（见 windows.ts 的 will-navigate）。 */}
-        <button className="btn primary" onClick={() => window.location.reload()} data-testid="fatal-reload">
-          重新加载界面
-        </button>
-      </div>
-    );
+    return <FatalPage />;
   }
 }
 

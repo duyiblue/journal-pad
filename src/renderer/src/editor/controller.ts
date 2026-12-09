@@ -15,6 +15,7 @@ import { type Mappable, Step, StepMap, StepResult } from '@tiptap/pm/transform';
 import type { SearchOptions } from '../../../shared/search';
 import { countText, docToLines, EMPTY_DOC, LEAF_PLACEHOLDER } from '../../../shared/text';
 import type { ArticleMeta, Change, DocJson } from '../../../shared/types';
+import { t } from '../../../shared/i18n';
 import { api, errorCode, errorMessage, reportError } from '../api';
 import { createExtensions, normalizePt, sanitizeFontFamily } from './extensions';
 import { clearFind, getFindState, replaceActive, replaceAll, selectActiveMatch, setFind, stepFind, stripFind } from './find';
@@ -237,6 +238,15 @@ export class EditorController {
     this.scroller = el;
   }
 
+  /**
+   * 界面语言换了：编辑器里的占位提示（“在这里开始写…”）是装饰，只在视图更新时重画。
+   * 发一个什么都不改、也不进撤销历史的事务，让它按新语言重画一次。
+   */
+  relabel(): void {
+    const view = this.editor.view;
+    view.dispatch(view.state.tr.setMeta('addToHistory', false));
+  }
+
   get articleId(): string | null {
     return this.currentId;
   }
@@ -416,7 +426,7 @@ export class EditorController {
         if (code === 'NO_SESSION' || code === 'NOT_FOUND' || stale()) return;
         reportError('sync', err);
         this.noteFailed(id, input);
-        this.onError(`刚才的修改没能存进后台（${errorMessage(err)}）。内容还在这个窗口里，请先不要关闭。`);
+        this.onError(t().actions.syncFailed(errorMessage(err)));
       },
     );
     this.inflight = this.inflight.then(() => send);

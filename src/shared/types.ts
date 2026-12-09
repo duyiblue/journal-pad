@@ -1,6 +1,7 @@
 /** 主进程与渲染进程共用的数据类型。 */
 
 import type { ErrorInfo } from './errors';
+import type { Lang } from './i18n';
 import type { Range, SearchOptions, Snippet } from './search';
 
 // ---------------------------------------------------------------------------
@@ -219,6 +220,10 @@ export const DEFAULT_PREFS: Prefs = {
 export interface BootState {
   platform: 'darwin' | 'win32' | 'linux';
   appVersion: string;
+  /** 这台电脑上选定的界面语言；null 表示还没选过（界面要先请用户选）。 */
+  language: Lang | null;
+  /** 按系统语言猜的那一种（还没选过时，菜单先用它，语言选择页上默认选中它）。 */
+  systemLanguage: Lang;
   prefs: Prefs;
   recentFiles: RecentFile[];
   /** 窗口里已经有打开的文件（界面重新加载后恢复现场时使用）。 */

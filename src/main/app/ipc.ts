@@ -4,14 +4,15 @@ import { app, ipcMain, shell } from 'electron';
 import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { IPC_FLUSH_DONE, IPC_INVOKE, type InvokeApi, type InvokeMethod } from '../../shared/api';
-import { APP_NAME } from '../../shared/brand';
 import { toErrorInfo, JournalPadError } from '../../shared/errors';
+import { isLang, t, type Lang } from '../../shared/i18n';
 import type { BootState, Change, IpcResult } from '../../shared/types';
 import { FileSession } from '../fileSession';
 import { searchVault } from '../search';
 import { saveResultOf, stateOf } from '../sessionView';
 import type { AppConfig } from './config';
 import { ensureExtension, pickOpenPath, pickSavePath, showMessage } from './dialogs';
+import { systemLanguage } from './language';
 import { logError, logWarn, scrubStack } from './log';
 import {
   attachSession,
@@ -40,30 +41,33 @@ interface Deps {
   config: AppConfig;
   testMode: boolean;
   onRecentChanged: () => void;
+  /** 用户选定了界面语言（第一次选，或者改换）。 */
+  onLanguageChosen: (lang: Lang) => void;
 }
 
 /** 正在打开/创建中的文件路径，防止两个窗口同时打开同一个文件。 */
 const opening = new Set<string>();
 
 function need(ctx: WindowCtx): FileSession {
-  if (!ctx.session || ctx.session.isClosed) throw new JournalPadError('NO_SESSION', '当前没有打开的文件');
+  if (!ctx.session || ctx.session.isClosed) throw new JournalPadError('NO_SESSION', t().errors.noSession);
   return ctx.session;
 }
 
 /** 有待处理的崩溃恢复数据时，先不允许任何修改，免得把它覆盖掉。 */
 function needEditable(ctx: WindowCtx): FileSession {
   const s = need(ctx);
-  if (s.recoveryInfo) throw new JournalPadError('INVALID', '请先决定是否恢复上次未保存的内容');
+  if (s.recoveryInfo) throw new JournalPadError('INVALID', t().errors.decideRecoveryFirst);
   return s;
 }
 
-function str(v: unknown, what = '参数'): string {
-  if (typeof v !== 'string') throw new JournalPadError('INVALID', `${what}不合法`);
+/** 界面传来的参数必须是字符串；不是的话报哪一种“不合法”。 */
+function str(v: unknown, what: 'invalidArg' | 'invalidPath' | 'invalidQuery' = 'invalidArg'): string {
+  if (typeof v !== 'string') throw new JournalPadError('INVALID', t().errors[what]);
   return v;
 }
 
 function strList(v: unknown): string[] {
-  if (!Array.isArray(v) || !v.every((x) => typeof x === 'string')) throw new JournalPadError('INVALID', '参数不合法');
+  if (!Array.isArray(v) || !v.every((x) => typeof x === 'string')) throw new JournalPadError('INVALID', t().errors.invalidArg);
   return v as string[];
 }
 
@@ -75,7 +79,7 @@ function changed(ctx: WindowCtx, s: FileSession, change: Omit<Change, 'info'>): 
 
 async function withOpening<T>(path: string, fn: () => Promise<T>): Promise<T> {
   const key = canonicalPath(path);
-  if (opening.has(key)) throw new JournalPadError('ALREADY_OPEN', '这个文件正在打开中');
+  if (opening.has(key)) throw new JournalPadError('ALREADY_OPEN', t().errors.alreadyOpening);
   opening.add(key);
   try {
     return await fn();
@@ -95,6 +99,8 @@ export function registerIpc(deps: Deps): void {
       const state: BootState = {
         platform: process.platform === 'darwin' || process.platform === 'win32' ? process.platform : 'linux',
         appVersion: app.getVersion(),
+        language: config.language,
+        systemLanguage: systemLanguage(),
         prefs: config.prefs,
         recentFiles: config.recent,
         session: s ? stateOf(s) : null,
@@ -114,6 +120,11 @@ export function registerIpc(deps: Deps): void {
       return config.setPrefs(patch);
     },
 
+    setLanguage(_ctx, lang) {
+      if (!isLang(lang)) throw new JournalPadError('INVALID', t().errors.invalidArg);
+      deps.onLanguageChosen(lang);
+    },
+
     removeRecent(_ctx, path) {
       const list = config.removeRecent(str(path));
       deps.onRecentChanged();
@@ -128,7 +139,7 @@ export function registerIpc(deps: Deps): void {
 
     confirm(ctx, opts) {
       const buttons = strList(opts?.buttons).slice(0, 4);
-      if (buttons.length === 0) throw new JournalPadError('INVALID', '参数不合法');
+      if (buttons.length === 0) throw new JournalPadError('INVALID', t().errors.invalidArg);
       const index = (v: unknown): number | null =>
         typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < buttons.length ? v : null;
       // 没有（正确地）指明“取消”是哪个按钮时，按最后一个算——这里的询问框，最后一个按钮总是“取消”这类什么都不做的。
@@ -146,32 +157,32 @@ export function registerIpc(deps: Deps): void {
 
     // ---- 文件 ----------------------------------------------------------------
     async startNewFile(ctx) {
-      const path = await pickSavePath(ctx.win, { title: `新建${APP_NAME}文件`, buttonLabel: '创建' });
+      const path = await pickSavePath(ctx.win, { title: t().files.newTitle, buttonLabel: t().files.createButton });
       if (path) requestCreate(path, ctx);
     },
 
     async startOpenFile(ctx, path) {
       // 界面只能点名“最近打开”列表里的文件；其他路径一律要用户在系统对话框里亲自选。
       if (typeof path === 'string' && path && !config.recent.some((r) => r.path === path)) {
-        throw new JournalPadError('INVALID', '这个文件不在最近打开的列表里');
+        throw new JournalPadError('INVALID', t().errors.notInRecent);
       }
       const target = typeof path === 'string' && path ? path : await pickOpenPath(ctx.win);
       if (target) requestOpen(target, ctx);
     },
 
     async createFile(ctx, path, password) {
-      if (ctx.session) throw new JournalPadError('INVALID', '这个窗口已经打开了一个文件');
-      const full = ensureExtension(resolve(str(path, '路径')));
+      if (ctx.session) throw new JournalPadError('INVALID', t().errors.windowHasFile);
+      const full = ensureExtension(resolve(str(path, 'invalidPath')));
       if (ctx.offeredCreate === null || ensureExtension(ctx.offeredCreate) !== full) {
-        throw new JournalPadError('INVALID', '请通过“新建文件”来选择保存位置');
+        throw new JournalPadError('INVALID', t().errors.useNewFile);
       }
       const other = findCtxByPath(full);
-      if (other) throw new JournalPadError('ALREADY_OPEN', '同名文件正在另一个窗口中打开，不能覆盖');
+      if (other) throw new JournalPadError('ALREADY_OPEN', t().errors.sameNameOpenElsewhere);
       return withOpening(full, async () => {
         const session = await FileSession.create(full, password, sessionEnvFor(ctx));
         if (ctx.win.isDestroyed() || ctx.session) {
           await session.close('discard');
-          throw new JournalPadError('CANCELLED', '窗口已关闭');
+          throw new JournalPadError('CANCELLED', t().errors.windowClosed);
         }
         attachSession(ctx, session);
         deps.onRecentChanged();
@@ -180,19 +191,19 @@ export function registerIpc(deps: Deps): void {
     },
 
     async openFile(ctx, path, password) {
-      if (ctx.session) throw new JournalPadError('INVALID', '这个窗口已经打开了一个文件');
-      const full = resolve(str(path, '路径'));
-      if (ctx.offeredOpen !== full) throw new JournalPadError('INVALID', '请通过“打开文件”来选择要打开的文件');
+      if (ctx.session) throw new JournalPadError('INVALID', t().errors.windowHasFile);
+      const full = resolve(str(path, 'invalidPath'));
+      if (ctx.offeredOpen !== full) throw new JournalPadError('INVALID', t().errors.useOpenFile);
       const other = findCtxByPath(full);
       if (other && other !== ctx) {
         if (!other.win.isDestroyed()) other.win.focus();
-        throw new JournalPadError('ALREADY_OPEN', '这个文件已经在另一个窗口中打开了');
+        throw new JournalPadError('ALREADY_OPEN', t().errors.openInAnotherWindow);
       }
       return withOpening(full, async () => {
         const session = await FileSession.open(full, password, sessionEnvFor(ctx));
         if (ctx.win.isDestroyed() || ctx.session) {
           await session.close(session.recoveryInfo ? 'keep' : 'discard');
-          throw new JournalPadError('CANCELLED', '窗口已关闭');
+          throw new JournalPadError('CANCELLED', t().errors.windowClosed);
         }
         attachSession(ctx, session);
         deps.onRecentChanged();
@@ -201,24 +212,24 @@ export function registerIpc(deps: Deps): void {
     },
 
     releaseOffer(ctx, kind, path) {
-      if (kind !== 'open' && kind !== 'create') throw new JournalPadError('INVALID', '参数不合法');
-      releaseOffer(ctx, kind, str(path, '路径'));
+      if (kind !== 'open' && kind !== 'create') throw new JournalPadError('INVALID', t().errors.invalidArg);
+      releaseOffer(ctx, kind, str(path, 'invalidPath'));
     },
 
     async save(ctx) {
       const s = needEditable(ctx);
       const repairs = s.vault.repairCount;
-      if (!(await saveWithPrompts(ctx))) throw new JournalPadError('CANCELLED', '没有保存');
+      if (!(await saveWithPrompts(ctx))) throw new JournalPadError('CANCELLED', t().errors.notSaved);
       // 以“真正写进文件的那一刻”为准：保存排队、等待确认期间才改动的文章也在内。
       return saveResultOf(s, s.takeSavedIds(), repairs);
     },
 
     async saveAs(ctx) {
       const s = needEditable(ctx);
-      const target = await pickSavePath(ctx.win, { title: '另存为', defaultPath: s.path, buttonLabel: '保存' });
+      const target = await pickSavePath(ctx.win, { title: t().files.saveAsTitle, defaultPath: s.path, buttonLabel: t().files.saveButton });
       if (!target) return null;
       const other = findCtxByPath(target);
-      if (other && other !== ctx) throw new JournalPadError('ALREADY_OPEN', '目标文件正在另一个窗口中打开，不能覆盖');
+      if (other && other !== ctx) throw new JournalPadError('ALREADY_OPEN', t().errors.targetOpenElsewhere);
       const repairs = s.vault.repairCount;
       await s.saveAs(target);
       config.addRecent(s.path, Date.now());
@@ -315,9 +326,9 @@ export function registerIpc(deps: Deps): void {
       return need(ctx).vault.getHistory(str(id));
     },
 
-    getVersion(ctx, id, t) {
-      if (typeof t !== 'number') throw new JournalPadError('INVALID', '参数不合法');
-      return need(ctx).vault.getVersionDoc(str(id), t);
+    getVersion(ctx, id, time) {
+      if (typeof time !== 'number') throw new JournalPadError('INVALID', t().errors.invalidArg);
+      return need(ctx).vault.getVersionDoc(str(id), time);
     },
 
     // ---- 类别与标签 -----------------------------------------------------------
@@ -372,7 +383,7 @@ export function registerIpc(deps: Deps): void {
     // ---- 检索 ----------------------------------------------------------------
     search(ctx, req) {
       const s = need(ctx);
-      const query = str(req?.query, '搜索内容').slice(0, 500);
+      const query = str(req?.query, 'invalidQuery').slice(0, 500);
       return searchVault(s.vault, {
         query,
         options: { caseSensitive: req.options?.caseSensitive === true, wholeWord: req.options?.wholeWord === true },
@@ -385,11 +396,11 @@ export function registerIpc(deps: Deps): void {
     try {
       // 只接受窗口主框架发来的调用。
       if (event.senderFrame && event.senderFrame !== event.sender.mainFrame) {
-        throw new JournalPadError('INVALID', '非法的调用来源');
+        throw new JournalPadError('INVALID', t().errors.badSender);
       }
       const ctx = ctxFromSender(event.sender);
       if (typeof method !== 'string' || !Object.hasOwn(handlers, method)) {
-        throw new JournalPadError('INVALID', '未知的调用');
+        throw new JournalPadError('INVALID', t().errors.unknownCall);
       }
       const fn = handlers[method as InvokeMethod] as (ctx: WindowCtx, ...a: unknown[]) => unknown;
       const value = await fn(ctx, ...(Array.isArray(args) ? args : []));

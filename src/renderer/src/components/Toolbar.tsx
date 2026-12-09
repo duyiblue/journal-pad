@@ -20,14 +20,17 @@ import { useMemo, useState, useSyncExternalStore } from 'react';
 import { controller, type Align, type EditorSnapshot } from '../editor/controller';
 import {
   availableCuratedFonts,
+  choiceLabel,
+  choiceMatches,
   familyToValue,
   fontLabel,
   listSystemFonts,
-  NAMED_SIZES,
+  namedSizes,
   NUMERIC_SIZES,
   parseSizeInput,
   sizeLabel,
 } from '../editor/fonts';
+import { useT } from '../i18n';
 import { openDialog, useStore } from '../store';
 import { Popover } from './Popover';
 
@@ -58,12 +61,19 @@ function TbButton(props: {
 }
 
 function FontMenu({ value, disabled }: { value: EditorSnapshot['fontFamily']; disabled: boolean }): React.JSX.Element {
+  const t = useT();
   const defaultFont = useStore((s) => s.prefs.defaultFontFamily);
   const [filter, setFilter] = useState('');
   const [system, setSystem] = useState<string[]>([]);
   const [showAll, setShowAll] = useState(false);
   const curated = useMemo(() => availableCuratedFonts(), []);
-  const label = value === 'mixed' ? '（多种字体）' : value === null ? `默认 · ${fontLabel(defaultFont) === '默认字体' ? '系统字体' : fontLabel(defaultFont)}` : fontLabel(value);
+  const defaultName = fontLabel(defaultFont);
+  const label =
+    value === 'mixed'
+      ? t.fonts.mixed
+      : value === null
+        ? t.fonts.defaultIs(defaultName === t.fonts.default ? t.fonts.system : defaultName)
+        : fontLabel(value);
   const needle = filter.trim().toLowerCase();
   const matchedSystem = needle || showAll ? system.filter((f) => f.toLowerCase().includes(needle)).slice(0, 400) : [];
 
@@ -77,8 +87,11 @@ function FontMenu({ value, disabled }: { value: EditorSnapshot['fontFamily']; di
         void listSystemFonts().then(setSystem);
       }}
       button={({ toggle }) => (
-        <button className="tb-select" disabled={disabled} onMouseDown={keepFocus} onClick={toggle} title="字体" data-testid="tb-font">
-          <span className="tb-select-label" style={value && value !== 'mixed' ? { fontFamily: value } : undefined}>
+        <button className="tb-select" disabled={disabled} onMouseDown={keepFocus} onClick={toggle} title={t.fonts.fontTitle} data-testid="tb-font">
+          <span
+            className={`tb-select-label ${value === null ? 'is-default' : ''}`}
+            style={value && value !== 'mixed' ? { fontFamily: value } : undefined}
+          >
             {label}
           </span>
           <ChevronDown size={13} />
@@ -89,7 +102,7 @@ function FontMenu({ value, disabled }: { value: EditorSnapshot['fontFamily']; di
         <div className="menu font-menu" data-testid="font-menu">
           <input
             className="menu-filter"
-            placeholder="筛选字体…"
+            placeholder={t.fonts.filter}
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             spellCheck={false}
@@ -105,13 +118,13 @@ function FontMenu({ value, disabled }: { value: EditorSnapshot['fontFamily']; di
                     close();
                   }}
                 >
-                  默认字体
+                  {t.fonts.default}
                 </button>
                 <div className="menu-sep" />
               </>
             )}
             {curated
-              .filter((f) => !needle || f.label.toLowerCase().includes(needle) || f.value.toLowerCase().includes(needle))
+              .filter((f) => !needle || choiceMatches(f, needle))
               .map((f) => (
                 <button
                   key={f.value}
@@ -123,14 +136,14 @@ function FontMenu({ value, disabled }: { value: EditorSnapshot['fontFamily']; di
                     close();
                   }}
                 >
-                  {f.label}
+                  {choiceLabel(f)}
                 </button>
               ))}
             {system.length > 0 && !needle && !showAll && (
               <>
                 <div className="menu-sep" />
                 <button className="menu-item muted" onMouseDown={keepFocus} onClick={() => setShowAll(true)}>
-                  本机全部字体（{system.length}）…
+                  {t.fonts.allSystem(system.length)}
                 </button>
               </>
             )}
@@ -157,7 +170,7 @@ function FontMenu({ value, disabled }: { value: EditorSnapshot['fontFamily']; di
               openDialog({ kind: 'defaults' });
             }}
           >
-            设置正文默认字体与字号…
+            {t.fonts.setDefaults}
           </button>
         </div>
       )}
@@ -166,6 +179,8 @@ function FontMenu({ value, disabled }: { value: EditorSnapshot['fontFamily']; di
 }
 
 function SizeMenu({ value, disabled }: { value: EditorSnapshot['fontSize']; disabled: boolean }): React.JSX.Element {
+  const t = useT();
+  const named = namedSizes();
   const defaultSize = useStore((s) => s.prefs.defaultFontSize);
   const [custom, setCustom] = useState('');
   const label = value === 'mixed' ? '—' : sizeLabel(value ?? defaultSize);
@@ -180,7 +195,7 @@ function SizeMenu({ value, disabled }: { value: EditorSnapshot['fontSize']; disa
       className="tb-size"
       onOpen={() => setCustom('')}
       button={({ toggle }) => (
-        <button className="tb-select" disabled={disabled} onMouseDown={keepFocus} onClick={toggle} title="字号" data-testid="tb-size">
+        <button className="tb-select" disabled={disabled} onMouseDown={keepFocus} onClick={toggle} title={t.fonts.sizeTitle} data-testid="tb-size">
           <span className={`tb-select-label ${value === null ? 'is-default' : ''}`}>{label}</span>
           <ChevronDown size={13} />
         </button>
@@ -197,7 +212,7 @@ function SizeMenu({ value, disabled }: { value: EditorSnapshot['fontSize']; disa
           >
             <input
               className="menu-filter"
-              placeholder="自定义磅值，回车"
+              placeholder={t.fonts.customSize}
               value={custom}
               onChange={(e) => setCustom(e.target.value)}
               data-testid="size-custom"
@@ -206,24 +221,26 @@ function SizeMenu({ value, disabled }: { value: EditorSnapshot['fontSize']; disa
           </form>
           <div className="menu-scroll">
             <button className={`menu-item ${value === null ? 'on' : ''}`} onMouseDown={keepFocus} onClick={() => apply(null, close)}>
-              默认（{sizeLabel(defaultSize)}）
+              {t.fonts.defaultSize(sizeLabel(defaultSize))}
             </button>
             <div className="menu-sep" />
-            <div className="size-grid">
-              <div>
-                {NAMED_SIZES.map((s) => (
-                  <button
-                    key={s.label}
-                    className={`menu-item ${value === s.pt ? 'on' : ''}`}
-                    onMouseDown={keepFocus}
-                    onClick={() => apply(s.pt, close)}
-                    data-size={s.pt}
-                  >
-                    {s.label}
-                    <span className="menu-hint">{s.pt}</span>
-                  </button>
-                ))}
-              </div>
+            <div className={`size-grid ${named.length === 0 ? 'single' : ''}`}>
+              {named.length > 0 && (
+                <div>
+                  {named.map((s) => (
+                    <button
+                      key={s.label}
+                      className={`menu-item ${value === s.pt ? 'on' : ''}`}
+                      onMouseDown={keepFocus}
+                      onClick={() => apply(s.pt, close)}
+                      data-size={s.pt}
+                    >
+                      {s.label}
+                      <span className="menu-hint">{s.pt}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
               <div>
                 {NUMERIC_SIZES.map((pt) => (
                   <button
@@ -245,14 +262,17 @@ function SizeMenu({ value, disabled }: { value: EditorSnapshot['fontSize']; disa
   );
 }
 
-const ALIGNS: { value: Align; title: string; icon: React.ReactNode }[] = [
-  { value: 'left', title: '左对齐', icon: <AlignLeft size={16} /> },
-  { value: 'center', title: '居中', icon: <AlignCenter size={16} /> },
-  { value: 'right', title: '右对齐', icon: <AlignRight size={16} /> },
-  { value: 'justify', title: '两端对齐', icon: <AlignJustify size={16} /> },
+const ALIGNS: { value: Align; title: 'alignLeft' | 'alignCenter' | 'alignRight' | 'justify'; icon: React.ReactNode }[] = [
+  { value: 'left', title: 'alignLeft', icon: <AlignLeft size={16} /> },
+  { value: 'center', title: 'alignCenter', icon: <AlignCenter size={16} /> },
+  { value: 'right', title: 'alignRight', icon: <AlignRight size={16} /> },
+  { value: 'justify', title: 'justify', icon: <AlignJustify size={16} /> },
 ];
 
 export function Toolbar(): React.JSX.Element {
+  const t = useT();
+  const m = t.menu;
+  const tip = t.common.shortcut;
   const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const mac = useStore((s) => s.platform === 'darwin');
   const mod = mac ? '⌘' : 'Ctrl+';
@@ -261,46 +281,46 @@ export function Toolbar(): React.JSX.Element {
 
   return (
     <div className="toolbar" data-testid="toolbar">
-      <TbButton title={`撤销（${mod}Z）`} disabled={off || !snap.canUndo} onClick={() => controller.undo()} testId="tb-undo">
+      <TbButton title={tip(m.undo, `${mod}Z`)} disabled={off || !snap.canUndo} onClick={() => controller.undo()} testId="tb-undo">
         <Undo2 size={16} />
       </TbButton>
-      <TbButton title={`重做（${mac ? '⇧⌘Z' : 'Ctrl+Y'}）`} disabled={off || !snap.canRedo} onClick={() => controller.redo()} testId="tb-redo">
+      <TbButton title={tip(m.redo, mac ? '⇧⌘Z' : 'Ctrl+Y')} disabled={off || !snap.canRedo} onClick={() => controller.redo()} testId="tb-redo">
         <Redo2 size={16} />
       </TbButton>
       <span className="tb-sep" />
       <FontMenu value={snap.fontFamily} disabled={off} />
       <SizeMenu value={snap.fontSize} disabled={off} />
       <span className="tb-sep" />
-      <TbButton title={`加粗（${mod}B）`} active={snap.bold} disabled={off} onClick={() => controller.toggle('bold')} testId="tb-bold">
+      <TbButton title={tip(m.bold, `${mod}B`)} active={snap.bold} disabled={off} onClick={() => controller.toggle('bold')} testId="tb-bold">
         <Bold size={16} />
       </TbButton>
-      <TbButton title={`斜体（${mod}I）`} active={snap.italic} disabled={off} onClick={() => controller.toggle('italic')} testId="tb-italic">
+      <TbButton title={tip(m.italic, `${mod}I`)} active={snap.italic} disabled={off} onClick={() => controller.toggle('italic')} testId="tb-italic">
         <Italic size={16} />
       </TbButton>
-      <TbButton title={`下划线（${mod}U）`} active={snap.underline} disabled={off} onClick={() => controller.toggle('underline')} testId="tb-underline">
+      <TbButton title={tip(m.underline, `${mod}U`)} active={snap.underline} disabled={off} onClick={() => controller.toggle('underline')} testId="tb-underline">
         <Underline size={16} />
       </TbButton>
-      <TbButton title="删除线" active={snap.strike} disabled={off} onClick={() => controller.toggle('strike')} testId="tb-strike">
+      <TbButton title={m.strike} active={snap.strike} disabled={off} onClick={() => controller.toggle('strike')} testId="tb-strike">
         <Strikethrough size={16} />
       </TbButton>
       <span className="tb-sep" />
-      <TbButton title="项目符号列表" active={snap.bulletList} disabled={off} onClick={() => controller.toggle('bulletList')} testId="tb-bullet">
+      <TbButton title={m.bulletList} active={snap.bulletList} disabled={off} onClick={() => controller.toggle('bulletList')} testId="tb-bullet">
         <List size={16} />
       </TbButton>
-      <TbButton title="编号列表" active={snap.orderedList} disabled={off} onClick={() => controller.toggle('orderedList')} testId="tb-ordered">
+      <TbButton title={m.orderedList} active={snap.orderedList} disabled={off} onClick={() => controller.toggle('orderedList')} testId="tb-ordered">
         <ListOrdered size={16} />
       </TbButton>
-      <TbButton title="减少缩进（⇧Tab）" disabled={off || !inList} onClick={() => controller.indent(-1)} testId="tb-outdent">
+      <TbButton title={tip(t.toolbar.outdent, '⇧Tab')} disabled={off || !inList} onClick={() => controller.indent(-1)} testId="tb-outdent">
         <IndentDecrease size={16} />
       </TbButton>
-      <TbButton title="增加缩进（Tab）" disabled={off || !inList} onClick={() => controller.indent(1)} testId="tb-indent">
+      <TbButton title={tip(t.toolbar.indent, 'Tab')} disabled={off || !inList} onClick={() => controller.indent(1)} testId="tb-indent">
         <IndentIncrease size={16} />
       </TbButton>
       <span className="tb-sep" />
       {ALIGNS.map((a) => (
         <TbButton
           key={a.value}
-          title={a.title}
+          title={t.toolbar[a.title]}
           active={snap.align === a.value}
           disabled={off}
           onClick={() => controller.setAlign(snap.align === a.value ? null : a.value)}
@@ -310,7 +330,7 @@ export function Toolbar(): React.JSX.Element {
         </TbButton>
       ))}
       <span className="tb-sep" />
-      <TbButton title="清除格式" disabled={off} onClick={() => controller.clearFormat()} testId="tb-clear">
+      <TbButton title={m.clearFormat} disabled={off} onClick={() => controller.clearFormat()} testId="tb-clear">
         <RemoveFormatting size={16} />
       </TbButton>
     </div>

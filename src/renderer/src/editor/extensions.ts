@@ -11,6 +11,7 @@ import TextAlign from '@tiptap/extension-text-align';
 import { TextStyle } from '@tiptap/extension-text-style';
 import { Placeholder } from '@tiptap/extensions';
 import StarterKit from '@tiptap/starter-kit';
+import { t } from '../../../shared/i18n';
 import { findPlugin } from './find';
 
 /** 撤销历史的深度：尽可能多地保留每一步。 */
@@ -174,7 +175,8 @@ export function createExtensions(): Extensions {
       alignments: ['left', 'center', 'right', 'justify'],
       defaultAlignment: null,
     }),
-    Placeholder.configure({ placeholder: '在这里开始写…', showOnlyWhenEditable: true }),
+    // 占位提示每次重画时现取，跟着界面语言变（换语言时见 EditorController.relabel）。
+    Placeholder.configure({ placeholder: () => t().editor.placeholder, showOnlyWhenEditable: true }),
     ExtraKeys,
     Find,
   ];

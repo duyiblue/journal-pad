@@ -13,8 +13,8 @@
  */
 
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
-import { APP_NAME } from '../../shared/brand';
 import { JournalPadError } from '../../shared/errors';
+import { t, type Messages } from '../../shared/i18n';
 import { isValidStamp } from '../../shared/time';
 import type { Category, FileSettings, Tag } from '../../shared/types';
 
@@ -84,7 +84,7 @@ export interface IndexJson {
 
 export function packJson(json: string): { buf: Buffer; codec: number } {
   const raw = Buffer.from(json, 'utf8');
-  if (raw.length > MAX_DOC_BYTES) throw new JournalPadError('INVALID', '单篇文章内容过大');
+  if (raw.length > MAX_DOC_BYTES) throw new JournalPadError('INVALID', t().errors.docTooLarge);
   if (raw.length < 64) return { buf: raw, codec: CODEC_RAW };
   const packed = deflateRawSync(raw, { level: 6 });
   return packed.length < raw.length ? { buf: packed, codec: CODEC_DEFLATE } : { buf: raw, codec: CODEC_RAW };
@@ -96,10 +96,10 @@ export function unpackJson(buf: Buffer, codec: number): string {
     try {
       return inflateRawSync(buf, { maxOutputLength: MAX_DOC_BYTES }).toString('utf8');
     } catch {
-      throw new JournalPadError('CORRUPT', '文章内容解压失败，文件可能已损坏');
+      throw new JournalPadError('CORRUPT', t().errors.inflateFailed);
     }
   }
-  throw new JournalPadError('TOO_NEW', '文件使用了本版本不认识的内容编码，请升级软件');
+  throw new JournalPadError('TOO_NEW', t().errors.unknownCodec);
 }
 
 // ---------------------------------------------------------------------------
@@ -108,7 +108,7 @@ export function unpackJson(buf: Buffer, codec: number): string {
 
 export function encodePayload(index: IndexJson, blobs: readonly Buffer[]): Buffer[] {
   const indexBuf = Buffer.from(JSON.stringify(index), 'utf8');
-  if (indexBuf.length > 0xffffffff) throw new JournalPadError('INVALID', '文件索引过大');
+  if (indexBuf.length > 0xffffffff) throw new JournalPadError('INVALID', t().errors.indexTooLarge);
   const head = Buffer.alloc(PAYLOAD_HEAD_SIZE);
   PAYLOAD_MAGIC.copy(head, 0);
   head.writeUInt32BE(PAYLOAD_VERSION, 4);
@@ -118,20 +118,20 @@ export function encodePayload(index: IndexJson, blobs: readonly Buffer[]): Buffe
 
 export function decodePayload(payload: Buffer): { index: IndexJson; blobArea: Buffer } {
   if (payload.length < PAYLOAD_HEAD_SIZE || !payload.subarray(0, 4).equals(PAYLOAD_MAGIC)) {
-    throw new JournalPadError('CORRUPT', '文件内容无法识别');
+    throw new JournalPadError('CORRUPT', t().errors.payloadUnrecognized);
   }
   const version = payload.readUInt32BE(4);
   if (version > PAYLOAD_VERSION) {
-    throw new JournalPadError('TOO_NEW', `这个文件由更新版本的${APP_NAME}创建，请升级软件后再打开`);
+    throw new JournalPadError('TOO_NEW', t().errors.tooNew);
   }
-  if (version !== PAYLOAD_VERSION) throw new JournalPadError('CORRUPT', '文件内容版本无法识别');
+  if (version !== PAYLOAD_VERSION) throw new JournalPadError('CORRUPT', t().errors.payloadVersionUnknown);
   const indexLen = payload.readUInt32BE(8);
-  if (PAYLOAD_HEAD_SIZE + indexLen > payload.length) throw new JournalPadError('CORRUPT', '文件索引不完整');
+  if (PAYLOAD_HEAD_SIZE + indexLen > payload.length) throw new JournalPadError('CORRUPT', t().errors.indexIncomplete);
   let parsed: unknown;
   try {
     parsed = JSON.parse(payload.toString('utf8', PAYLOAD_HEAD_SIZE, PAYLOAD_HEAD_SIZE + indexLen));
   } catch {
-    throw new JournalPadError('CORRUPT', '文件索引无法解析');
+    throw new JournalPadError('CORRUPT', t().errors.indexUnparsable);
   }
   const blobArea = payload.subarray(PAYLOAD_HEAD_SIZE + indexLen);
   return { index: validateIndex(parsed, blobArea.length), blobArea };
@@ -146,8 +146,12 @@ export function decodePayload(payload: Buffer): { index: IndexJson; blobArea: Bu
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
-function bad(what: string): never {
-  throw new JournalPadError('CORRUPT', `文件索引不合法（${what}）`);
+/** 索引里出问题的是哪一部分（说明文字见 i18n 的 errors.indexPart）。 */
+type IndexPart = keyof Messages['errors']['indexPart'];
+
+function bad(part: IndexPart): never {
+  const e = t().errors;
+  throw new JournalPadError('CORRUPT', e.indexInvalid(e.indexPart[part]));
 }
 
 function isObj(v: unknown): v is Record<string, unknown> {
@@ -167,49 +171,49 @@ function isId(v: unknown): v is string {
 }
 
 function checkBlob(v: unknown, areaLen: number): BlobRef {
-  if (!Array.isArray(v) || v.length !== 3) bad('内容引用');
+  if (!Array.isArray(v) || v.length !== 3) bad('contentRef');
   const [off, len, codec] = v as unknown[];
-  if (!isCount(off) || !isCount(len) || !isCount(codec) || off + len > areaLen) bad('内容引用越界');
-  if (codec !== CODEC_RAW && codec !== CODEC_DEFLATE) bad('内容编码');
+  if (!isCount(off) || !isCount(len) || !isCount(codec) || off + len > areaLen) bad('contentRange');
+  if (codec !== CODEC_RAW && codec !== CODEC_DEFLATE) bad('contentCodec');
   return [off, len, codec];
 }
 
-function checkNamed(v: unknown, what: string): Category {
+function checkNamed(v: unknown, what: 'category' | 'tag'): Category {
   if (!isObj(v) || !isId(v.id) || typeof v.name !== 'string' || v.name.length === 0 || !isTime(v.createdAt)) bad(what);
   return { id: v.id as string, name: v.name as string, createdAt: v.createdAt as number };
 }
 
 export function validateIndex(raw: unknown, blobAreaLen: number): IndexJson {
-  if (!isObj(raw)) bad('根对象');
-  if (raw.v !== PAYLOAD_VERSION) bad('版本');
-  if (!isId(raw.fileId)) bad('文件标识');
-  if (!isTime(raw.createdAt) || !isTime(raw.savedAt) || !isCount(raw.saveCount)) bad('文件时间');
-  if (typeof raw.rev !== 'string' || raw.rev.length === 0 || raw.rev.length > 64) bad('修订标识');
-  if (!Array.isArray(raw.categories) || !Array.isArray(raw.tags) || !Array.isArray(raw.articles)) bad('列表');
+  if (!isObj(raw)) bad('root');
+  if (raw.v !== PAYLOAD_VERSION) bad('version');
+  if (!isId(raw.fileId)) bad('fileId');
+  if (!isTime(raw.createdAt) || !isTime(raw.savedAt) || !isCount(raw.saveCount)) bad('fileTimes');
+  if (typeof raw.rev !== 'string' || raw.rev.length === 0 || raw.rev.length > 64) bad('rev');
+  if (!Array.isArray(raw.categories) || !Array.isArray(raw.tags) || !Array.isArray(raw.articles)) bad('lists');
 
-  const categories = raw.categories.map((c) => checkNamed(c, '类别'));
-  const tags: Tag[] = raw.tags.map((t) => checkNamed(t, '标签'));
+  const categories = raw.categories.map((c) => checkNamed(c, 'category'));
+  const tags: Tag[] = raw.tags.map((t) => checkNamed(t, 'tag'));
   const catIds = new Set(categories.map((c) => c.id));
   const tagIds = new Set(tags.map((t) => t.id));
-  if (catIds.size !== categories.length) bad('类别重复');
-  if (tagIds.size !== tags.length) bad('标签重复');
+  if (catIds.size !== categories.length) bad('duplicateCategory');
+  if (tagIds.size !== tags.length) bad('duplicateTag');
 
   const seen = new Set<string>();
   const articles: ArticleEntry[] = raw.articles.map((a) => {
-    if (!isObj(a) || !isId(a.id)) bad('文章');
-    if (seen.has(a.id as string)) bad('文章重复');
+    if (!isObj(a) || !isId(a.id)) bad('article');
+    if (seen.has(a.id as string)) bad('duplicateArticle');
     seen.add(a.id as string);
-    if (typeof a.title !== 'string') bad('文章标题');
-    if (typeof a.cat !== 'string' || !catIds.has(a.cat)) bad('文章类别');
-    if (!Array.isArray(a.tags) || !a.tags.every((t) => typeof t === 'string' && tagIds.has(t))) bad('文章标签');
-    if (!isValidStamp(a.inherent)) bad('文章固有时间');
-    if (!isTime(a.created) || !isTime(a.edited)) bad('文章时间');
-    if (a.deleted !== null && !isTime(a.deleted)) bad('文章删除时间');
-    if (!isCount(a.words) || !isCount(a.chars) || typeof a.excerpt !== 'string') bad('文章统计');
-    if (!Array.isArray(a.modified) || !a.modified.every(isTime)) bad('文章修改记录');
-    if (!Array.isArray(a.versions)) bad('文章历史版本');
+    if (typeof a.title !== 'string') bad('articleTitle');
+    if (typeof a.cat !== 'string' || !catIds.has(a.cat)) bad('articleCategory');
+    if (!Array.isArray(a.tags) || !a.tags.every((t) => typeof t === 'string' && tagIds.has(t))) bad('articleTags');
+    if (!isValidStamp(a.inherent)) bad('articleInherent');
+    if (!isTime(a.created) || !isTime(a.edited)) bad('articleTimes');
+    if (a.deleted !== null && !isTime(a.deleted)) bad('articleDeleted');
+    if (!isCount(a.words) || !isCount(a.chars) || typeof a.excerpt !== 'string') bad('articleStats');
+    if (!Array.isArray(a.modified) || !a.modified.every(isTime)) bad('articleModified');
+    if (!Array.isArray(a.versions)) bad('articleVersions');
     const versions: VersionEntry[] = a.versions.map((v) => {
-      if (!isObj(v) || !isTime(v.t) || typeof v.title !== 'string' || !isCount(v.words)) bad('历史版本');
+      if (!isObj(v) || !isTime(v.t) || typeof v.title !== 'string' || !isCount(v.words)) bad('versionEntry');
       return { t: v.t as number, title: v.title as string, words: v.words as number, blob: checkBlob(v.blob, blobAreaLen) };
     });
     return {
@@ -244,7 +248,7 @@ export function validateIndex(raw: unknown, blobAreaLen: number): IndexJson {
     articles,
   };
   if (raw.writer !== undefined || raw.wseq !== undefined) {
-    if (!isId(raw.writer) || !isCount(raw.wseq)) bad('写入者标识');
+    if (!isId(raw.writer) || !isCount(raw.wseq)) bad('writer');
     index.writer = raw.writer as string;
     index.wseq = raw.wseq as number;
   }

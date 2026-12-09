@@ -3,11 +3,13 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { SearchOptions } from '../../../shared/search';
 import { closeFind } from '../actions';
 import { controller } from '../editor/controller';
+import { useT } from '../i18n';
 import { imeKey } from '../ime';
 import { toast, useStore } from '../store';
 
 /** 文内查找与替换。浮在编辑区右上角。 */
 export function FindBar(): React.JSX.Element {
+  const t = useT();
   const seed = useStore((s) => s.findSeed);
   const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const [query, setQueryText] = useState(seed?.query ?? '');
@@ -46,7 +48,7 @@ export function FindBar(): React.JSX.Element {
     controller.find(q, o);
   };
 
-  const position = snap.findCount === 0 ? (query ? '无结果' : '') : `${snap.findActive + 1} / ${snap.findCount}`;
+  const position = snap.findCount === 0 ? (query ? t.find.noResults : '') : `${snap.findActive + 1} / ${snap.findCount}`;
 
   return (
     <div
@@ -60,7 +62,7 @@ export function FindBar(): React.JSX.Element {
         }
       }}
     >
-      <button className="icon-btn subtle" title={showReplace ? '收起替换' : '展开替换'} onClick={() => setShowReplace((v) => !v)} data-testid="find-toggle-replace">
+      <button className="icon-btn subtle" title={showReplace ? t.find.hideReplace : t.find.showReplace} onClick={() => setShowReplace((v) => !v)} data-testid="find-toggle-replace">
         {showReplace ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
       </button>
       <div className="find-rows">
@@ -69,7 +71,7 @@ export function FindBar(): React.JSX.Element {
             ref={inputRef}
             className="find-input"
             value={query}
-            placeholder="在本文中查找"
+            placeholder={t.find.placeholder}
             spellCheck={false}
             data-testid="find-input"
             onChange={(e) => apply(e.target.value, options)}
@@ -85,25 +87,25 @@ export function FindBar(): React.JSX.Element {
           </span>
           <button
             className={`icon-btn toggle ${options.caseSensitive ? 'on' : ''}`}
-            title="区分大小写"
+            title={t.find.matchCase}
             onClick={() => apply(query, { ...options, caseSensitive: !options.caseSensitive })}
           >
             <CaseSensitive size={16} />
           </button>
           <button
             className={`icon-btn toggle ${options.wholeWord ? 'on' : ''}`}
-            title="全字匹配"
+            title={t.find.wholeWord}
             onClick={() => apply(query, { ...options, wholeWord: !options.wholeWord })}
           >
             <WholeWord size={16} />
           </button>
-          <button className="icon-btn" title="上一处（⇧Enter）" disabled={snap.findCount === 0} onClick={() => controller.findStep(-1)} data-testid="find-prev">
+          <button className="icon-btn" title={t.common.shortcut(t.find.previous, '⇧Enter')} disabled={snap.findCount === 0} onClick={() => controller.findStep(-1)} data-testid="find-prev">
             <ChevronUp size={16} />
           </button>
-          <button className="icon-btn" title="下一处（Enter）" disabled={snap.findCount === 0} onClick={() => controller.findStep(1)} data-testid="find-next">
+          <button className="icon-btn" title={t.common.shortcut(t.find.next, 'Enter')} disabled={snap.findCount === 0} onClick={() => controller.findStep(1)} data-testid="find-next">
             <ChevronDown size={16} />
           </button>
-          <button className="icon-btn" title="关闭（Esc）" onClick={closeFind} data-testid="find-close">
+          <button className="icon-btn" title={t.common.shortcut(t.common.close, 'Esc')} onClick={closeFind} data-testid="find-close">
             <X size={16} />
           </button>
         </div>
@@ -112,7 +114,7 @@ export function FindBar(): React.JSX.Element {
             <input
               className="find-input"
               value={replacement}
-              placeholder="替换为"
+              placeholder={t.find.replaceWith}
               spellCheck={false}
               data-testid="replace-input"
               onChange={(e) => setReplacement(e.target.value)}
@@ -129,7 +131,7 @@ export function FindBar(): React.JSX.Element {
               onClick={() => controller.replaceOne(replacement)}
               data-testid="replace-one"
             >
-              替换
+              {t.find.replace}
             </button>
             <button
               className="btn small"
@@ -137,10 +139,10 @@ export function FindBar(): React.JSX.Element {
               data-testid="replace-all"
               onClick={() => {
                 const n = controller.replaceEvery(replacement);
-                if (n > 0) toast(`已替换 ${n} 处。可以用撤销一次还原。`);
+                if (n > 0) toast(t.actions.replaced(n));
               }}
             >
-              全部替换
+              {t.find.replaceAll}
             </button>
           </div>
         )}

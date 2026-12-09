@@ -1,4 +1,6 @@
-/** 贯穿主进程与渲染进程的错误类型。 */
+/** 贯穿主进程与渲染进程的错误类型。错误的说明文字用当前界面语言（见 i18n），抛出的那一刻定下来。 */
+
+import { t } from './i18n';
 
 export type ErrorCode =
   | 'NOT_JOURNAL_PAD' // 不是日本文件
@@ -37,27 +39,28 @@ export function toErrorInfo(err: unknown): ErrorInfo {
   if (anyErr && typeof anyErr.code === 'string' && /^E[A-Z0-9_]+$/.test(anyErr.code)) {
     return { code: 'IO', message: describeFsError(anyErr.code) };
   }
-  return { code: 'INTERNAL', message: '内部错误' };
+  return { code: 'INTERNAL', message: t().errors.internal };
 }
 
 export function describeFsError(code: string): string {
+  const fs = t().errors.fs;
   switch (code) {
     case 'ENOENT':
-      return '文件或文件夹不存在';
+      return fs.ENOENT;
     case 'EACCES':
     case 'EPERM':
-      return '没有读写权限';
+      return fs.EACCES;
     case 'ENOSPC':
-      return '磁盘空间不足';
+      return fs.ENOSPC;
     case 'EROFS':
-      return '磁盘是只读的';
+      return fs.EROFS;
     case 'EBUSY':
-      return '文件正被其他程序占用';
+      return fs.EBUSY;
     case 'EISDIR':
-      return '目标是一个文件夹';
+      return fs.EISDIR;
     case 'EEXIST':
-      return '文件已存在';
+      return fs.EEXIST;
     default:
-      return `磁盘读写失败（${code}）`;
+      return fs.other(code);
   }
 }

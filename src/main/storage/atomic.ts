@@ -11,6 +11,7 @@ import { copyFile, mkdir, open, readdir, readFile, rename, stat, unlink } from '
 import { basename, dirname, join } from 'node:path';
 import { FILE_EXTENSION } from '../../shared/brand';
 import { JournalPadError } from '../../shared/errors';
+import { t } from '../../shared/i18n';
 
 const TMP_RE = /^\.(.+)\.[0-9a-f]{12}\.tmp$/;
 
@@ -66,7 +67,7 @@ export async function writeFileAtomic(target: string, data: Buffer, opts: Atomic
     if (opts.verify !== false) {
       const back = await readFile(tmp);
       if (!back.equals(data)) {
-        throw new JournalPadError('IO', '写入校验失败：磁盘上的数据与要保存的不一致，原文件未被改动');
+        throw new JournalPadError('IO', t().errors.verifyFailed);
       }
     }
     await renameWithRetry(tmp, target);

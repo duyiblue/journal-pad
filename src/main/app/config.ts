@@ -1,11 +1,12 @@
 /**
- * 应用级配置：界面偏好、最近打开的文件、窗口大小。
+ * 应用级配置：界面语言、界面偏好、最近打开的文件、窗口大小。
  * 存在本机应用数据目录的 config.json 里，不加密，也不包含任何文章内容。
  */
 
 import { readFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { basename, dirname, extname } from 'node:path';
+import { isLang, type Lang } from '../../shared/i18n';
 import { DEFAULT_PREFS, type Prefs, type RecentFile, type SortKey } from '../../shared/types';
 import { writeFileAtomic } from '../storage/atomic';
 import { logError } from './log';
@@ -19,6 +20,8 @@ export interface WindowBounds {
 }
 
 interface ConfigData {
+  /** 界面语言；null 表示这台电脑上还没选过。 */
+  language: Lang | null;
   prefs: Prefs;
   recent: RecentFile[];
   window: WindowBounds | null;
@@ -83,7 +86,7 @@ function sanitizeBounds(raw: unknown): WindowBounds | null {
 }
 
 export class AppConfig {
-  private data: ConfigData = { prefs: { ...DEFAULT_PREFS }, recent: [], window: null };
+  private data: ConfigData = { language: null, prefs: { ...DEFAULT_PREFS }, recent: [], window: null };
   private timer: ReturnType<typeof setTimeout> | null = null;
   private writing: Promise<void> = Promise.resolve();
 
@@ -91,6 +94,7 @@ export class AppConfig {
     try {
       const raw = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
       this.data = {
+        language: isLang(raw.language) ? raw.language : null,
         prefs: sanitizePrefs(raw.prefs),
         recent: sanitizeRecent(raw.recent),
         window: sanitizeBounds(raw.window),
@@ -98,6 +102,15 @@ export class AppConfig {
     } catch {
       /* 第一次运行，或配置损坏：用默认值 */
     }
+  }
+
+  get language(): Lang | null {
+    return this.data.language;
+  }
+
+  setLanguage(lang: Lang): void {
+    this.data.language = lang;
+    this.scheduleWrite();
   }
 
   get prefs(): Prefs {

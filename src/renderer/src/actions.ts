@@ -1,6 +1,7 @@
 /** 有流程的操作：打开、保存、关闭、切换文章、检索、管理类别标签…… */
 
 import type { Command } from '../../shared/api';
+import { getLang, setLang, t, type Lang, type Messages } from '../../shared/i18n';
 import type { SearchOptions } from '../../shared/search';
 import { stampDay, stampMonth, stampYear, toLocalStamp } from '../../shared/time';
 import type { ArticlePatch, DocJson, OpenResult, Prefs, SaveResult, SessionState } from '../../shared/types';
@@ -8,6 +9,7 @@ import { api, bridge, errorCode, errorMessage, reportError } from './api';
 import { matchesFilter, sortArticles, type Nav, type TimeSel } from './derive';
 import { controller, type ToggleCommand } from './editor/controller';
 import { fieldUndo } from './fieldHistory';
+import { applyDocumentLang } from './i18n';
 import {
   applyChange,
   clearSession,
@@ -36,10 +38,17 @@ function requestFocus(target: 'title' | 'body'): void {
   for (const fn of [...focusRequest.listeners]) fn();
 }
 
-function fail(prefix: string, err: unknown): void {
+/** 操作失败：提示条写“某某失败：原因”（what 指明是哪一种操作，见 i18n 的 actions.failed）。 */
+function fail(what: keyof Messages['actions']['failed'], err: unknown): void {
   if (errorCode(err) === 'CANCELLED') return;
   if (errorCode(err) === null) reportError('action', err);
-  toast(`${prefix}：${errorMessage(err)}`, 'error');
+  const m = t();
+  toast(m.common.colon(m.actions.failed[what], errorMessage(err)), 'error');
+}
+
+/** “无标题”文章在提示里的叫法。 */
+function titleOf(title: string | undefined): string {
+  return title || t().common.untitled;
 }
 
 // ---------------------------------------------------------------------------
@@ -71,9 +80,15 @@ export async function bootApp(): Promise<void> {
   });
   bridge.on('session-closed', () => void leaveSession());
   bridge.on('notice', (n) => toast(n.message, n.level === 'warn' ? 'warn' : 'info'));
+  bridge.on('language', (lang) => showLanguage(lang));
 
   const boot = await api.boot();
+  // 还没选过语言（这台电脑上第一次打开）：先按系统语言显示，并请用户选（见 App.tsx 的语言选择页）。
+  // 这期间来的“打开文件”之类的请求照常记下，选完语言才显示出来。
+  showLanguage(boot.language ?? boot.systemLanguage, false);
   setState({
+    chooseLanguage: boot.language === null,
+    systemLanguage: boot.systemLanguage,
     platform: boot.platform,
     appVersion: boot.appVersion,
     testMode: boot.testMode,
@@ -91,6 +106,29 @@ export async function bootApp(): Promise<void> {
   if (boot.pendingOpenPath) askOpen(boot.pendingOpenPath);
   else if (boot.pendingCreatePath) askCreate(boot.pendingCreatePath);
   else if (boot.pendingInfo) openDialog({ kind: boot.pendingInfo });
+}
+
+/** 这个窗口换成某种语言显示。done：语言已经选定（关掉语言选择页）。 */
+function showLanguage(lang: Lang, done = true): void {
+  if (lang !== getLang()) {
+    setLang(lang); // 用到文案的组件随之重画（见 i18n.tsx 的 useT）
+    controller.relabel();
+  }
+  applyDocumentLang(getLang());
+  if (done && getState().chooseLanguage) setState({ chooseLanguage: false });
+}
+
+/**
+ * 用户选了一种界面语言（语言选择页、欢迎页上的切换）。这个窗口马上换过去；
+ * 记进本机配置、换菜单、通知别的窗口由主进程做（它也会给这个窗口发一次 language 事件，重复无妨）。
+ */
+export async function chooseLanguage(lang: Lang): Promise<void> {
+  showLanguage(lang);
+  try {
+    await api.setLanguage(lang);
+  } catch {
+    toast(t().language.saveFailed, 'warn');
+  }
 }
 
 async function refreshRecent(): Promise<void> {
@@ -149,7 +187,7 @@ export async function submitCreate(path: string, password: string): Promise<void
 export async function submitChangePassword(oldPassword: string, newPassword: string): Promise<void> {
   await api.changePassword(oldPassword, newPassword);
   closeDialog();
-  toast('密码已修改。旧密码加密的自动备份已清除。');
+  toast(t().actions.passwordChanged);
 }
 
 async function leaveSession(): Promise<void> {
@@ -164,7 +202,7 @@ export async function closeFile(): Promise<void> {
     await controller.flush();
     await api.closeFile(); // 真的关闭时主进程会发 session-closed
   } catch (err) {
-    fail('关闭文件时出错', err);
+    fail('closeFile', err);
   }
 }
 
@@ -194,12 +232,13 @@ async function confirmSaveWithoutUnsynced(): Promise<boolean> {
   if (!controller.hasUnsynced) return true;
   const ids = controller.unsyncedIds();
   const first = getState().articles.get(ids[0] ?? '');
-  const which = `“${first?.title || '无标题'}”${ids.length > 1 ? ` 等 ${ids.length} 篇文章` : ''}`;
+  const m = t();
+  const which = m.actions.unsyncedWhich(titleOf(first?.title), ids.length);
   const choice = await api.confirm({
     type: 'warning',
-    message: '有修改没能存进后台，这次保存不会包含它们',
-    detail: `${which}的最新修改一直没能同步成功（常见原因：单篇文章内容过大）。\n这些修改目前只在这个窗口里。可以先保存其余内容，再回来处理（例如把那篇文章拆成几篇）。`,
-    buttons: ['先保存其余内容', '取消'],
+    message: m.actions.unsyncedSave,
+    detail: m.actions.unsyncedSaveDetail(which),
+    buttons: [m.actions.saveTheRest, m.common.cancel],
     defaultId: 1,
     cancelId: 1,
   });
@@ -245,7 +284,7 @@ async function runSave(): Promise<boolean> {
     }
   } catch (err) {
     // 需要用户知道的失败，主进程已经用对话框说明过了。
-    if (errorCode(err) !== 'CANCELLED') fail('保存失败', err);
+    if (errorCode(err) !== 'CANCELLED') fail('save', err);
     return false;
   } finally {
     saveAgain = false;
@@ -269,11 +308,11 @@ async function runSaveAs(): Promise<boolean> {
     if (result) {
       applySaveResult(result);
       void refreshRecent();
-      toast(`已另存为“${result.info.name}”，之后的保存都会写到新文件。`);
+      toast(t().actions.savedAs(result.info.name));
     }
     return true;
   } catch (err) {
-    fail('另存为失败', err);
+    fail('saveAs', err);
     return false;
   } finally {
     setState({ saving: false });
@@ -285,14 +324,15 @@ export async function revertFile(): Promise<void> {
   if (!s.info || s.recovery || s.busy !== null) return;
   await controller.flush();
   if (!getState().info?.dirty && !controller.hasUnsynced) {
-    toast('没有未保存的修改。');
+    toast(t().actions.nothingToRevert);
     return;
   }
+  const m = t();
   const choice = await api.confirm({
     type: 'warning',
-    message: '放弃所有未保存的修改？',
-    detail: '文件会回到上次保存时的样子。这一步不能撤销。',
-    buttons: ['放弃修改', '取消'],
+    message: m.actions.revertQuestion,
+    detail: m.actions.revertDetail,
+    buttons: [m.actions.revertButton, m.common.cancel],
     defaultId: 1,
     cancelId: 1,
   });
@@ -304,7 +344,7 @@ export async function revertFile(): Promise<void> {
   const keep = getState().currentId;
   // 页面一锁住，输入焦点就没了：原来光标在正文里的话，做完之后把它放回去。
   const wasWriting = typeof document !== 'undefined' && !!document.activeElement?.closest?.('.jp-doc');
-  setState({ busy: '正在放弃未保存的修改…' });
+  setState({ busy: 'reverting' });
   /** 什么都没动就收场（屏幕上还是原来那一篇）：解锁之后把光标放回正文。 */
   const leaveAsIs = (): void => {
     if (wasWriting) setTimeout(() => requestFocus('body'), 0);
@@ -316,14 +356,14 @@ export async function revertFile(): Promise<void> {
     // 保存要是没成，就什么都不放弃，屏幕也不清：有些内容（没能同步过去的）可能只在这个窗口里。
     while (saveInFlight) {
       if (!(await saveInFlight)) {
-        toast('没有放弃任何修改：刚才的保存没有成功。', 'warn');
+        toast(t().actions.revertRefused, 'warn');
         return leaveAsIs();
       }
     }
     if (!getState().info) return;
     await controller.flush();
     if (!getState().info?.dirty && !controller.hasUnsynced) {
-      toast('修改都已经存进文件了，没有可以放弃的。');
+      toast(t().actions.nothingLeftToRevert);
       return leaveAsIs();
     }
     await controller.settled();
@@ -332,10 +372,10 @@ export async function revertFile(): Promise<void> {
     try {
       replaceSessionData(await api.revert());
       scheduleSearch(0);
-      toast('已回到上次保存的状态。');
+      toast(t().actions.reverted);
     } catch (err) {
       // 文件在这期间被关掉了（窗口正在关闭）：没有什么可还原的，也不必报错。
-      if (errorCode(err) !== 'NO_SESSION') fail('没有放弃任何修改', err);
+      if (errorCode(err) !== 'NO_SESSION') fail('revert', err);
     }
     // 不论成败，屏幕上的内容都重新从主进程取；等待期间不管屏幕上出现过什么，都不算数。
     controller.reset();
@@ -364,19 +404,20 @@ export async function applyRecovery(): Promise<void> {
       .sort((a, b) => b.editedAt - a.editedAt)[0];
     if (latest) await selectArticle(latest.id);
     else await selectInitial();
-    toast('已恢复上次未保存的内容。确认无误后请按 ⌘S / Ctrl+S 保存。', 'info', 8000);
-    if (skipped > 0) toast(`有 ${skipped} 篇文章没能恢复：恢复数据里没有它们的正文，现在的文件里也找不到。`, 'warn', 12000);
+    toast(t().actions.recovered, 'info', 8000);
+    if (skipped > 0) toast(t().actions.recoverySkipped(skipped), 'warn', 12000);
   } catch (err) {
-    fail('恢复失败', err);
+    fail('recover', err);
   }
 }
 
 export async function discardRecovery(): Promise<void> {
+  const m = t();
   const choice = await api.confirm({
     type: 'warning',
-    message: '确定放弃这些未保存的内容吗？',
-    detail: '放弃之后无法再找回。文件会保持上次保存时的样子。',
-    buttons: ['放弃', '取消'],
+    message: m.actions.discardRecoveryQuestion,
+    detail: m.actions.discardRecoveryDetail,
+    buttons: [m.actions.discard, m.common.cancel],
     defaultId: 1,
     cancelId: 1,
   });
@@ -386,7 +427,7 @@ export async function discardRecovery(): Promise<void> {
     setState({ recovery: null, dialog: null });
     await selectInitial();
   } catch (err) {
-    fail('操作失败', err);
+    fail('generic', err);
   }
 }
 
@@ -469,7 +510,7 @@ export async function selectArticle(id: string | null, opts: { focus?: 'title' |
     if (errorCode(err) === 'NOT_FOUND' && id !== null && !getState().articles.has(id)) return;
     // 文件在这期间被关掉了：界面已经（或者马上就要）回到欢迎页，同样不必报错。
     if (errorCode(err) === 'NO_SESSION' && !getState().info) return;
-    fail('打开文章失败', err);
+    fail('openArticle', err);
     return;
   }
   if (seq === selectSeq) selectingId = null;
@@ -515,10 +556,10 @@ export function restoreVersion(articleId: string, version: { title: string; doc:
     removing.has(articleId) ||
     !controller.replaceContent(version.doc, version.title) // 标题跟着正文一起换；撤销时也一起回去
   ) {
-    toast('没有恢复：这个版本属于另一篇文章，或者这篇文章现在不能编辑。', 'warn');
+    toast(t().actions.restoreRefused, 'warn');
     return false;
   }
-  toast('已恢复到所选版本。这是一步普通的修改：可以撤销，也需要保存后才会写入文件。', 'info', 7000);
+  toast(t().actions.restoredVersion, 'info', 7000);
   // 恢复是正文里的一步，接下来要做的（撤销它、接着改）也都在正文里：把光标放进正文。
   // 不然对话框关掉之后焦点回到原处——如果那是标题框，按撤销就只会去撤销标题框自己的输入，什么都不发生。
   requestFocus('body');
@@ -572,7 +613,7 @@ async function createIn(categoryId: string): Promise<void> {
     });
     await selectArticle(meta.id, { focus: 'title' });
   } catch (err) {
-    fail('新建文章失败', err);
+    fail('newArticle', err);
     // 焦点一开始就被拿走了（见上）：没建成的话，把它还给屏幕上原来那篇，免得用户对着一个哪儿都没有焦点的窗口打字。
     if (getState().currentId !== null && controller.articleId === getState().currentId) requestFocus('body');
   }
@@ -597,11 +638,8 @@ export async function newArticle(): Promise<void> {
   // 文件里还没有任何类别：每篇文章必须属于一个类别，所以先建一个。
   openDialog({
     kind: 'prompt',
-    title: '先创建一个类别',
-    label: '每篇文章都属于一个类别，比如“日记”“随感”“事件”“报告”。请给第一个类别起个名字：',
+    text: 'firstCategory',
     initial: '',
-    placeholder: '例如：日记',
-    confirmLabel: '创建并开始写',
     submit: async (value) => {
       try {
         const result = await api.addCategory(value);
@@ -627,7 +665,7 @@ export async function patchArticle(id: string, patch: ArticlePatch): Promise<voi
   } catch (err) {
     // 这篇文章就在这一瞬间被清掉了（刚删掉的空白草稿）：列表里已经没有它，不必报错。
     if (errorCode(err) === 'NOT_FOUND' && !getState().articles.has(id)) return;
-    fail('修改失败', err);
+    fail('patch', err);
   }
 }
 
@@ -664,7 +702,7 @@ export async function trashArticle(id: string): Promise<void> {
     else {
       applyChange(await api.trashArticles([id]));
       if (controller.articleId === id) controller.setEditable(false); // 回收站里的文章只能看
-      toast('已移到回收站。');
+      toast(t().actions.trashed);
     }
     removing.delete(id);
     // 删的是屏幕上这一篇、而且用户这期间没有自己切到别处（包括已经点了另一篇、内容还在路上）：换到相邻的一篇。
@@ -675,7 +713,7 @@ export async function trashArticle(id: string): Promise<void> {
   } catch (err) {
     // 没删成：它还是一篇普通的文章，恢复可以编辑。
     if (controller.articleId === id && getState().articles.get(id)?.deletedAt === null) controller.setEditable(true);
-    fail('删除失败', err);
+    fail('trash', err);
   } finally {
     removing.delete(id);
   }
@@ -685,20 +723,21 @@ export async function restoreArticle(id: string): Promise<void> {
   try {
     applyChange(await api.restoreArticles([id]));
     if (id === controller.articleId) controller.setEditable(true);
-    toast('已还原。');
+    toast(t().actions.restored);
   } catch (err) {
-    fail('还原失败', err);
+    fail('restore', err);
   }
 }
 
 export async function purgeArticle(id: string): Promise<void> {
   const meta = getState().articles.get(id);
   if (!meta) return;
+  const m = t();
   const choice = await api.confirm({
     type: 'warning',
-    message: `永久删除“${meta.title || '无标题'}”？`,
-    detail: '这篇文章和它的全部历史版本都会被删除。保存文件之后就无法恢复了。',
-    buttons: ['永久删除', '取消'],
+    message: m.actions.purgeQuestion(titleOf(meta.title)),
+    detail: m.actions.purgeDetail,
+    buttons: [m.actions.purge, m.common.cancel],
     defaultId: 1,
     cancelId: 1,
   });
@@ -710,7 +749,7 @@ export async function purgeArticle(id: string): Promise<void> {
     applyChange(change);
     // 主进程只删此刻还在回收站里的：确认框开着的时候它要是被还原了，就没有删，界面也不能当它没了。
     if (!change.removedIds?.includes(id)) {
-      if (getState().articles.has(id)) toast('没有删除：这篇文章已经不在回收站里了。', 'warn');
+      if (getState().articles.has(id)) toast(t().actions.purgeRefused, 'warn');
       return;
     }
     dropArticle(id); // 只清掉这一篇的编辑状态；别的文章的撤销历史不受影响
@@ -718,18 +757,19 @@ export async function purgeArticle(id: string): Promise<void> {
       await selectArticle(next && getState().articles.has(next) ? next : null);
     }
   } catch (err) {
-    fail('删除失败', err);
+    fail('trash', err);
   }
 }
 
 export async function emptyTrash(): Promise<void> {
   const ids = [...getState().articles.values()].filter((a) => a.deletedAt !== null).map((a) => a.id);
   if (ids.length === 0) return;
+  const m = t();
   const choice = await api.confirm({
     type: 'warning',
-    message: `清空回收站（共 ${ids.length} 篇）？`,
-    detail: '这些文章和它们的全部历史版本都会被删除。保存文件之后就无法恢复了。',
-    buttons: ['清空回收站', '取消'],
+    message: m.actions.emptyTrashQuestion(ids.length),
+    detail: m.actions.emptyTrashDetail,
+    buttons: [m.actions.emptyTrash, m.common.cancel],
     defaultId: 1,
     cancelId: 1,
   });
@@ -741,7 +781,7 @@ export async function emptyTrash(): Promise<void> {
     applyChange(change);
     for (const id of change.removedIds ?? []) dropArticle(id);
   } catch (err) {
-    fail('清空回收站失败', err);
+    fail('emptyTrash', err);
   }
 }
 
@@ -752,11 +792,8 @@ export async function emptyTrash(): Promise<void> {
 export function promptNewCategory(after?: (id: string) => void): void {
   openDialog({
     kind: 'prompt',
-    title: '新建类别',
-    label: '类别名称',
+    text: 'newCategory',
     initial: '',
-    placeholder: '例如：随感',
-    confirmLabel: '创建',
     submit: async (value) => {
       try {
         const result = await api.addCategory(value);
@@ -774,11 +811,8 @@ export function promptNewCategory(after?: (id: string) => void): void {
 export function promptNewTag(after?: (id: string) => void): void {
   openDialog({
     kind: 'prompt',
-    title: '新建标签',
-    label: '标签名称',
+    text: 'newTag',
     initial: '',
-    placeholder: '例如：旅游',
-    confirmLabel: '创建',
     submit: async (value) => {
       try {
         const result = await api.addTag(value);
@@ -800,7 +834,7 @@ export async function createTag(name: string): Promise<string | null> {
     applyChange(result);
     return result.created.id;
   } catch (err) {
-    fail('创建标签失败', err);
+    fail('createTag', err);
     return null;
   }
 }
@@ -832,11 +866,12 @@ export async function deleteCategory(id: string): Promise<void> {
     openDialog({ kind: 'delete-category', id });
     return;
   }
+  const m = t();
   const choice = await api.confirm({
     type: 'question',
-    message: `删除类别“${cat.name}”？`,
-    detail: '这个类别下没有文章。',
-    buttons: ['删除', '取消'],
+    message: m.actions.deleteCategoryQuestion(cat.name),
+    detail: m.actions.deleteCategoryDetail,
+    buttons: [m.common.delete, m.common.cancel],
     defaultId: 0,
     cancelId: 1,
   });
@@ -844,7 +879,7 @@ export async function deleteCategory(id: string): Promise<void> {
   try {
     applyChange(await api.deleteCategory(id));
   } catch (err) {
-    fail('删除类别失败', err);
+    fail('deleteCategory', err);
   }
 }
 
@@ -862,11 +897,12 @@ export async function deleteTag(id: string): Promise<void> {
   const tag = s.tags.find((t) => t.id === id);
   if (!tag) return;
   const used = [...s.articles.values()].filter((a) => a.tagIds.includes(id)).length;
+  const m = t();
   const choice = await api.confirm({
     type: 'question',
-    message: `删除标签“${tag.name}”？`,
-    detail: used > 0 ? `有 ${used} 篇文章带有这个标签，删除后它会从这些文章上摘掉（文章本身不受影响）。` : '没有文章使用这个标签。',
-    buttons: ['删除', '取消'],
+    message: m.actions.deleteTagQuestion(tag.name),
+    detail: m.actions.deleteTagDetail(used),
+    buttons: [m.common.delete, m.common.cancel],
     defaultId: used > 0 ? 1 : 0,
     cancelId: 1,
   });
@@ -874,7 +910,7 @@ export async function deleteTag(id: string): Promise<void> {
   try {
     applyChange(await api.deleteTag(id));
   } catch (err) {
-    fail('删除标签失败', err);
+    fail('deleteTag', err);
   }
 }
 
@@ -888,7 +924,7 @@ export async function moveInList(kind: 'category' | 'tag', id: string, dir: -1 |
   try {
     applyChange(kind === 'category' ? await api.reorderCategories(ids) : await api.reorderTags(ids));
   } catch (err) {
-    fail('调整顺序失败', err);
+    fail('reorder', err);
   }
 }
 

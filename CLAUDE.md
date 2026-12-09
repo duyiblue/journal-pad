@@ -1,7 +1,7 @@
 # 日本（Journal Pad）
 
 本地、加密、以“文章”为单位的桌面写作/日记编辑器。Electron + TypeScript + TipTap（ProseMirror）+ React。
-界面、注释、文档、测试名都用中文；和用户交流也用中文。
+界面有中文、英文两套（见下面“界面语言”）；注释、文档、测试名都用中文；和用户交流也用中文。
 
 名字：中文“日本”（取自“日记本”），英文 Journal Pad，文件扩展名 `.jp`。代码里只从 `src/shared/brand.ts` 取名字和扩展名；
 写不进代码的几处（`package.json`、`electron-builder.yml`、`index.html`）由 `tests/unit/naming.test.ts` 核对。
@@ -49,10 +49,20 @@ npm run test:dist   # 对打包后的成品做冒烟验证（先 dist；约 15 �
 - 改磁盘格式要同步改 `docs/FILE_FORMAT.md` 和 `tools/decrypt.py`（`tests/unit/interop.test.ts` 会用它交叉验证）；旧版软件读了会丢信息的改动必须提高版本号。
 - 密码学只用 Node 内置 `crypto`，不自己实现算法，不加原生模块。
 
+## 界面语言
+
+- **界面上的每一句话都写在 `src/shared/i18n/` 里，中文（`zh.ts`，底本）和英文（`en.ts`）两套都要写**；类型要求两边逐项对应，
+  `tests/unit/i18n.test.ts` 还会扫一遍 `src`，不许有漏在文案表外面的中文。设计见 `docs/ARCHITECTURE.md` 第 7 节。
+- 组件里用 `useT()`（`memo` 过的组件也要自己调用），别处用 `t()`。状态里存“是哪一句”（例如 `busy: 'reverting'`），不存文字。
+- 用户写的东西（标题、类别、标签名）不翻译；文件名、标题这类内容不要拼进带 `**`、`[[ ]]` 标记的文案。
+- 选定的语言是本机设置（`config.json` 的 `language`），不进 `.jp` 文件；换语言只走主进程的 `applyLanguage`。
+
 ## 测试约定
 
 - 存储/模型层的改动必须有单元测试；用户可见的流程必须有端到端测试。
 - 界面逻辑里和“先后顺序”有关的改动（切换文章、同步、保存、删除）必须在 `tests/renderer/` 里有测试：那里可以把主进程的某次回复卡住再放行（`tests/renderer/harness.ts`），也可以把“写文件”这一步扣住或弄失败（`tests/renderer/save-race.test.ts`）。改完再多跑一些随机交错：`FUZZ_SEEDS=200 npm run test:renderer -- fuzz`；失败的种子用 `FUZZ_ONLY=<种子>` 重放。
 - 改了 `Vault`（尤其是“有改动”标记、空白草稿、保存 / 放弃 / 恢复日志）之后多跑一些模型测试：`VAULT_SEEDS=4000 VAULT_STEPS=200 npx vitest run tests/unit/vault-model.test.ts`；失败的种子用 `VAULT_ONLY=<种子>` 重放。
+- 端到端测试的 `launch()` 默认这台“电脑”已经选好了中文（预先写一份 `config.json`），现有测试都按中文界面写；
+  要测第一次打开时的语言选择页用 `launch({ language: null })`，要直接从英文界面开始用 `launch({ language: 'en' })`。
 - 测试模式（`JOURNAL_PAD_TEST=1`）下原生对话框不弹出，而是从 `globalThis.__journalPadTest` 的队列取答案；队列为空时等同于“取消”（`holdMessages(true)` 之后改为一直等到有答案，用来模拟“对话框还开着”）。见 `tests/e2e/helpers.ts`。
 - 源码里不要写不可见字符或 `\uXXXX` 形式的特殊字符，用 `String.fromCharCode(0x…)`。

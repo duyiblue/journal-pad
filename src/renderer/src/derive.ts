@@ -1,5 +1,6 @@
 /** 文章列表的筛选、排序、分组与计数。纯函数，不依赖界面。 */
 
+import { t } from '../../shared/i18n';
 import { stampDay, stampMonth, stampYear, toLocalStamp } from '../../shared/time';
 import type { ArticleMeta, SortKey } from '../../shared/types';
 
@@ -113,7 +114,8 @@ export function buildCounts(articles: Iterable<ArticleMeta>): Counts {
 // 列表行（含按月分组的小标题）
 // ---------------------------------------------------------------------------
 
-export type Row = { kind: 'header'; key: string; label: string; count: number } | { kind: 'item'; key: string; meta: ArticleMeta };
+/** 列表里的一行。小标题只记是哪个月（'YYYY-MM'）：显示成什么字由界面按当前语言决定（monthLabel），不在这里定死。 */
+export type Row = { kind: 'header'; key: string; month: string; count: number } | { kind: 'item'; key: string; meta: ArticleMeta };
 
 function groupOf(a: ArticleMeta, key: SortKey): string {
   if (key === 'inherent') return stampMonth(a.inherent);
@@ -122,9 +124,10 @@ function groupOf(a: ArticleMeta, key: SortKey): string {
   return '';
 }
 
-function groupLabel(group: string): string {
-  const [y, m] = group.split('-');
-  return `${Number(y)}年${Number(m)}月`;
+/** 'YYYY-MM' → “2026年12月” / “December 2026” */
+export function monthLabel(month: string): string {
+  const [y, m] = month.split('-');
+  return t().time.yearMonth(Number(y), Number(m));
 }
 
 /** 按时间排序时，每个月前面插入一个小标题。 */
@@ -140,7 +143,7 @@ export function buildRows(sorted: ArticleMeta[], key: SortKey): Row[] {
     const g = groupOf(meta, key);
     if (g !== current) {
       current = g;
-      header = { kind: 'header', key: `h:${g}`, label: groupLabel(g), count: 0 };
+      header = { kind: 'header', key: `h:${g}`, month: g, count: 0 };
       rows.push(header);
     }
     header!.count++;
@@ -149,13 +152,14 @@ export function buildRows(sorted: ArticleMeta[], key: SortKey): Row[] {
   return rows;
 }
 
-export function describeTimeSel(t: TimeSel): string {
-  if (t.kind === 'year') return `${Number(t.year)}年`;
-  if (t.kind === 'month') return groupLabel(t.month);
-  if (t.from && t.to) return t.from === t.to ? t.from : `${t.from} 至 ${t.to}`;
-  if (t.from) return `${t.from} 之后`;
-  if (t.to) return `${t.to} 之前`;
-  return '不限时间';
+export function describeTimeSel(sel: TimeSel): string {
+  const time = t().time;
+  if (sel.kind === 'year') return time.year(Number(sel.year));
+  if (sel.kind === 'month') return monthLabel(sel.month);
+  if (sel.from && sel.to) return sel.from === sel.to ? sel.from : time.range(sel.from, sel.to);
+  if (sel.from) return time.since(sel.from);
+  if (sel.to) return time.until(sel.to);
+  return time.anyTime;
 }
 
 // ---------------------------------------------------------------------------

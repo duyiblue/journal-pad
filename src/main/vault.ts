@@ -13,6 +13,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { JournalPadError } from '../shared/errors';
+import { catalog, LANGS, t, type NameKind } from '../shared/i18n';
 import { countText, docToText, EMPTY_DOC, makeExcerpt } from '../shared/text';
 import { isValidStamp, toLocalStamp } from '../shared/time';
 import type {
@@ -113,7 +114,7 @@ export class Content {
       doc = null;
     }
     if (!doc || typeof doc !== 'object' || (doc as DocJson).type !== 'doc') {
-      throw new JournalPadError('CORRUPT', '这篇文章的内容读不出来（文件可能已损坏）。可以试试它的历史版本，或者自动备份。');
+      throw new JournalPadError('CORRUPT', t().errors.articleUnreadable);
     }
     return doc as DocJson;
   }
@@ -247,7 +248,6 @@ const MAX_NAME_LEN = 60;
 const MAX_TITLE_LEN = 300;
 const MAX_TAGS_PER_ARTICLE = 64;
 const MAX_DOC_JSON_CHARS = 20_000_000;
-const RESCUE_CATEGORY_NAME = '恢复的文章';
 
 function newId(bytes = 9): string {
   return randomBytes(bytes).toString('base64url');
@@ -263,11 +263,11 @@ function stripControl(s: string): string {
   return out;
 }
 
-function cleanName(name: unknown, what: string): string {
-  if (typeof name !== 'string') throw new JournalPadError('INVALID', `${what}名称不合法`);
+function cleanName(name: unknown, kind: NameKind): string {
+  if (typeof name !== 'string') throw new JournalPadError('INVALID', t().errors.nameInvalid(kind));
   const n = stripControl(name).replace(/\s+/g, ' ').trim();
-  if (!n) throw new JournalPadError('INVALID', `${what}名称不能为空`);
-  if ([...n].length > MAX_NAME_LEN) throw new JournalPadError('INVALID', `${what}名称不能超过 ${MAX_NAME_LEN} 个字`);
+  if (!n) throw new JournalPadError('INVALID', t().errors.nameEmpty(kind));
+  if ([...n].length > MAX_NAME_LEN) throw new JournalPadError('INVALID', t().errors.nameTooLong(kind, MAX_NAME_LEN));
   return n;
 }
 
@@ -276,9 +276,9 @@ function nameKey(name: string): string {
 }
 
 function cleanTitle(title: unknown): string {
-  if (typeof title !== 'string') throw new JournalPadError('INVALID', '标题不合法');
-  const t = stripControl(title);
-  return [...t].length > MAX_TITLE_LEN ? [...t].slice(0, MAX_TITLE_LEN).join('') : t;
+  if (typeof title !== 'string') throw new JournalPadError('INVALID', t().errors.titleInvalid);
+  const clean = stripControl(title);
+  return [...clean].length > MAX_TITLE_LEN ? [...clean].slice(0, MAX_TITLE_LEN).join('') : clean;
 }
 
 function sameTagSet(a: readonly string[], b: readonly string[]): boolean {
@@ -313,15 +313,15 @@ function sameArticle(a: ArticleState, b: ArticleState): boolean {
 
 function serializeDoc(doc: unknown): { json: string; text: string } {
   if (!doc || typeof doc !== 'object' || (doc as DocJson).type !== 'doc') {
-    throw new JournalPadError('INVALID', '文档内容不合法');
+    throw new JournalPadError('INVALID', t().errors.docInvalid);
   }
   let json: string;
   try {
     json = JSON.stringify(doc);
   } catch {
-    throw new JournalPadError('INVALID', '文档内容无法序列化');
+    throw new JournalPadError('INVALID', t().errors.docUnserializable);
   }
-  if (json.length > MAX_DOC_JSON_CHARS) throw new JournalPadError('INVALID', '单篇文章内容过大');
+  if (json.length > MAX_DOC_JSON_CHARS) throw new JournalPadError('INVALID', t().errors.docTooLarge);
   return { json, text: docToText(doc as DocJson) };
 }
 
@@ -507,7 +507,7 @@ export class Vault {
 
   getState(id: string): ArticleState {
     const a = this.w.articles.get(id);
-    if (!a) throw new JournalPadError('NOT_FOUND', '找不到这篇文章');
+    if (!a) throw new JournalPadError('NOT_FOUND', t().errors.articleNotFound);
     return a;
   }
 
@@ -561,10 +561,10 @@ export class Vault {
     };
   }
 
-  getVersionDoc(id: string, t: number): { title: string; doc: DocJson } {
+  getVersionDoc(id: string, time: number): { title: string; doc: DocJson } {
     this.getState(id);
-    const v = this.hist.get(id)?.versions.find((x) => x.t === t);
-    if (!v) throw new JournalPadError('NOT_FOUND', '找不到这个历史版本（可能已被自动精简）');
+    const v = this.hist.get(id)?.versions.find((x) => x.t === time);
+    if (!v) throw new JournalPadError('NOT_FOUND', t().errors.versionNotFound);
     return { title: v.title, doc: v.content.parseStrict() };
   }
 
@@ -582,20 +582,20 @@ export class Vault {
 
   private requireCategory(id: unknown): string {
     if (typeof id !== 'string' || !this.w.categories.some((c) => c.id === id)) {
-      throw new JournalPadError('INVALID', '类别不存在');
+      throw new JournalPadError('INVALID', t().errors.categoryNotFound);
     }
     return id;
   }
 
   private cleanTagIds(ids: unknown): string[] {
-    if (!Array.isArray(ids)) throw new JournalPadError('INVALID', '标签列表不合法');
+    if (!Array.isArray(ids)) throw new JournalPadError('INVALID', t().errors.tagListInvalid);
     const known = new Set(this.w.tags.map((t) => t.id));
     const out: string[] = [];
     for (const id of ids) {
-      if (typeof id !== 'string' || !known.has(id)) throw new JournalPadError('INVALID', '标签不存在');
+      if (typeof id !== 'string' || !known.has(id)) throw new JournalPadError('INVALID', t().errors.tagNotFound);
       if (!out.includes(id)) out.push(id);
     }
-    if (out.length > MAX_TAGS_PER_ARTICLE) throw new JournalPadError('INVALID', '单篇文章的标签太多了');
+    if (out.length > MAX_TAGS_PER_ARTICLE) throw new JournalPadError('INVALID', t().errors.tooManyTags);
     return out;
   }
 
@@ -606,7 +606,7 @@ export class Vault {
     const categoryId = this.requireCategory(input.categoryId);
     const tagIds = input.tagIds ? this.cleanTagIds(input.tagIds) : [];
     const inherent = input.inherent ?? toLocalStamp(now);
-    if (!isValidStamp(inherent)) throw new JournalPadError('INVALID', '固有时间不合法');
+    if (!isValidStamp(inherent)) throw new JournalPadError('INVALID', t().errors.inherentInvalid);
     const { json, text } = serializeDoc(input.doc ?? EMPTY_DOC);
     const stats = countText(text);
     let id = newId();
@@ -673,7 +673,7 @@ export class Vault {
       if (!sameTagSet(tagIds, cur.tagIds) || tagIds.some((t, i) => t !== cur.tagIds[i])) next = { ...next, tagIds };
     }
     if (patch.inherent !== undefined && patch.inherent !== cur.inherent) {
-      if (!isValidStamp(patch.inherent)) throw new JournalPadError('INVALID', '固有时间不合法');
+      if (!isValidStamp(patch.inherent)) throw new JournalPadError('INVALID', t().errors.inherentInvalid);
       next = { ...next, inherent: patch.inherent };
     }
     if (next === cur) return this.toMeta(cur);
@@ -752,10 +752,10 @@ export class Vault {
     this.mutationCount++;
   }
 
-  private assertNameFree(list: readonly Category[], name: string, what: string, exceptId?: string): void {
+  private assertNameFree(list: readonly Category[], name: string, kind: NameKind, exceptId?: string): void {
     const key = nameKey(name);
     if (list.some((x) => x.id !== exceptId && nameKey(x.name) === key)) {
-      throw new JournalPadError('INVALID', `已经有同名的${what}了`);
+      throw new JournalPadError('INVALID', t().errors.nameTaken(kind));
     }
   }
 
@@ -766,29 +766,29 @@ export class Vault {
   }
 
   addCategory(name: string, now: number): Category {
-    const n = cleanName(name, '类别');
-    this.assertNameFree(this.w.categories, n, '类别');
+    const n = cleanName(name, 'category');
+    this.assertNameFree(this.w.categories, n, 'category');
     const cat: Category = { id: this.newListId(this.w.categories), name: n, createdAt: now };
     this.setCategories([...this.w.categories, cat]);
     return cat;
   }
 
   renameCategory(id: string, name: string): void {
-    const n = cleanName(name, '类别');
-    if (!this.w.categories.some((c) => c.id === id)) throw new JournalPadError('NOT_FOUND', '类别不存在');
-    this.assertNameFree(this.w.categories, n, '类别', id);
+    const n = cleanName(name, 'category');
+    if (!this.w.categories.some((c) => c.id === id)) throw new JournalPadError('NOT_FOUND', t().errors.categoryNotFound);
+    this.assertNameFree(this.w.categories, n, 'category', id);
     this.setCategories(this.w.categories.map((c) => (c.id === id ? { ...c, name: n } : c)));
   }
 
   /** 删除类别。如果还有文章（含回收站里的）属于它，必须指定这些文章改归到哪个类别。 */
   deleteCategory(id: string, reassignTo?: string): ArticleMeta[] {
-    if (!this.w.categories.some((c) => c.id === id)) throw new JournalPadError('NOT_FOUND', '类别不存在');
+    if (!this.w.categories.some((c) => c.id === id)) throw new JournalPadError('NOT_FOUND', t().errors.categoryNotFound);
     const members: ArticleState[] = [];
     for (const a of this.w.articles.values()) if (a.categoryId === id) members.push(a);
     const changed: ArticleMeta[] = [];
     if (members.length > 0) {
       if (reassignTo === undefined || reassignTo === id) {
-        throw new JournalPadError('INVALID', '这个类别下还有文章，需要先指定把它们移动到哪个类别');
+        throw new JournalPadError('INVALID', t().errors.categoryNotEmpty);
       }
       const target = this.requireCategory(reassignTo);
       for (const a of members) changed.push(this.toMeta(this.put({ ...a, categoryId: target })));
@@ -802,23 +802,23 @@ export class Vault {
   }
 
   addTag(name: string, now: number): Tag {
-    const n = cleanName(name, '标签');
-    this.assertNameFree(this.w.tags, n, '标签');
+    const n = cleanName(name, 'tag');
+    this.assertNameFree(this.w.tags, n, 'tag');
     const tag: Tag = { id: this.newListId(this.w.tags), name: n, createdAt: now };
     this.setTags([...this.w.tags, tag]);
     return tag;
   }
 
   renameTag(id: string, name: string): void {
-    const n = cleanName(name, '标签');
-    if (!this.w.tags.some((t) => t.id === id)) throw new JournalPadError('NOT_FOUND', '标签不存在');
-    this.assertNameFree(this.w.tags, n, '标签', id);
+    const n = cleanName(name, 'tag');
+    if (!this.w.tags.some((tag) => tag.id === id)) throw new JournalPadError('NOT_FOUND', t().errors.tagNotFound);
+    this.assertNameFree(this.w.tags, n, 'tag', id);
     this.setTags(this.w.tags.map((t) => (t.id === id ? { ...t, name: n } : t)));
   }
 
   /** 删除标签，并把它从所有文章上摘掉。 */
   deleteTag(id: string): ArticleMeta[] {
-    if (!this.w.tags.some((t) => t.id === id)) throw new JournalPadError('NOT_FOUND', '标签不存在');
+    if (!this.w.tags.some((tag) => tag.id === id)) throw new JournalPadError('NOT_FOUND', t().errors.tagNotFound);
     const changed: ArticleMeta[] = [];
     for (const a of [...this.w.articles.values()]) {
       if (!a.tagIds.includes(id)) continue;
@@ -1126,7 +1126,7 @@ export class Vault {
    * 不动日志没提到的文章：类别表、标签表按“并集”合并，而不是整张替换。
    */
   applyJournal(j: JournalData, now: number): { applied: number; skipped: number } {
-    if (j.fileId !== this.fileId) throw new JournalPadError('INVALID', '恢复数据不属于这个文件');
+    if (j.fileId !== this.fileId) throw new JournalPadError('INVALID', t().errors.recoveryWrongFile);
     const sameBase = j.baseRev === this.rev;
     const catMap = new Map<string, string>();
     const tagMap = new Map<string, string>();
@@ -1199,12 +1199,14 @@ export class Vault {
       let categoryId = a.categoryId;
       if (badCat) {
         if (!rescueId) {
-          const existing = this.w.categories.find((c) => nameKey(c.name) === nameKey(RESCUE_CATEGORY_NAME));
+          // 以前修过一次（当时的界面语言可能是另一种）：沿用那个类别，不再建第二个。
+          const names = new Set(LANGS.map((lang) => nameKey(catalog(lang).vault.rescueCategory)));
+          const existing = this.w.categories.find((c) => names.has(nameKey(c.name)));
           if (existing) rescueId = existing.id;
           else {
             const cat: Category = {
               id: this.newListId(this.w.categories),
-              name: RESCUE_CATEGORY_NAME,
+              name: t().vault.rescueCategory,
               createdAt: now,
             };
             this.w.categories = [...this.w.categories, cat];
@@ -1254,12 +1256,12 @@ function mergeNamed(base: readonly Category[], incoming: readonly Category[], re
 
 function reorder<T extends { id: string }>(list: readonly T[], ids: readonly string[]): T[] {
   if (!Array.isArray(ids) || ids.length !== list.length || new Set(ids).size !== ids.length) {
-    throw new JournalPadError('INVALID', '排序参数不合法');
+    throw new JournalPadError('INVALID', t().errors.orderInvalid);
   }
   const byId = new Map(list.map((x) => [x.id, x]));
   return ids.map((id) => {
     const item = byId.get(id);
-    if (!item) throw new JournalPadError('INVALID', '排序参数不合法');
+    if (!item) throw new JournalPadError('INVALID', t().errors.orderInvalid);
     return item;
   });
 }
@@ -1272,7 +1274,7 @@ const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 export function parseJournal(raw: unknown): JournalData {
   const fail = (): never => {
-    throw new JournalPadError('CORRUPT', '恢复数据不合法');
+    throw new JournalPadError('CORRUPT', t().errors.recoveryInvalid);
   };
   const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
   const isTime = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;

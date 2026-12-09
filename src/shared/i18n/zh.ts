@@ -1,0 +1,772 @@
+/**
+ * 中文文案。这一份是“底本”：英文那一份（en.ts）必须和它逐项对应（类型 Messages 就是从这里推出来的）。
+ *
+ * 写法约定：
+ *   - 带参数的文案写成函数；
+ *   - 少数需要加粗、按键、代码样式的说明文字带简单标记：**加粗**、[[按键]]、`代码`（由界面的 Rich 组件画出来）。
+ *     标记只用在文案自己的文字上；文件名、标题这类用户写的东西不要拼进带标记的文案里。
+ */
+
+import { APP_NAME, APP_NAME_EN } from '../brand';
+import type { HelpParams, HelpSection, NameKind, NamedSize } from './types';
+
+const KIND: Record<NameKind, string> = { category: '类别', tag: '标签' };
+
+export const zh = {
+  language: {
+    /** 这种语言自己的名字（语言菜单、语言选择页上显示）。 */
+    name: '中文',
+    /** “语言”这个词。 */
+    word: '语言',
+    /** 菜单里“语言”那一项：others 是其他语言里“语言”这个词，帮选错了语言的人认出它。 */
+    menu: (others: string) => `语言（${others}）`,
+    pickerPrompt: '请选择界面语言',
+    pickerButton: '使用中文界面',
+    pickerNote: '以后随时可以在菜单“视图 › 语言”里更改。',
+    switchTitle: '切换界面语言',
+    saveFailed: '没能记住语言设置，下次打开时会再问一次。',
+  },
+
+  app: {
+    name: APP_NAME,
+    tagline: '一个文件，装下你所有的文章。只在本机，全程加密。',
+  },
+
+  common: {
+    ok: '好',
+    cancel: '取消',
+    close: '关闭',
+    done: '完成',
+    create: '创建',
+    delete: '删除',
+    untitled: '无标题',
+    /** 给一个名字加上引号。 */
+    quote: (s: string) => `“${s}”`,
+    /** “某某失败：原因” */
+    colon: (label: string, detail: string) => `${label}：${detail}`,
+    /** 按钮提示里带上快捷键：“加粗（⌘B）” */
+    shortcut: (label: string, keys: string) => `${label}（${keys}）`,
+  },
+
+  time: {
+    weekdays: ['周日', '周一', '周二', '周三', '周四', '周五', '周六'],
+    /** 2026年12月8日（weekday 不为 null 时后面跟上星期） */
+    date: (y: number, m: number, d: number, weekday: string | null) => `${y}年${m}月${d}日${weekday ? ` ${weekday}` : ''}`,
+    yearMonth: (y: number, m: number) => `${y}年${m}月`,
+    year: (y: number) => `${y}年`,
+    month: (m: number) => `${m}月`,
+    range: (from: string, to: string) => `${from} 至 ${to}`,
+    since: (from: string) => `${from} 之后`,
+    until: (to: string) => `${to} 之前`,
+    anyTime: '不限时间',
+  },
+
+  // ---- 主进程：菜单、系统对话框 ------------------------------------------------
+
+  menu: {
+    about: `关于${APP_NAME}`,
+    hide: `隐藏${APP_NAME}`,
+    hideOthers: '隐藏其他',
+    showAll: '全部显示',
+    quit: `退出${APP_NAME}`,
+    file: '文件',
+    newFile: '新建文件…',
+    openFile: '打开文件…',
+    openRecent: '最近打开',
+    clearRecent: '清除列表',
+    noRecent: '（空）',
+    save: '保存',
+    saveAs: '另存为…',
+    changePassword: '修改密码…',
+    revert: '放弃未保存的修改…',
+    closeFile: '关闭文件',
+    exit: '退出',
+    edit: '编辑',
+    undo: '撤销',
+    redo: '重做',
+    cut: '剪切',
+    copy: '复制',
+    paste: '粘贴',
+    pastePlain: '粘贴为纯文本',
+    selectAll: '全选',
+    find: '在本文中查找…',
+    searchAll: '搜索所有文章…',
+    article: '文章',
+    newArticle: '新建文章',
+    history: '历史版本与修改记录…',
+    trash: '移到回收站',
+    manage: '管理类别与标签…',
+    format: '格式',
+    bold: '加粗',
+    italic: '斜体',
+    underline: '下划线',
+    strike: '删除线',
+    bulletList: '项目符号列表',
+    orderedList: '编号列表',
+    clearFormat: '清除格式',
+    view: '视图',
+    zoomIn: '放大',
+    zoomOut: '缩小',
+    actualSize: '实际大小',
+    fullScreen: '切换全屏',
+    devTools: '开发者工具',
+    reload: '重新加载界面',
+    window: '窗口',
+    newWindow: '新建窗口',
+    minimize: '最小化',
+    zoom: '缩放',
+    front: '前置全部窗口',
+    help: '帮助',
+    guide: '使用说明',
+  },
+
+  files: {
+    /** 文件对话框里的“文件类型”。 */
+    filterName: `${APP_NAME}文件`,
+    allFiles: '所有文件',
+    /** “新建文件”时默认的文件名（不带扩展名）。 */
+    defaultName: '我的日记本',
+    newTitle: `新建${APP_NAME}文件`,
+    openTitle: `打开${APP_NAME}文件`,
+    saveAsTitle: '另存为',
+    createButton: '创建',
+    saveButton: '保存',
+    replaceQuestion: (name: string) => `“${name}”已经存在。要替换它吗？`,
+    replaceDetail: '替换之后，原来那个文件里的内容将无法找回。',
+    replace: '替换',
+  },
+
+  /** 主进程弹出的询问框。 */
+  mainDialogs: {
+    rendererGone: '界面进程意外退出了',
+    rendererGoneDetail:
+      '你的内容没有丢：已经同步到主进程的修改都还在，并且已写入崩溃恢复数据。\n点击“重新加载”即可回到刚才的文件继续编辑。',
+    reload: '重新加载',
+    unresponsive: '界面暂时没有响应',
+    unresponsiveDetail: '可以继续等待；也可以重新加载界面（已经同步的内容不会丢失）。',
+    keepWaiting: '继续等待',
+    externalChangeDetail:
+      '如果继续保存，磁盘上的那个版本会被当前窗口里的内容覆盖。\n拿不准的话，可以先取消，然后用“另存为”存到别处。',
+    fileMissingDetail: '如果继续保存，会在原来的位置重新创建这个文件。',
+    saveAnyway: '仍然保存',
+    saveFailed: '保存没有成功',
+    saveFailedDetail: (reason: string) =>
+      `${reason}\n\n磁盘上的文件没有被改动，你的修改也都还在这个窗口里。\n可以稍后再试，或者用“另存为”保存到其他位置。`,
+    noResponse: '界面没有及时回应',
+    noResponseDetail:
+      '没能确认窗口里最新的修改是否都已经交到后台（界面可能正忙，也可能卡住了）。\n现在关闭的话，最后一小段输入可能不会被保存。\n可以先返回，稍等片刻再试。',
+    unsyncedClose: '有修改没能存进后台，关闭会丢掉它们',
+    unsyncedCloseDetail:
+      '有文章的最新修改一直没能同步成功（界面上应该已经提示过）。\n现在关闭的话，这部分修改不会被保存，也无法恢复。\n建议先返回，把那篇文章的内容复制出来或删减之后再试。',
+    goBack: '返回',
+    closeAnyway: '仍然关闭',
+    saveChanges: (name: string) => `“${name}”有未保存的更改，要保存吗？`,
+    saveChangesDetail: '如果不保存，自上次保存以来的所有改动都会被丢弃，文件保持上次保存时的样子。',
+    save: '保存',
+    dontSave: '不保存',
+    backupFile: '这是自动备份文件夹里的文件',
+    backupFileDetail: '备份会被定期清理，不能直接在这个文件夹里打开。\n请先把这个文件复制到别的文件夹，再打开复制出来的那一份。',
+    fatal: '程序内部出现了一个错误',
+    fatalDetail: '你的内容是安全的：未保存的修改已写入崩溃恢复数据。\n建议现在保存（⌘S / Ctrl+S），然后重新启动软件。',
+  },
+
+  /** 不打断用户的提示（后台出错）。 */
+  notices: {
+    backupFailed: (reason: string) => `自动备份没有成功（${reason}）。不影响正常保存。`,
+    journalFailed: (reason: string) => `崩溃恢复数据没有写入成功（${reason}）。不影响正常保存。`,
+  },
+
+  errors: {
+    internal: '内部错误',
+    unexpected: '发生了意料之外的错误',
+    fs: {
+      ENOENT: '文件或文件夹不存在',
+      EACCES: '没有读写权限',
+      ENOSPC: '磁盘空间不足',
+      EROFS: '磁盘是只读的',
+      EBUSY: '文件正被其他程序占用',
+      EISDIR: '目标是一个文件夹',
+      EEXIST: '文件已存在',
+      other: (code: string) => `磁盘读写失败（${code}）`,
+    },
+    // 窗口、调用
+    noWindow: '找不到对应的窗口',
+    noSession: '当前没有打开的文件',
+    decideRecoveryFirst: '请先决定是否恢复上次未保存的内容',
+    invalidArg: '参数不合法',
+    invalidPath: '路径不合法',
+    invalidQuery: '搜索内容不合法',
+    alreadyOpening: '这个文件正在打开中',
+    notInRecent: '这个文件不在最近打开的列表里',
+    windowHasFile: '这个窗口已经打开了一个文件',
+    useNewFile: '请通过“新建文件”来选择保存位置',
+    sameNameOpenElsewhere: '同名文件正在另一个窗口中打开，不能覆盖',
+    windowClosed: '窗口已关闭',
+    useOpenFile: '请通过“打开文件”来选择要打开的文件',
+    openInAnotherWindow: '这个文件已经在另一个窗口中打开了',
+    notSaved: '没有保存',
+    targetOpenElsewhere: '目标文件正在另一个窗口中打开，不能覆盖',
+    badSender: '非法的调用来源',
+    unknownCall: '未知的调用',
+    // 文件与密码
+    passwordInvalid: '密码不合法',
+    passwordTooShort: (min: number) => `密码至少需要 ${min} 个字符`,
+    passwordTooLong: '密码太长了',
+    insideBackups: `这个位置是${APP_NAME}存放自动备份的地方，里面的文件会被定期清理。请先把这个文件复制到别的文件夹，再打开复制出来的那一份。`,
+    selfCheckFailed: '保存前的自检没有通过，已中止保存（磁盘上的文件没有被改动）',
+    badPassword: '密码不正确',
+    badCurrentPassword: '当前密码不正确',
+    fileMissing: '文件不存在（可能已被移动、改名或删除）',
+    fileClosed: '文件已关闭',
+    lastSaveFailed: '刚才的保存没有成功',
+    fileMoved: '原文件已经不在原来的位置（可能被移动、改名或删除）',
+    externalChange: '磁盘上的这个文件在打开之后被其他程序修改过',
+    nothingToRecover: '没有可恢复的内容',
+    verifyFailed: '写入校验失败：磁盘上的数据与要保存的不一致，原文件未被改动',
+    // 文章、类别、标签
+    articleUnreadable: '这篇文章的内容读不出来（文件可能已损坏）。可以试试它的历史版本，或者自动备份。',
+    nameInvalid: (kind: NameKind) => `${KIND[kind]}名称不合法`,
+    nameEmpty: (kind: NameKind) => `${KIND[kind]}名称不能为空`,
+    nameTooLong: (kind: NameKind, max: number) => `${KIND[kind]}名称不能超过 ${max} 个字`,
+    nameTaken: (kind: NameKind) => `已经有同名的${KIND[kind]}了`,
+    titleInvalid: '标题不合法',
+    docInvalid: '文档内容不合法',
+    docUnserializable: '文档内容无法序列化',
+    docTooLarge: '单篇文章内容过大',
+    articleNotFound: '找不到这篇文章',
+    versionNotFound: '找不到这个历史版本（可能已被自动精简）',
+    categoryNotFound: '类别不存在',
+    tagListInvalid: '标签列表不合法',
+    tagNotFound: '标签不存在',
+    tooManyTags: '单篇文章的标签太多了',
+    inherentInvalid: '固有时间不合法',
+    categoryNotEmpty: '这个类别下还有文章，需要先指定把它们移动到哪个类别',
+    orderInvalid: '排序参数不合法',
+    recoveryWrongFile: '恢复数据不属于这个文件',
+    recoveryInvalid: '恢复数据不合法',
+    recoveryUnrecognized: '恢复数据无法识别',
+    // 文件格式
+    notJournalPad: `这不是一个${APP_NAME}文件`,
+    tooNew: `这个文件由更新版本的${APP_NAME}创建，请升级软件后再打开`,
+    unknownCodec: '文件使用了本版本不认识的内容编码，请升级软件',
+    inflateFailed: '文章内容解压失败，文件可能已损坏',
+    indexTooLarge: '文件索引过大',
+    payloadUnrecognized: '文件内容无法识别',
+    payloadVersionUnknown: '文件内容版本无法识别',
+    indexIncomplete: '文件索引不完整',
+    indexUnparsable: '文件索引无法解析',
+    indexInvalid: (part: string) => `文件索引不合法（${part}）`,
+    /** 文件索引里出问题的是哪一部分（只在文件损坏时出现，供排查）。 */
+    indexPart: {
+      contentRef: '内容引用',
+      contentRange: '内容引用越界',
+      contentCodec: '内容编码',
+      root: '根对象',
+      version: '版本',
+      fileId: '文件标识',
+      fileTimes: '文件时间',
+      rev: '修订标识',
+      lists: '列表',
+      category: '类别',
+      tag: '标签',
+      duplicateCategory: '类别重复',
+      duplicateTag: '标签重复',
+      article: '文章',
+      duplicateArticle: '文章重复',
+      articleTitle: '文章标题',
+      articleCategory: '文章类别',
+      articleTags: '文章标签',
+      articleInherent: '文章固有时间',
+      articleTimes: '文章时间',
+      articleDeleted: '文章删除时间',
+      articleStats: '文章统计',
+      articleModified: '文章修改记录',
+      articleVersions: '文章历史版本',
+      versionEntry: '历史版本',
+      writer: '写入者标识',
+    },
+    kdfParamsInvalid: '文件头中的密钥参数不合法，文件可能已损坏',
+    saltLength: '盐的长度不正确',
+    kdfFailed: '密钥派生失败（可能是内存不足）',
+    fileTooShort: '文件不完整（长度过短），可能已损坏',
+    headerUnrecognized: '文件头无法识别，文件可能已损坏',
+    encryptLength: '加密输出长度异常',
+    authFailed: '文件内容校验失败：文件已损坏或被篡改',
+    payloadIncomplete: '文件内容不完整',
+    payloadLength: '文件内容长度异常',
+  },
+
+  vault: {
+    /** 保存时兜底修复：类别丢失的文章归入这个类别（见 Vault.repairReferences）。 */
+    rescueCategory: '恢复的文章',
+  },
+
+  // ---- 界面 ----------------------------------------------------------------
+
+  fatal: {
+    title: '界面出了点问题',
+    safe: '你的内容没有丢失：已同步的修改都保存在后台，并已写入崩溃恢复数据。',
+    hint: '点击下面的按钮重新加载界面，就能回到刚才的文件继续编辑。',
+    reload: '重新加载界面',
+  },
+
+  welcome: {
+    newFile: '新建文件',
+    newFileHint: '创建一个新的加密日记本',
+    openFile: '打开文件',
+    openFileHint: (ext: string) => `打开已有的 .${ext} 文件`,
+    recent: '最近打开',
+    removeRecent: '从列表中移除（不会删除文件）',
+    footer: (version: string) => `${APP_NAME} ${version} · 完全离线运行，不联网`,
+  },
+
+  /** 正在做一件“做完之前谁也不能动”的事时，屏幕中间那句话。 */
+  busy: {
+    reverting: '正在放弃未保存的修改…',
+  },
+
+  /** 操作的结果和确认（提示条、界面发起的系统询问框）。 */
+  actions: {
+    /** 操作失败时提示条的开头：“保存失败：原因” */
+    failed: {
+      closeFile: '关闭文件时出错',
+      save: '保存失败',
+      saveAs: '另存为失败',
+      revert: '没有放弃任何修改',
+      recover: '恢复失败',
+      generic: '操作失败',
+      openArticle: '打开文章失败',
+      newArticle: '新建文章失败',
+      patch: '修改失败',
+      trash: '删除失败',
+      restore: '还原失败',
+      emptyTrash: '清空回收站失败',
+      createTag: '创建标签失败',
+      deleteCategory: '删除类别失败',
+      deleteTag: '删除标签失败',
+      reorder: '调整顺序失败',
+    },
+    bootFailed: '启动时出了点问题，请重新打开软件。',
+    passwordChanged: '密码已修改。旧密码加密的自动备份已清除。',
+    unsyncedSave: '有修改没能存进后台，这次保存不会包含它们',
+    unsyncedWhich: (title: string, n: number) => `“${title}”${n > 1 ? ` 等 ${n} 篇文章` : ''}`,
+    unsyncedSaveDetail: (which: string) =>
+      `${which}的最新修改一直没能同步成功（常见原因：单篇文章内容过大）。\n这些修改目前只在这个窗口里。可以先保存其余内容，再回来处理（例如把那篇文章拆成几篇）。`,
+    saveTheRest: '先保存其余内容',
+    savedAs: (name: string) => `已另存为“${name}”，之后的保存都会写到新文件。`,
+    nothingToRevert: '没有未保存的修改。',
+    revertQuestion: '放弃所有未保存的修改？',
+    revertDetail: '文件会回到上次保存时的样子。这一步不能撤销。',
+    revertButton: '放弃修改',
+    revertRefused: '没有放弃任何修改：刚才的保存没有成功。',
+    nothingLeftToRevert: '修改都已经存进文件了，没有可以放弃的。',
+    reverted: '已回到上次保存的状态。',
+    recovered: '已恢复上次未保存的内容。确认无误后请按 ⌘S / Ctrl+S 保存。',
+    recoverySkipped: (n: number) => `有 ${n} 篇文章没能恢复：恢复数据里没有它们的正文，现在的文件里也找不到。`,
+    discardRecoveryQuestion: '确定放弃这些未保存的内容吗？',
+    discardRecoveryDetail: '放弃之后无法再找回。文件会保持上次保存时的样子。',
+    discard: '放弃',
+    restoreRefused: '没有恢复：这个版本属于另一篇文章，或者这篇文章现在不能编辑。',
+    restoredVersion: '已恢复到所选版本。这是一步普通的修改：可以撤销，也需要保存后才会写入文件。',
+    trashed: '已移到回收站。',
+    restored: '已还原。',
+    purgeQuestion: (title: string) => `永久删除“${title}”？`,
+    purgeDetail: '这篇文章和它的全部历史版本都会被删除。保存文件之后就无法恢复了。',
+    purge: '永久删除',
+    purgeRefused: '没有删除：这篇文章已经不在回收站里了。',
+    emptyTrashQuestion: (n: number) => `清空回收站（共 ${n} 篇）？`,
+    emptyTrashDetail: '这些文章和它们的全部历史版本都会被删除。保存文件之后就无法恢复了。',
+    emptyTrash: '清空回收站',
+    deleteCategoryQuestion: (name: string) => `删除类别“${name}”？`,
+    deleteCategoryDetail: '这个类别下没有文章。',
+    deleteTagQuestion: (name: string) => `删除标签“${name}”？`,
+    deleteTagDetail: (used: number) =>
+      used > 0 ? `有 ${used} 篇文章带有这个标签，删除后它会从这些文章上摘掉（文章本身不受影响）。` : '没有文章使用这个标签。',
+    syncFailed: (reason: string) => `刚才的修改没能存进后台（${reason}）。内容还在这个窗口里，请先不要关闭。`,
+    replaced: (n: number) => `已替换 ${n} 处。可以用撤销一次还原。`,
+  },
+
+  /** 让用户输入一个名字的对话框。 */
+  ask: {
+    firstCategory: {
+      title: '先创建一个类别',
+      label: '每篇文章都属于一个类别，比如“日记”“随感”“事件”“报告”。请给第一个类别起个名字：',
+      placeholder: '例如：日记',
+      confirm: '创建并开始写',
+    },
+    newCategory: { title: '新建类别', label: '类别名称', placeholder: '例如：随感', confirm: '创建' },
+    newTag: { title: '新建标签', label: '标签名称', placeholder: '例如：旅游', confirm: '创建' },
+  },
+
+  sidebar: {
+    all: '全部文章',
+    categories: '类别',
+    newCategory: '新建类别',
+    noCategories: '还没有类别',
+    tags: '标签',
+    tagModeTitle: '选中多个标签时：同时具有全部标签，还是具有任意一个',
+    tagModeAll: '同时满足',
+    tagModeAny: '任一满足',
+    newTag: '新建标签',
+    noTags: '还没有标签',
+    tagTitle: (name: string, key: string) => `${name}（按住 ${key} 点击可多选）`,
+    time: '固有时间',
+    customRange: '自定义时间范围…',
+    noArticles: '还没有文章',
+    collapse: '收起',
+    expand: '展开',
+    trash: '回收站',
+    manage: '管理类别与标签',
+  },
+
+  list: {
+    blank: '（空白）',
+    unsyncedDot: '这篇文章的修改没能存进后台，目前只在这个窗口里',
+    dirtyDot: '有未保存的修改',
+    /** 正文里命中了几处；capped：数到上限就不数了，显示成“999+ 处”。 */
+    hits: (n: number, capped: boolean) => `${n}${capped ? '+' : ''} 处`,
+    sort: { inherent: '按固有时间', created: '按创建时间', edited: '按修改时间', title: '按标题' },
+    searchPlaceholder: '搜索所有文章（精确匹配）',
+    searchTitle: '在所有文章的标题和正文里做精确匹配',
+    clearSearch: '清除搜索',
+    matchCase: '区分大小写',
+    wholeWord: '全字匹配（只对英文单词有意义）',
+    sortBy: '排序方式',
+    newestFirst: '当前：从新到旧（点击切换）',
+    oldestFirst: '当前：从旧到新（点击切换）',
+    emptyTrash: '清空回收站',
+    newArticle: '新建文章',
+    categoryChip: (name: string) => `类别：${name}`,
+    removeFilter: '取消',
+    searching: '正在搜索…',
+    found: (n: number, matches: number) => `找到 ${n} 篇${matches ? `，正文共 ${matches} 处` : ''}`,
+    clearAll: '全部清除',
+    noMatches: '没有找到匹配的文章。',
+    trashEmpty: '回收站是空的。',
+    noArticles: '这个文件里还没有文章。点“新建文章”开始写第一篇吧。',
+    noneMatch: '没有符合条件的文章。',
+    count: (n: number) => `${n} 篇`,
+    trashCount: (n: number) => `回收站：${n} 篇`,
+  },
+
+  editor: {
+    placeholder: '在这里开始写…',
+    titlePlaceholder: '标题',
+    pickOne: '从左边的列表里选一篇文章，或者',
+    noArticles: '这个文件里还没有文章。',
+    newArticle: '新建文章',
+    inTrash: (deletedAt: string | null) => `这篇文章在回收站里${deletedAt ? `（删除于 ${deletedAt}）` : ''}，目前只能查看。`,
+    restore: '还原',
+    purge: '永久删除',
+    degraded: '这篇文章里有当前版本不认识的内容。为避免损坏，已按只读方式打开。',
+    forceEdit: '仍要编辑（不认识的内容会被舍弃）',
+  },
+
+  toolbar: {
+    outdent: '减少缩进',
+    indent: '增加缩进',
+    alignLeft: '左对齐',
+    alignCenter: '居中',
+    alignRight: '右对齐',
+    justify: '两端对齐',
+  },
+
+  fonts: {
+    /** 常用中文字体在菜单里的名字（见 renderer/src/editor/fonts.ts）。 */
+    song: '宋体',
+    hei: '黑体',
+    pingfang: '苹方',
+    yahei: '微软雅黑',
+    kai: '楷体',
+    fangsong: '仿宋',
+    yuan: '圆体',
+    xingkai: '行楷',
+    lishu: '隶书',
+    default: '默认字体',
+    system: '系统字体',
+    mixed: '（多种字体）',
+    defaultIs: (name: string) => `默认 · ${name}`,
+    fontTitle: '字体',
+    filter: '筛选字体…',
+    allSystem: (n: number) => `本机全部字体（${n}）…`,
+    setDefaults: '设置正文默认字体与字号…',
+    sizeTitle: '字号',
+    customSize: '自定义磅值，回车',
+    defaultSize: (label: string) => `默认（${label}）`,
+    /** 字号的单位（输入框里可以带着它）。 */
+    pointUnit: '磅',
+    points: (pt: number) => `${pt} 磅`,
+    namedPoints: (label: string, pt: number) => `${label}（${pt} 磅）`,
+    /** 中文字号（Word 里的“小四”之类）。 */
+    namedSizes: [
+      { label: '初号', pt: 42 },
+      { label: '小初', pt: 36 },
+      { label: '一号', pt: 26 },
+      { label: '小一', pt: 24 },
+      { label: '二号', pt: 22 },
+      { label: '小二', pt: 18 },
+      { label: '三号', pt: 16 },
+      { label: '小三', pt: 15 },
+      { label: '四号', pt: 14 },
+      { label: '小四', pt: 12 },
+      { label: '五号', pt: 10.5 },
+      { label: '小五', pt: 9 },
+      { label: '六号', pt: 7.5 },
+    ] as NamedSize[],
+  },
+
+  meta: {
+    categoryTitle: '类别（每篇文章有且只有一个）',
+    newCategory: '新建类别…',
+    removeTag: '移除这个标签',
+    editTags: '添加或移除标签',
+    tags: '标签',
+    tagFilter: '查找或新建标签…',
+    createTag: (name: string) => `新建标签“${name}”`,
+    noTags: '还没有标签。输入名字后回车即可新建。',
+    inherentTitle: '固有时间：这篇文章写的是哪一天。默认等于创建时间，可以修改。',
+    inherent: '固有时间',
+    inherentNote: '这篇文章写的是哪一天、哪一刻。它独立于实际的创建和修改时间，列表默认按它排序。',
+    now: '现在',
+    yesterday: '昨天',
+    dayBefore: '前天',
+    resetToCreated: '恢复为创建时间',
+    createdAt: (time: string) => `实际创建于 ${time}`,
+  },
+
+  find: {
+    noResults: '无结果',
+    hideReplace: '收起替换',
+    showReplace: '展开替换',
+    placeholder: '在本文中查找',
+    matchCase: '区分大小写',
+    wholeWord: '全字匹配',
+    previous: '上一处',
+    next: '下一处',
+    replaceWith: '替换为',
+    replace: '替换',
+    replaceAll: '全部替换',
+  },
+
+  status: {
+    saving: '正在保存…',
+    stuckHere: '修改没能存进后台 · 点这里重试',
+    stuckElsewhere: (n: number) => `有 ${n} 篇文章的修改没能存进后台 · 点这里查看`,
+    dirty: (key: string) => `有未保存的修改 · ${key} 保存`,
+    saved: '已保存',
+    savedAt: (time: string) => `已保存于 ${time}`,
+    wordsTitle: '中文按字、英文按词统计',
+    words: (total: number, selected: number) =>
+      `${selected > 0 ? `已选 ${selected.toLocaleString()} / ` : ''}${total.toLocaleString()} 字`,
+    charsTitle: '不计空白的字符数',
+    chars: (total: number, selected: number) =>
+      `${selected > 0 ? `${selected.toLocaleString()} / ` : ''}${total.toLocaleString()} 字符`,
+    createdTitle: (time: string) => `创建于 ${time}`,
+    created: (time: string) => `创建 ${time}`,
+    historyTitle: '查看历次修改时间与历史版本',
+    neverSaved: '尚未保存过',
+    modified: (time: string) => `修改 ${time}`,
+    modifiedTimes: (n: number) => ` · 共 ${n} 次`,
+    noArticle: '未选择文章',
+    stuckElsewhereTitle: '这些修改目前只在这个窗口里。点击打开那篇文章（打开时会再试一次）',
+    clickToSave: '点击保存',
+    allSaved: '所有修改都已写入文件',
+    zoomOut: '缩小',
+    zoomReset: '恢复 100%',
+    zoomIn: '放大',
+  },
+
+  password: {
+    hide: '隐藏密码',
+    show: '显示密码',
+    capsLock: '大写锁定已打开',
+    atLeast: (n: number) => `至少 ${n} 个字符`,
+    weak: '强度：较弱，容易被暴力破解',
+    fair: '强度：一般',
+    strong: '强度：较强',
+    openTitle: '输入密码',
+    /** “打开 <文件名>” */
+    openLead: '打开',
+    placeholder: '这个文件的密码',
+    unlocking: '正在解锁…',
+    open: '打开',
+    wrong: '密码不正确，请再试一次。',
+    wrongHint:
+      '试了几次都不对？留意大小写锁定和输入法。密码无法找回；另外，文件开头的一小段如果损坏了，也会表现为“密码不正确”——那种情况可以到自动备份里找前几天的版本（位置见“帮助 › 使用说明”）。',
+    createTitle: '为新文件设置密码',
+    /** “新文件 <文件名>” */
+    createLead: '新文件',
+    password: '密码',
+    createPlaceholder: (n: number) => `至少 ${n} 个字符，越长越安全`,
+    again: '再输入一次',
+    confirmPlaceholder: '确认密码',
+    mismatch: '两次输入的密码不一样。',
+    noRecovery: '这个文件的全部内容都用这个密码加密。**密码没有任何找回办法**——忘记密码，文件就永远打不开了。',
+    remembered: '我已记牢这个密码',
+    creating: '正在创建…',
+    createFile: '创建文件',
+    changeTitle: '修改密码',
+    current: '当前密码',
+    newPassword: '新密码',
+    newAgain: '再输入一次新密码',
+    newMismatch: '两次输入的新密码不一样。',
+    changeNote: (dirty: boolean) =>
+      `修改后，磁盘上的文件会立刻用新密码重新加密，旧密码随即失效；用旧密码加密的自动备份会被清除。${dirty ? '你当前未保存的修改不受影响，仍需另行保存。' : ''}`,
+    wrongCurrent: '当前密码不正确。',
+    reencrypting: '正在重新加密…',
+    change: '修改密码',
+  },
+
+  recovery: {
+    title: '发现上次没有保存的内容',
+    later: '稍后再决定（关闭文件）',
+    discard: '放弃这些内容…',
+    apply: '恢复',
+    /** 带标记的一段话。count：有几篇文章的修改；others：类别、标签表也有改动。 */
+    summary: (count: number, others: boolean, time: string) =>
+      `上次使用时，软件没有正常关闭（可能是崩溃、断电或被强制退出）。当时有 ${
+        count > 0 ? `**${count}** 篇文章的修改${others ? '（以及类别、标签的改动）' : ''}` : '对类别、标签的改动'
+      }还没有保存，最后记录于 **${time}**。`,
+    explain: '选择“恢复”会把这些修改找回来，作为**未保存的修改**放回文件里：你可以检查之后再决定是否保存。',
+    olderBase: (savedAt: string | null) =>
+      `注意：这些修改是在较早的一版文件（保存于 ${savedAt ?? '未知时间'}）之上做的，而磁盘上现在是另一版。恢复会用它们替换相应文章现在的内容——请恢复后仔细核对再保存。`,
+  },
+
+  manage: {
+    title: '管理类别与标签',
+    categoriesTab: (n: number) => `类别（${n}）`,
+    tagsTab: (n: number) => `标签（${n}）`,
+    hint: (kind: NameKind) =>
+      `${kind === 'category' ? '每篇文章有且只有一个类别。' : '一篇文章可以没有标签，也可以有多个标签。'}篇数包含回收站里的文章。`,
+    noCategories: '还没有类别。',
+    noTags: '还没有标签。',
+    newCategory: '新建类别',
+    newTag: '新建标签',
+    count: (n: number) => `${n} 篇`,
+    moveUp: '上移',
+    moveDown: '下移',
+    rename: '重命名',
+    delete: '删除',
+  },
+
+  deleteCategory: {
+    title: (name: string) => `删除类别“${name}”`,
+    submit: '移动文章并删除类别',
+    explain: (n: number) =>
+      `这个类别下有 **${n}** 篇文章（包含回收站里的）。每篇文章都必须属于一个类别，所以删除之前，需要先决定把它们移到哪里。`,
+    onlyOne: '这是唯一的类别，没有别处可移。请先新建另一个类别。',
+    moveTo: '把这些文章移动到',
+  },
+
+  history: {
+    title: '历史版本与修改记录',
+    editing: '正在编辑（尚未保存）',
+    lastSaved: '上次保存的版本',
+    current: '当前版本',
+    hint: '每次保存时，内容有变化的文章会留下一个旧版本。较早的版本会自动精简（24 小时内全部保留；30 天内每小时一个；更早每天一个）。',
+    restore: '恢复到这个版本',
+    created: (time: string) => `创建于 ${time}`,
+    loading: '正在读取…',
+    neverSaved: '这篇文章还没有保存过。',
+    versionSub: (words: number) => `${words} 字 · 可恢复`,
+    thinnedSub: '有修改记录，内容已精简',
+    modifiedAt: (time: string) => `修改于 ${time}`,
+    thinnedNote: '这次修改只保留了时间记录，当时的内容已被自动精简。',
+    currentNote: '这是磁盘上已保存的版本。想回到它，可以撤销，或使用“文件 › 放弃未保存的修改”。',
+    pickNote: '选择左侧的一个版本查看内容。',
+  },
+
+  timeRange: {
+    title: '按固有时间筛选',
+    apply: '筛选',
+    hint: '只显示固有时间落在这个范围内的文章。两端都包含；留空表示不限。',
+    from: '从',
+    to: '到',
+    invalid: '开始日期不能晚于结束日期。',
+  },
+
+  defaults: {
+    title: '正文默认字体与字号',
+    hint: '没有单独设置过字体、字号的文字，会按这里的默认值显示。这只是本机的显示偏好，对所有文件生效，不会改动任何文章的内容。',
+    font: '默认字体',
+    size: '默认字号',
+    showExcerpt: '文章列表里显示正文摘要',
+  },
+
+  about: {
+    /** 带标记：软件名加粗。 */
+    heading: (version: string) => `**${APP_NAME}**（${APP_NAME_EN}）${version}`,
+    description:
+      '本地、加密、以“文章”为单位的写作与日记编辑器。完全离线运行，不联网、不上传、不收集任何信息。每个文件用 scrypt 派生的密钥和 AES-256-GCM 整体加密；没有密码，除了文件的大致长度，什么都看不出来。',
+    currentFile: '当前文件',
+    location: '位置',
+    created: '创建于',
+    lastSaved: '上次保存',
+    saveCount: (n: number) => `（第 ${n} 次）`,
+    articles: '文章',
+    stats: (total: number, words: number, trash: number) =>
+      `${total} 篇，共 ${words.toLocaleString()} 字${trash ? `；回收站 ${trash} 篇` : ''}`,
+    showInFolder: '在文件夹中显示',
+    openBackups: '打开自动备份文件夹',
+    backupsHint:
+      '自动备份：每天第一次保存前，会把旧文件原样留一份（同样是加密的），保留最近 7 份。要用某一份备份时，先把它**复制到别的文件夹**，再用当时的密码打开复制出来的那一份。',
+  },
+
+  help: {
+    title: '使用说明',
+    sections: ({ mod, mac, backups, ext }: HelpParams): HelpSection[] => [
+      {
+        heading: '文件与文章',
+        items: [
+          `一个${APP_NAME}文件里可以存放成千上万篇独立的**文章**。每篇文章有标题、一个**类别**、任意多个**标签**。`,
+          '每篇文章有三种时间：**创建时间**、**历次修改时间**（自动记录），以及可以自己改的**固有时间**——它表示“这篇文章写的是哪一天”，补写前几天的日记时把它改成那一天即可。列表默认按固有时间排序。',
+        ],
+      },
+      {
+        heading: '保存',
+        items: [
+          `和 Word 一样，修改**不会自动保存**。按 [[${mod}S]] 才会写入文件；不保存就关闭，文件会保持上次保存时的样子。`,
+          '万一软件崩溃或断电，未保存的修改会在下次打开这个文件时提示恢复。',
+          '每次保存，有变化的文章会留下旧版本，可在“文章 › 历史版本与修改记录”里查看和恢复。',
+        ],
+      },
+      {
+        heading: '查找',
+        items: [
+          `左上方的搜索框在**所有文章**的标题和正文里做精确匹配（[[${mod}⇧F]]）。`,
+          `[[${mod}F]] 在**当前文章**内查找、替换。`,
+          '左侧栏可按类别、标签、固有时间筛选，条件可以叠加。',
+        ],
+      },
+      {
+        heading: '快捷键',
+        keys: [
+          ['撤销 / 重做', `[[${mod}Z]] / [[${mac ? '⇧⌘Z' : 'Ctrl+Y'}]]${mac ? ' （也支持 [[Ctrl+Z]] / [[Ctrl+Y]]）' : ''}`],
+          ['加粗 / 斜体 / 下划线', `[[${mod}B]] / [[${mod}I]] / [[${mod}U]]`],
+          ['项目符号 / 编号列表', `[[${mod}⇧8]] / [[${mod}⇧7]]，或在行首输入 [[-]]、[[1.]] 加空格`],
+          ['列表缩进 / 取消缩进', '[[Tab]] / [[⇧Tab]]'],
+          ['新建文章', `[[${mod}N]]`],
+          ['保存 / 另存为', `[[${mod}S]] / [[${mod}⇧S]]`],
+        ],
+      },
+      {
+        heading: '密码',
+        items: ['每个文件有自己的密码，可在“文件 › 修改密码”里更改。**密码无法找回**，请务必记牢。'],
+      },
+      {
+        heading: '备份',
+        items: [
+          `每天第一次保存前，软件会把旧文件原样留一份（同样是加密的），保留最近 7 份，放在 \`${backups}\` 下面。要用某一份时，先把它**复制到别的文件夹**再打开。`,
+          `自动备份和原文件通常在同一块硬盘上，防不了硬盘损坏。请自己定期把 \`.${ext}\` 文件复制到别处——它是加密的，放在哪里都安全。`,
+        ],
+      },
+      {
+        heading: '界面语言',
+        items: ['界面可以用中文或英文显示，在菜单“视图 › 语言”里切换。这只是这台电脑上的显示设置，不会改动任何文件。'],
+      },
+    ],
+  },
+};
+
+/** 一套完整的界面文案。英文那一份必须和中文这一份形状完全一样。 */
+export type Messages = typeof zh;

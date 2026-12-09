@@ -1,5 +1,6 @@
 import { _electron as electron, expect, type ElectronApplication, type Page } from '@playwright/test';
-import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -37,9 +38,18 @@ export async function newTempDir(): Promise<string> {
   return realpath(await mkdtemp(join(tmpdir(), 'journal-pad-e2e-')));
 }
 
-export async function launch(opts: { dir?: string; args?: string[] } = {}): Promise<Running> {
+/**
+ * 启动应用。language：这台“电脑”上已经选好的界面语言——默认中文（别的测试都按中文界面写）；
+ * null 表示第一次打开、还没选过（会先出现语言选择页）。应用数据目录里已经有配置时（同一个 dir 再启动一次）不去动它。
+ */
+export async function launch(opts: { dir?: string; args?: string[]; language?: 'zh' | 'en' | null } = {}): Promise<Running> {
   const dir = opts.dir ?? (await newTempDir());
   const userData = join(dir, 'userData');
+  const language = opts.language === undefined ? 'zh' : opts.language;
+  if (language && !existsSync(join(userData, 'config.json'))) {
+    await mkdir(userData, { recursive: true });
+    await writeFile(join(userData, 'config.json'), JSON.stringify({ language }));
+  }
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && k !== 'ELECTRON_RUN_AS_NODE') env[k] = v;
   Object.assign(env, { JOURNAL_PAD_TEST: '1', JOURNAL_PAD_USER_DATA: userData, JOURNAL_PAD_KDF_LOGN: '10' });
@@ -183,6 +193,11 @@ export async function addTag(r: Running, name: string): Promise<void> {
 /** 列表里各行的标题，按显示顺序。 */
 export async function rowTitles(r: Running): Promise<string[]> {
   return r.page.getByTestId('article-row').locator('.row-title-text').allTextContents();
+}
+
+/** 菜单栏最上面一层的各项名字。 */
+export async function menuLabels(r: Running): Promise<string[]> {
+  return r.app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.items.map((i) => i.label));
 }
 
 /** 点击菜单栏里的某一项，例如 clickMenu(r, '窗口', '新建窗口')。 */

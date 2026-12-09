@@ -6,7 +6,8 @@
 import { app, dialog, type BrowserWindow, type MessageBoxOptions } from 'electron';
 import { existsSync } from 'node:fs';
 import { basename, extname } from 'node:path';
-import { APP_NAME, FILE_EXTENSION } from '../../shared/brand';
+import { FILE_EXTENSION } from '../../shared/brand';
+import { t } from '../../shared/i18n';
 
 export interface MessageOptions {
   message: string;
@@ -96,7 +97,10 @@ export async function showMessage(win: BrowserWindow | null | undefined, opts: M
   }
 }
 
-const FILTERS = [{ name: `${APP_NAME}文件`, extensions: [FILE_EXTENSION] }];
+/** 文件对话框里的“文件类型”（随界面语言，所以每次现取）。 */
+function filters(): { name: string; extensions: string[] }[] {
+  return [{ name: t().files.filterName, extensions: [FILE_EXTENSION] }];
+}
 
 export function ensureExtension(path: string): string {
   return extname(path).toLowerCase() === `.${FILE_EXTENSION}` ? path : `${path}.${FILE_EXTENSION}`;
@@ -113,9 +117,9 @@ export async function pickSavePath(
   }
   const o = {
     title: opts.title,
-    defaultPath: opts.defaultPath ?? `${app.getPath('documents')}/我的日记本.${FILE_EXTENSION}`,
+    defaultPath: opts.defaultPath ?? `${app.getPath('documents')}/${t().files.defaultName}.${FILE_EXTENSION}`,
     buttonLabel: opts.buttonLabel,
-    filters: FILTERS,
+    filters: filters(),
     properties: ['createDirectory', 'showOverwriteConfirmation'] as ('createDirectory' | 'showOverwriteConfirmation')[],
   };
   const result = alive(win) ? await dialog.showSaveDialog(win, o) : await dialog.showSaveDialog(o);
@@ -124,11 +128,12 @@ export async function pickSavePath(
   // 系统对话框只对“用户输入的那个名字”做过覆盖确认。如果扩展名是我们补上的（有些系统不会自动补），
   // 补完之后恰好撞上一个已有的文件，必须再问一次——否则会悄悄把它覆盖掉。
   if (finalPath !== result.filePath && existsSync(finalPath)) {
+    const m = t();
     const choice = await showMessage(win, {
       type: 'warning',
-      message: `“${basename(finalPath)}”已经存在。要替换它吗？`,
-      detail: '替换之后，原来那个文件里的内容将无法找回。',
-      buttons: ['替换', '取消'],
+      message: m.files.replaceQuestion(basename(finalPath)),
+      detail: m.files.replaceDetail,
+      buttons: [m.files.replace, m.common.cancel],
       defaultId: 1,
       cancelId: 1,
     });
@@ -141,8 +146,8 @@ export async function pickOpenPath(win: BrowserWindow | null | undefined): Promi
   const hooks = globalThis.__journalPadTest;
   if (hooks) return hooks.openPaths.shift() ?? null;
   const o = {
-    title: `打开${APP_NAME}文件`,
-    filters: [...FILTERS, { name: '所有文件', extensions: ['*'] }],
+    title: t().files.openTitle,
+    filters: [...filters(), { name: t().files.allFiles, extensions: ['*'] }],
     properties: ['openFile'] as 'openFile'[],
   };
   const result = alive(win) ? await dialog.showOpenDialog(win, o) : await dialog.showOpenDialog(o);

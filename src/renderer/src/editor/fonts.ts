@@ -3,11 +3,17 @@
  *
  * 常用中文字体在 macOS 和 Windows 上名字不同（宋体：Songti SC / SimSun），
  * 所以文档里存的是一组候选字体（font-family 栈），换一台电脑也能显示成相近的字体。
+ * 中文字体在菜单里的名字随界面语言（见 i18n 的 fonts）；西文字体就叫它本来的名字。
  */
 
+import { catalog, LANGS, t, type Messages, type NamedSize } from '../../../shared/i18n';
+
+/** i18n 的 fonts 里，常用中文字体的名字那几项。 */
+type CjkFontName = 'song' | 'hei' | 'pingfang' | 'yahei' | 'kai' | 'fangsong' | 'yuan' | 'xingkai' | 'lishu';
+
 export interface FontChoice {
-  /** 菜单里显示的名字。 */
-  label: string;
+  /** 菜单里显示的名字：中文字体是 i18n 里的一项（随界面语言），西文字体是名字本身。 */
+  name: { key: CjkFontName } | { text: string };
   /** 写进文档的 font-family 值。 */
   value: string;
   /** 用来判断本机是否装有这种字体的字体名（任一存在即可）。 */
@@ -15,24 +21,35 @@ export interface FontChoice {
 }
 
 export const CURATED_FONTS: FontChoice[] = [
-  { label: '宋体', value: '"Songti SC", SimSun, "Noto Serif CJK SC", serif', probes: ['Songti SC', 'SimSun', 'Noto Serif CJK SC'] },
-  { label: '黑体', value: '"Heiti SC", SimHei, "Noto Sans CJK SC", sans-serif', probes: ['Heiti SC', 'SimHei', 'Noto Sans CJK SC'] },
-  { label: '苹方', value: '"PingFang SC", sans-serif', probes: ['PingFang SC'] },
-  { label: '微软雅黑', value: '"Microsoft YaHei", sans-serif', probes: ['Microsoft YaHei'] },
-  { label: '楷体', value: '"Kaiti SC", KaiTi, STKaiti, serif', probes: ['Kaiti SC', 'KaiTi', 'STKaiti'] },
-  { label: '仿宋', value: 'STFangsong, FangSong, serif', probes: ['STFangsong', 'FangSong'] },
-  { label: '圆体', value: '"Yuanti SC", YouYuan, sans-serif', probes: ['Yuanti SC', 'YouYuan'] },
-  { label: '行楷', value: '"Xingkai SC", STXingkai, cursive', probes: ['Xingkai SC', 'STXingkai'] },
-  { label: '隶书', value: '"Baoli SC", LiSu, STLiti, serif', probes: ['Baoli SC', 'LiSu', 'STLiti'] },
-  { label: 'Arial', value: 'Arial, sans-serif', probes: ['Arial'] },
-  { label: 'Helvetica Neue', value: '"Helvetica Neue", Helvetica, sans-serif', probes: ['Helvetica Neue'] },
-  { label: 'Times New Roman', value: '"Times New Roman", Times, serif', probes: ['Times New Roman'] },
-  { label: 'Georgia', value: 'Georgia, serif', probes: ['Georgia'] },
-  { label: 'Palatino', value: 'Palatino, "Palatino Linotype", serif', probes: ['Palatino', 'Palatino Linotype'] },
-  { label: 'Verdana', value: 'Verdana, sans-serif', probes: ['Verdana'] },
-  { label: 'Courier New', value: '"Courier New", Courier, monospace', probes: ['Courier New'] },
-  { label: 'Menlo', value: 'Menlo, Consolas, monospace', probes: ['Menlo', 'Consolas'] },
+  { name: { key: 'song' }, value: '"Songti SC", SimSun, "Noto Serif CJK SC", serif', probes: ['Songti SC', 'SimSun', 'Noto Serif CJK SC'] },
+  { name: { key: 'hei' }, value: '"Heiti SC", SimHei, "Noto Sans CJK SC", sans-serif', probes: ['Heiti SC', 'SimHei', 'Noto Sans CJK SC'] },
+  { name: { key: 'pingfang' }, value: '"PingFang SC", sans-serif', probes: ['PingFang SC'] },
+  { name: { key: 'yahei' }, value: '"Microsoft YaHei", sans-serif', probes: ['Microsoft YaHei'] },
+  { name: { key: 'kai' }, value: '"Kaiti SC", KaiTi, STKaiti, serif', probes: ['Kaiti SC', 'KaiTi', 'STKaiti'] },
+  { name: { key: 'fangsong' }, value: 'STFangsong, FangSong, serif', probes: ['STFangsong', 'FangSong'] },
+  { name: { key: 'yuan' }, value: '"Yuanti SC", YouYuan, sans-serif', probes: ['Yuanti SC', 'YouYuan'] },
+  { name: { key: 'xingkai' }, value: '"Xingkai SC", STXingkai, cursive', probes: ['Xingkai SC', 'STXingkai'] },
+  { name: { key: 'lishu' }, value: '"Baoli SC", LiSu, STLiti, serif', probes: ['Baoli SC', 'LiSu', 'STLiti'] },
+  { name: { text: 'Arial' }, value: 'Arial, sans-serif', probes: ['Arial'] },
+  { name: { text: 'Helvetica Neue' }, value: '"Helvetica Neue", Helvetica, sans-serif', probes: ['Helvetica Neue'] },
+  { name: { text: 'Times New Roman' }, value: '"Times New Roman", Times, serif', probes: ['Times New Roman'] },
+  { name: { text: 'Georgia' }, value: 'Georgia, serif', probes: ['Georgia'] },
+  { name: { text: 'Palatino' }, value: 'Palatino, "Palatino Linotype", serif', probes: ['Palatino', 'Palatino Linotype'] },
+  { name: { text: 'Verdana' }, value: 'Verdana, sans-serif', probes: ['Verdana'] },
+  { name: { text: 'Courier New' }, value: '"Courier New", Courier, monospace', probes: ['Courier New'] },
+  { name: { text: 'Menlo' }, value: 'Menlo, Consolas, monospace', probes: ['Menlo', 'Consolas'] },
 ];
+
+/** 菜单里显示的名字（当前界面语言）。 */
+export function choiceLabel(f: FontChoice, messages: Messages = t()): string {
+  return 'key' in f.name ? messages.fonts[f.name.key] : f.name.text;
+}
+
+/** 筛选字体时，输入的字只要出现在它任何一种语言的名字、或者字体本身的名字里，就算找到。 */
+export function choiceMatches(f: FontChoice, needle: string): boolean {
+  const names = [...LANGS.map((lang) => choiceLabel(f, catalog(lang))), f.value];
+  return names.some((n) => n.toLowerCase().includes(needle));
+}
 
 /** 界面与正文的默认字体。 */
 export const SYSTEM_FONT_STACK =
@@ -112,52 +129,45 @@ export function familyToValue(family: string): string {
 
 /** 文档里存的 font-family 值 → 菜单里显示的名字。 */
 export function fontLabel(value: string | null): string {
-  if (!value) return '默认字体';
+  if (!value) return t().fonts.default;
   const hit = CURATED_FONTS.find((f) => f.value === value);
-  if (hit) return hit.label;
+  if (hit) return choiceLabel(hit);
   const first = value.split(',')[0]?.trim().replace(/^["']|["']$/g, '') ?? '';
   const byProbe = CURATED_FONTS.find((f) => f.probes.some((p) => p.toLowerCase() === first.toLowerCase()));
-  return byProbe ? byProbe.label : first || '默认字体';
+  return byProbe ? choiceLabel(byProbe) : first || t().fonts.default;
 }
 
 // ---------------------------------------------------------------------------
 // 字号
 // ---------------------------------------------------------------------------
 
-export interface SizeChoice {
-  label: string;
-  pt: number;
+/**
+ * 有名字的字号（中文界面里的“初号”“小四”……，和 Word 一致）。英文界面没有这一套，只用磅值。
+ */
+export function namedSizes(): NamedSize[] {
+  return t().fonts.namedSizes;
 }
-
-export const NAMED_SIZES: SizeChoice[] = [
-  { label: '初号', pt: 42 },
-  { label: '小初', pt: 36 },
-  { label: '一号', pt: 26 },
-  { label: '小一', pt: 24 },
-  { label: '二号', pt: 22 },
-  { label: '小二', pt: 18 },
-  { label: '三号', pt: 16 },
-  { label: '小三', pt: 15 },
-  { label: '四号', pt: 14 },
-  { label: '小四', pt: 12 },
-  { label: '五号', pt: 10.5 },
-  { label: '小五', pt: 9 },
-  { label: '六号', pt: 7.5 },
-];
 
 export const NUMERIC_SIZES: number[] = [8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72];
 
 export function sizeLabel(pt: number): string {
-  return NAMED_SIZES.find((s) => s.pt === pt)?.label ?? String(pt);
+  return namedSizes().find((s) => s.pt === pt)?.label ?? String(pt);
 }
 
-/** 解析用户在字号框里输入的内容：可以是数字，也可以是“小四”这样的名字。 */
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** 字号框里可以带的单位（各种语言的写法都认：pt、磅）。 */
+const UNIT_SUFFIX = new RegExp(`(?:${LANGS.map((lang) => escapeRegExp(catalog(lang).fonts.pointUnit)).join('|')})$`, 'i');
+
+/** 解析用户在字号框里输入的内容：可以是数字，也可以是“小四”这样的名字（哪种界面语言下都认）。 */
 export function parseSizeInput(input: string): number | null {
-  const t = input.trim();
-  if (!t) return null;
-  const named = NAMED_SIZES.find((s) => s.label === t);
+  const text = input.trim();
+  if (!text) return null;
+  const named = LANGS.flatMap((lang) => catalog(lang).fonts.namedSizes).find((s) => s.label === text);
   if (named) return named.pt;
-  const n = Number(t.replace(/(pt|磅)$/i, ''));
+  const n = Number(text.replace(UNIT_SUFFIX, '').trim());
   if (!Number.isFinite(n)) return null;
   const rounded = Math.round(n * 2) / 2;
   return rounded >= 5 && rounded <= 144 ? rounded : null;

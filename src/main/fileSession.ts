@@ -16,8 +16,8 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, realpath } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { APP_NAME } from '../shared/brand';
 import { JournalPadError } from '../shared/errors';
+import { t } from '../shared/i18n';
 import { toLocalStamp } from '../shared/time';
 import type { RecoveryInfo, SessionInfo } from '../shared/types';
 import {
@@ -76,12 +76,12 @@ export interface SessionEnv {
 }
 
 export function assertPasswordOk(password: unknown): asserts password is string {
-  if (typeof password !== 'string') throw new JournalPadError('WEAK_PASSWORD', '密码不合法');
+  if (typeof password !== 'string') throw new JournalPadError('WEAK_PASSWORD', t().errors.passwordInvalid);
   const len = [...password].length;
   if (len < MIN_PASSWORD_LENGTH) {
-    throw new JournalPadError('WEAK_PASSWORD', `密码至少需要 ${MIN_PASSWORD_LENGTH} 个字符`);
+    throw new JournalPadError('WEAK_PASSWORD', t().errors.passwordTooShort(MIN_PASSWORD_LENGTH));
   }
-  if (len > MAX_PASSWORD_LENGTH) throw new JournalPadError('WEAK_PASSWORD', '密码太长了');
+  if (len > MAX_PASSWORD_LENGTH) throw new JournalPadError('WEAK_PASSWORD', t().errors.passwordTooLong);
 }
 
 /** 文件标识只含字母、数字、-、_，所以用冒号分隔不会有歧义。 */
@@ -123,10 +123,7 @@ function isInside(child: string, parent: string): boolean {
 async function assertOutsideAppData(path: string, env: SessionEnv): Promise<void> {
   for (const root of [env.backupRoot, env.recoveryDir]) {
     if (isInside(path, await canonicalFilePath(root))) {
-      throw new JournalPadError(
-        'INVALID',
-        `这个位置是${APP_NAME}存放自动备份的地方，里面的文件会被定期清理。请先把这个文件复制到别的文件夹，再打开复制出来的那一份。`,
-      );
+      throw new JournalPadError('INVALID', t().errors.insideBackups);
     }
   }
 }
@@ -141,7 +138,7 @@ function selfCheck(bytes: Buffer, km: KeyMaterial, expect: { articleCount: numbe
       if (unpackJson(blobArea.subarray(ref[0], ref[0] + ref[1]), ref[2]) !== json) throw new Error('content mismatch');
     }
   } catch {
-    throw new JournalPadError('INTERNAL', '保存前的自检没有通过，已中止保存（磁盘上的文件没有被改动）');
+    throw new JournalPadError('INTERNAL', t().errors.selfCheckFailed);
   }
 }
 
@@ -196,11 +193,11 @@ export class FileSession {
   }
 
   static async open(path: string, password: string, env: SessionEnv): Promise<FileSession> {
-    if (typeof password !== 'string') throw new JournalPadError('BAD_PASSWORD', '密码不正确');
+    if (typeof password !== 'string') throw new JournalPadError('BAD_PASSWORD', t().errors.badPassword);
     const real = await canonicalFilePath(path);
     await assertOutsideAppData(real, env);
 
-    const missing = (): JournalPadError => new JournalPadError('FILE_MISSING', '文件不存在（可能已被移动、改名或删除）');
+    const missing = (): JournalPadError => new JournalPadError('FILE_MISSING', t().errors.fileMissing);
     // 先只看开头：不是日本文件的话，不必把整个文件读进内存。
     const probe = await readHead(real, HEAD_PROBE_SIZE);
     if (probe === null) throw missing();
@@ -289,7 +286,7 @@ export class FileSession {
   }
 
   private assertOpen(): void {
-    if (this.closed) throw new JournalPadError('NO_SESSION', '文件已关闭');
+    if (this.closed) throw new JournalPadError('NO_SESSION', t().errors.fileClosed);
   }
 
   private enqueue<T>(fn: () => Promise<T>): Promise<T> {
@@ -374,7 +371,7 @@ export class FileSession {
     return this.enqueue(async () => {
       this.assertOpen();
       if (this.saveFailures !== failuresBefore) {
-        throw new JournalPadError('IO', '刚才的保存没有成功');
+        throw new JournalPadError('IO', t().errors.lastSaveFailed);
       }
       this.vault.revert();
       // 恢复日志当场跟上（此刻没有未保存的修改了，也就是把它删掉），不等定时器：
@@ -391,17 +388,17 @@ export class FileSession {
   }
 
   private assertNoPendingRecovery(): void {
-    if (this.pendingRecovery) throw new JournalPadError('INVALID', '请先决定是否恢复上次未保存的内容');
+    if (this.pendingRecovery) throw new JournalPadError('INVALID', t().errors.decideRecoveryFirst);
   }
 
   private async assertDiskUnchanged(): Promise<void> {
     if (this.diskHead === null) return;
     const head = await readHead(this.path, FILE_HEADER_SIZE);
     if (head === null) {
-      throw new JournalPadError('FILE_MISSING', '原文件已经不在原来的位置（可能被移动、改名或删除）');
+      throw new JournalPadError('FILE_MISSING', t().errors.fileMoved);
     }
     if (!head.equals(this.diskHead)) {
-      throw new JournalPadError('EXTERNAL_CHANGE', '磁盘上的这个文件在打开之后被其他程序修改过');
+      throw new JournalPadError('EXTERNAL_CHANGE', t().errors.externalChange);
     }
   }
 
@@ -468,11 +465,11 @@ export class FileSession {
     return this.enqueue(async () => {
       this.assertOpen();
       assertPasswordOk(newPassword);
-      if (typeof oldPassword !== 'string') throw new JournalPadError('BAD_PASSWORD', '当前密码不正确');
+      if (typeof oldPassword !== 'string') throw new JournalPadError('BAD_PASSWORD', t().errors.badCurrentPassword);
       const probe = await deriveKeys(oldPassword, this.km.salt, this.km.kdf);
       const matches = keysEqual(probe, this.km.keys);
       zeroKeys(probe);
-      if (!matches) throw new JournalPadError('BAD_PASSWORD', '当前密码不正确');
+      if (!matches) throw new JournalPadError('BAD_PASSWORD', t().errors.badCurrentPassword);
       await this.assertDiskUnchanged();
 
       const next = await newKeyMaterial(newPassword, this.env.kdf ?? DEFAULT_KDF);
@@ -581,7 +578,7 @@ export class FileSession {
   applyRecovery(): { applied: number; skipped: number } {
     this.assertOpen();
     const data = this.pendingRecovery;
-    if (!data) throw new JournalPadError('NOT_FOUND', '没有可恢复的内容');
+    if (!data) throw new JournalPadError('NOT_FOUND', t().errors.nothingToRecover);
     const result = this.vault.applyJournal(data, this.now());
     this.pendingRecovery = null;
     this.noteMutation();

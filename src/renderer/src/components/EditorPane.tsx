@@ -5,6 +5,7 @@ import { changeTitle, focusRequest, newArticle, purgeArticle, restoreArticle } f
 import { controller } from '../editor/controller';
 import { SYSTEM_FONT_STACK } from '../editor/fonts';
 import { resetFieldHistory } from '../fieldHistory';
+import { useT } from '../i18n';
 import { imeKey } from '../ime';
 import { useStore } from '../store';
 import { FindBar } from './FindBar';
@@ -13,6 +14,7 @@ import { StatusBar } from './StatusBar';
 import { Toolbar } from './Toolbar';
 
 export function EditorPane(): React.JSX.Element {
+  const t = useT();
   const meta = useStore((s) => (s.currentId ? (s.articles.get(s.currentId) ?? null) : null));
   const titleDraft = useStore((s) => s.titleDraft);
   const findOpen = useStore((s) => s.findOpen);
@@ -79,31 +81,29 @@ export function EditorPane(): React.JSX.Element {
         {meta === null ? (
           <div className="editor-empty">
             <FilePenLine size={40} strokeWidth={1.2} />
-            <p>{hasArticles ? '从左边的列表里选一篇文章，或者' : '这个文件里还没有文章。'}</p>
+            <p>{hasArticles ? t.editor.pickOne : t.editor.noArticles}</p>
             <button className="btn primary" onClick={() => void newArticle()} disabled={locked} data-testid="empty-new">
-              <Plus size={15} /> 新建文章
+              <Plus size={15} /> {t.editor.newArticle}
             </button>
           </div>
         ) : (
           <div className="editor-scroll" ref={scrollRef} data-testid="editor-scroll">
             {trashed && (
               <div className="banner" data-testid="trash-banner">
-                <span>
-                  这篇文章在回收站里{meta.deletedAt ? `（删除于 ${formatInstant(meta.deletedAt)}）` : ''}，目前只能查看。
-                </span>
+                <span>{t.editor.inTrash(meta.deletedAt ? formatInstant(meta.deletedAt) : null)}</span>
                 <button className="btn small" onClick={() => void restoreArticle(meta.id)} disabled={locked} data-testid="restore-article">
-                  <RotateCcw size={13} /> 还原
+                  <RotateCcw size={13} /> {t.editor.restore}
                 </button>
                 <button className="btn small danger" onClick={() => void purgeArticle(meta.id)} disabled={locked} data-testid="purge-article">
-                  <Trash2 size={13} /> 永久删除
+                  <Trash2 size={13} /> {t.editor.purge}
                 </button>
               </div>
             )}
             {snap.degraded && !trashed && (
               <div className="banner warn">
-                <span>这篇文章里有当前版本不认识的内容。为避免损坏，已按只读方式打开。</span>
+                <span>{t.editor.degraded}</span>
                 <button className="btn small" onClick={() => controller.forceEditable()}>
-                  仍要编辑（不认识的内容会被舍弃）
+                  {t.editor.forceEdit}
                 </button>
               </div>
             )}
@@ -112,7 +112,7 @@ export function EditorPane(): React.JSX.Element {
                 ref={titleRef}
                 className="title-input"
                 value={titleDraft}
-                placeholder="标题"
+                placeholder={t.editor.titlePlaceholder}
                 disabled={readOnly}
                 maxLength={300}
                 spellCheck={false}

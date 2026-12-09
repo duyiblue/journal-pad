@@ -1,11 +1,14 @@
-/** 应用菜单（中文）。大部分菜单项只是把命令转给当前窗口的界面去执行。 */
+/**
+ * 应用菜单（当前界面语言）。大部分菜单项只是把命令转给当前窗口的界面去执行。
+ * 换语言时整个菜单重建一遍（见 applyLanguage）。
+ */
 
 import { app, Menu, type MenuItemConstructorOptions } from 'electron';
 import type { Command } from '../../shared/api';
-import { APP_NAME } from '../../shared/brand';
+import { getLang, LANGS, LANGUAGE_NAMES, languageMenuLabel, setLang, t, type Lang } from '../../shared/i18n';
 import type { AppConfig } from './config';
 import { isAsking, pickOpenPath, pickSavePath } from './dialogs';
-import { createWindow, requestCreate, requestOpen, sendEvent, showInfo, targetCtx } from './windows';
+import { allContexts, createWindow, refresh, requestCreate, requestOpen, sendEvent, showInfo, targetCtx } from './windows';
 
 const isMac = process.platform === 'darwin';
 
@@ -27,8 +30,23 @@ function closeFileOrWindow(): void {
 
 async function menuNewFile(): Promise<void> {
   const ctx = targetCtx();
-  const path = await pickSavePath(ctx?.win, { title: `新建${APP_NAME}文件`, buttonLabel: '创建' });
+  const path = await pickSavePath(ctx?.win, { title: t().files.newTitle, buttonLabel: t().files.createButton });
   if (path) requestCreate(path, ctx);
+}
+
+/**
+ * 选定（或改换）界面语言：记进本机配置，主进程自己换过去、重建菜单，再通知所有窗口。
+ * 第一次选（在语言选择页上点的，或者直接从菜单里选的）也走这里；各个窗口收到通知后关掉语言选择页。
+ */
+export function applyLanguage(config: AppConfig, lang: Lang): void {
+  config.setLanguage(lang);
+  void config.flush(); // 立刻写下来：这是“每台电脑只问一次”的那个答案
+  setLang(lang);
+  buildMenu(config);
+  for (const ctx of allContexts()) {
+    refresh(ctx); // 窗口标题里的软件名
+    sendEvent(ctx, 'language', lang);
+  }
 }
 
 async function menuOpenFile(): Promise<void> {
@@ -38,6 +56,7 @@ async function menuOpenFile(): Promise<void> {
 }
 
 export function buildMenu(config: AppConfig): void {
+  const m = t().menu;
   const recent = config.recent;
   const recentItems: MenuItemConstructorOptions[] = recent.length
     ? [
@@ -47,130 +66,141 @@ export function buildMenu(config: AppConfig): void {
         })),
         { type: 'separator' as const },
         {
-          label: '清除列表',
+          label: m.clearRecent,
           click: () => {
             config.clearRecent();
             buildMenu(config);
           },
         },
       ]
-    : [{ label: '（空）', enabled: false }];
+    : [{ label: m.noRecent, enabled: false }];
 
   const template: MenuItemConstructorOptions[] = [];
 
   if (isMac) {
     template.push({
-      label: APP_NAME,
+      label: t().app.name,
       submenu: [
-        { label: `关于${APP_NAME}`, click: () => showInfo('about') },
+        { label: m.about, click: () => showInfo('about') },
         { type: 'separator' },
-        { label: `隐藏${APP_NAME}`, role: 'hide' },
-        { label: '隐藏其他', role: 'hideOthers' },
-        { label: '全部显示', role: 'unhide' },
+        { label: m.hide, role: 'hide' },
+        { label: m.hideOthers, role: 'hideOthers' },
+        { label: m.showAll, role: 'unhide' },
         { type: 'separator' },
-        { label: `退出${APP_NAME}`, role: 'quit' },
+        { label: m.quit, role: 'quit' },
       ],
     });
   }
 
   template.push({
-    label: '文件',
+    label: m.file,
     submenu: [
-      { label: '新建文件…', accelerator: 'CmdOrCtrl+Shift+N', click: () => void menuNewFile() },
-      { label: '打开文件…', accelerator: 'CmdOrCtrl+O', click: () => void menuOpenFile() },
-      { label: '最近打开', submenu: recentItems },
+      { label: m.newFile, accelerator: 'CmdOrCtrl+Shift+N', click: () => void menuNewFile() },
+      { label: m.openFile, accelerator: 'CmdOrCtrl+O', click: () => void menuOpenFile() },
+      { label: m.openRecent, submenu: recentItems },
       { type: 'separator' },
-      { label: '保存', accelerator: 'CmdOrCtrl+S', click: command('save') },
-      { label: '另存为…', accelerator: 'CmdOrCtrl+Shift+S', click: command('saveAs') },
+      { label: m.save, accelerator: 'CmdOrCtrl+S', click: command('save') },
+      { label: m.saveAs, accelerator: 'CmdOrCtrl+Shift+S', click: command('saveAs') },
       { type: 'separator' },
-      { label: '修改密码…', click: command('changePassword') },
-      { label: '放弃未保存的修改…', click: command('revert') },
+      { label: m.changePassword, click: command('changePassword') },
+      { label: m.revert, click: command('revert') },
       { type: 'separator' },
-      { label: '关闭文件', accelerator: 'CmdOrCtrl+W', click: closeFileOrWindow },
-      ...(isMac ? [] : [{ type: 'separator' as const }, { label: '退出', role: 'quit' as const }]),
+      { label: m.closeFile, accelerator: 'CmdOrCtrl+W', click: closeFileOrWindow },
+      ...(isMac ? [] : [{ type: 'separator' as const }, { label: m.exit, role: 'quit' as const }]),
     ],
   });
 
   template.push({
-    label: '编辑',
+    label: m.edit,
     submenu: [
-      { label: '撤销', accelerator: 'CmdOrCtrl+Z', click: command('undo') },
-      { label: '重做', accelerator: isMac ? 'Shift+Cmd+Z' : 'Ctrl+Y', click: command('redo') },
+      { label: m.undo, accelerator: 'CmdOrCtrl+Z', click: command('undo') },
+      { label: m.redo, accelerator: isMac ? 'Shift+Cmd+Z' : 'Ctrl+Y', click: command('redo') },
       { type: 'separator' },
-      { label: '剪切', role: 'cut' },
-      { label: '复制', role: 'copy' },
-      { label: '粘贴', role: 'paste' },
-      { label: '粘贴为纯文本', role: 'pasteAndMatchStyle' },
-      { label: '全选', role: 'selectAll' },
+      { label: m.cut, role: 'cut' },
+      { label: m.copy, role: 'copy' },
+      { label: m.paste, role: 'paste' },
+      { label: m.pastePlain, role: 'pasteAndMatchStyle' },
+      { label: m.selectAll, role: 'selectAll' },
       { type: 'separator' },
-      { label: '在本文中查找…', accelerator: 'CmdOrCtrl+F', click: command('find') },
-      { label: '搜索所有文章…', accelerator: 'CmdOrCtrl+Shift+F', click: command('searchAll') },
+      { label: m.find, accelerator: 'CmdOrCtrl+F', click: command('find') },
+      { label: m.searchAll, accelerator: 'CmdOrCtrl+Shift+F', click: command('searchAll') },
     ],
   });
 
   template.push({
-    label: '文章',
+    label: m.article,
     submenu: [
-      { label: '新建文章', accelerator: 'CmdOrCtrl+N', click: command('newArticle') },
+      { label: m.newArticle, accelerator: 'CmdOrCtrl+N', click: command('newArticle') },
       { type: 'separator' },
-      { label: '历史版本与修改记录…', click: command('showHistory') },
-      { label: '移到回收站', click: command('trashArticle') },
+      { label: m.history, click: command('showHistory') },
+      { label: m.trash, click: command('trashArticle') },
       { type: 'separator' },
-      { label: '管理类别与标签…', click: command('manage') },
+      { label: m.manage, click: command('manage') },
     ],
   });
 
   template.push({
-    label: '格式',
+    label: m.format,
     submenu: [
-      { label: '加粗', accelerator: 'CmdOrCtrl+B', click: command('bold') },
-      { label: '斜体', accelerator: 'CmdOrCtrl+I', click: command('italic') },
-      { label: '下划线', accelerator: 'CmdOrCtrl+U', click: command('underline') },
-      { label: '删除线', accelerator: 'CmdOrCtrl+Shift+X', click: command('strike') },
+      { label: m.bold, accelerator: 'CmdOrCtrl+B', click: command('bold') },
+      { label: m.italic, accelerator: 'CmdOrCtrl+I', click: command('italic') },
+      { label: m.underline, accelerator: 'CmdOrCtrl+U', click: command('underline') },
+      { label: m.strike, accelerator: 'CmdOrCtrl+Shift+X', click: command('strike') },
       { type: 'separator' },
-      { label: '项目符号列表', accelerator: 'CmdOrCtrl+Shift+8', click: command('bulletList') },
-      { label: '编号列表', accelerator: 'CmdOrCtrl+Shift+7', click: command('orderedList') },
+      { label: m.bulletList, accelerator: 'CmdOrCtrl+Shift+8', click: command('bulletList') },
+      { label: m.orderedList, accelerator: 'CmdOrCtrl+Shift+7', click: command('orderedList') },
       { type: 'separator' },
-      { label: '清除格式', accelerator: 'CmdOrCtrl+\\', click: command('clearFormat') },
+      { label: m.clearFormat, accelerator: 'CmdOrCtrl+\\', click: command('clearFormat') },
     ],
   });
 
   template.push({
-    label: '视图',
+    label: m.view,
     submenu: [
-      { label: '放大', accelerator: 'CmdOrCtrl+=', click: command('zoomIn') },
-      { label: '缩小', accelerator: 'CmdOrCtrl+-', click: command('zoomOut') },
-      { label: '实际大小', accelerator: 'CmdOrCtrl+0', click: command('zoomReset') },
+      { label: m.zoomIn, accelerator: 'CmdOrCtrl+=', click: command('zoomIn') },
+      { label: m.zoomOut, accelerator: 'CmdOrCtrl+-', click: command('zoomOut') },
+      { label: m.actualSize, accelerator: 'CmdOrCtrl+0', click: command('zoomReset') },
       { type: 'separator' },
-      { label: '切换全屏', role: 'togglefullscreen' },
+      { label: m.fullScreen, role: 'togglefullscreen' },
+      { type: 'separator' },
+      {
+        // 标签里带上其他语言的“语言”一词：万一选错了、看不懂眼前这种语言，也认得出这一项。
+        label: languageMenuLabel(),
+        submenu: LANGS.map((lang) => ({
+          label: LANGUAGE_NAMES[lang],
+          type: 'radio' as const,
+          checked: lang === getLang(),
+          click: () => applyLanguage(config, lang),
+        })),
+      },
       ...(app.isPackaged
         ? []
         : [
             { type: 'separator' as const },
-            { label: '开发者工具', role: 'toggleDevTools' as const },
-            { label: '重新加载界面', role: 'reload' as const },
+            { label: m.devTools, role: 'toggleDevTools' as const },
+            { label: m.reload, role: 'reload' as const },
           ]),
     ],
   });
 
   template.push({
-    label: '窗口',
+    label: m.window,
     role: 'window',
     submenu: [
-      { label: '新建窗口', click: () => void createWindow() },
+      { label: m.newWindow, click: () => void createWindow() },
       { type: 'separator' },
-      { label: '最小化', role: 'minimize' },
-      { label: '缩放', role: 'zoom' },
-      ...(isMac ? [{ type: 'separator' as const }, { label: '前置全部窗口', role: 'front' as const }] : []),
+      { label: m.minimize, role: 'minimize' },
+      { label: m.zoom, role: 'zoom' },
+      ...(isMac ? [{ type: 'separator' as const }, { label: m.front, role: 'front' as const }] : []),
     ],
   });
 
   template.push({
-    label: '帮助',
+    label: m.help,
     role: 'help',
     submenu: [
-      { label: '使用说明', click: () => showInfo('help') },
-      ...(isMac ? [] : [{ label: `关于${APP_NAME}`, click: () => showInfo('about') }]),
+      { label: m.guide, click: () => showInfo('help') },
+      ...(isMac ? [] : [{ label: m.about, click: () => showInfo('about') }]),
     ],
   });
 

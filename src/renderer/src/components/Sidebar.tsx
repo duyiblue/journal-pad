@@ -2,6 +2,7 @@ import { CalendarRange, ChevronDown, ChevronRight, Files, Folder, Hash, Plus, Se
 import { useMemo, useState } from 'react';
 import { promptNewCategory, promptNewTag, setNav, setTimeSel, toggleTagFilter } from '../actions';
 import { buildCounts } from '../derive';
+import { useT } from '../i18n';
 import { openDialog, setState, useStore } from '../store';
 
 function Item(props: {
@@ -30,6 +31,7 @@ function Item(props: {
 }
 
 export function Sidebar(): React.JSX.Element {
+  const t = useT();
   const categories = useStore((s) => s.categories);
   const tags = useStore((s) => s.tags);
   const articles = useStore((s) => s.articles);
@@ -59,19 +61,19 @@ export function Sidebar(): React.JSX.Element {
         <Item
           active={nav.kind === 'all'}
           icon={<Files size={15} />}
-          label="全部文章"
+          label={t.sidebar.all}
           count={counts.total}
           onClick={() => setNav({ kind: 'all' })}
           testId="nav-all"
         />
 
         <div className="side-head">
-          <span>类别</span>
-          <button className="icon-btn subtle" title="新建类别" onClick={() => promptNewCategory()} data-testid="add-category">
+          <span>{t.sidebar.categories}</span>
+          <button className="icon-btn subtle" title={t.sidebar.newCategory} onClick={() => promptNewCategory()} data-testid="add-category">
             <Plus size={14} />
           </button>
         </div>
-        {categories.length === 0 && <div className="side-empty">还没有类别</div>}
+        {categories.length === 0 && <div className="side-empty">{t.sidebar.noCategories}</div>}
         {categories.map((c) => (
           <Item
             key={c.id}
@@ -85,43 +87,43 @@ export function Sidebar(): React.JSX.Element {
         ))}
 
         <div className="side-head">
-          <span>标签</span>
+          <span>{t.sidebar.tags}</span>
           {tagFilter.length > 1 && (
             <button
               className="side-mode"
-              title="选中多个标签时：同时具有全部标签，还是具有任意一个"
+              title={t.sidebar.tagModeTitle}
               onClick={() => setState({ tagMode: tagMode === 'all' ? 'any' : 'all' })}
               data-testid="tag-mode"
             >
-              {tagMode === 'all' ? '同时满足' : '任一满足'}
+              {tagMode === 'all' ? t.sidebar.tagModeAll : t.sidebar.tagModeAny}
             </button>
           )}
-          <button className="icon-btn subtle" title="新建标签" onClick={() => promptNewTag()} data-testid="add-tag">
+          <button className="icon-btn subtle" title={t.sidebar.newTag} onClick={() => promptNewTag()} data-testid="add-tag">
             <Plus size={14} />
           </button>
         </div>
-        {tags.length === 0 && <div className="side-empty">还没有标签</div>}
-        {tags.map((t) => (
+        {tags.length === 0 && <div className="side-empty">{t.sidebar.noTags}</div>}
+        {tags.map((tag) => (
           <Item
-            key={t.id}
-            active={tagFilter.includes(t.id)}
+            key={tag.id}
+            active={tagFilter.includes(tag.id)}
             icon={<Hash size={15} />}
-            label={t.name}
-            count={counts.byTag.get(t.id) ?? 0}
-            title={`${t.name}（按住 ${navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl'} 点击可多选）`}
+            label={tag.name}
+            count={counts.byTag.get(tag.id) ?? 0}
+            title={t.sidebar.tagTitle(tag.name, navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl')}
             onClick={(e) => {
               leaveTrash();
-              toggleTagFilter(t.id, e.metaKey || e.ctrlKey || e.shiftKey);
+              toggleTagFilter(tag.id, e.metaKey || e.ctrlKey || e.shiftKey);
             }}
-            testId={`nav-tag-${t.name}`}
+            testId={`nav-tag-${tag.name}`}
           />
         ))}
 
         <div className="side-head">
-          <span>固有时间</span>
+          <span>{t.sidebar.time}</span>
           <button
             className="icon-btn subtle"
-            title="自定义时间范围…"
+            title={t.sidebar.customRange}
             onClick={() => {
               leaveTrash();
               openDialog({ kind: 'time-range' });
@@ -131,14 +133,14 @@ export function Sidebar(): React.JSX.Element {
             <CalendarRange size={14} />
           </button>
         </div>
-        {counts.years.length === 0 && <div className="side-empty">还没有文章</div>}
+        {counts.years.length === 0 && <div className="side-empty">{t.sidebar.noArticles}</div>}
         {counts.years.map((y) => {
           const open = openYears.has(y.year);
           const yearActive = timeSel?.kind === 'year' && timeSel.year === y.year;
           return (
             <div key={y.year}>
               <div className={`side-item side-year ${yearActive ? 'active' : ''}`}>
-                <button className="side-twisty" onClick={() => toggleYear(y.year)} title={open ? '收起' : '展开'}>
+                <button className="side-twisty" onClick={() => toggleYear(y.year)} title={open ? t.sidebar.collapse : t.sidebar.expand}>
                   {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                 </button>
                 <button
@@ -149,7 +151,7 @@ export function Sidebar(): React.JSX.Element {
                     setTimeSel(yearActive ? null : { kind: 'year', year: y.year });
                   }}
                 >
-                  <span className="side-label">{Number(y.year)}年</span>
+                  <span className="side-label">{t.time.year(Number(y.year))}</span>
                   <span className="side-count">{y.count}</span>
                 </button>
               </div>
@@ -161,7 +163,7 @@ export function Sidebar(): React.JSX.Element {
                       key={m.month}
                       active={active}
                       indent={2}
-                      label={`${Number(m.month.slice(5))}月`}
+                      label={t.time.month(Number(m.month.slice(5)))}
                       count={m.count}
                       testId={`nav-month-${m.month}`}
                       onClick={() => {
@@ -180,7 +182,7 @@ export function Sidebar(): React.JSX.Element {
         <Item
           active={nav.kind === 'trash'}
           icon={<Trash2 size={15} />}
-          label="回收站"
+          label={t.sidebar.trash}
           count={counts.trash}
           onClick={() => setNav(nav.kind === 'trash' ? { kind: 'all' } : { kind: 'trash' })}
           testId="nav-trash"
@@ -188,7 +190,7 @@ export function Sidebar(): React.JSX.Element {
         <Item
           active={false}
           icon={<Settings2 size={15} />}
-          label="管理类别与标签"
+          label={t.sidebar.manage}
           onClick={() => openDialog({ kind: 'manage', tab: 'categories' })}
           testId="nav-manage"
         />

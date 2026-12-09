@@ -1,8 +1,10 @@
-import { FilePlus2, FolderOpen, LockKeyhole, X } from 'lucide-react';
-import { APP_NAME, FILE_EXTENSION } from '../../../shared/brand';
+import { FilePlus2, FolderOpen, Languages, LockKeyhole, X } from 'lucide-react';
+import { FILE_EXTENSION } from '../../../shared/brand';
+import { HTML_LANG, LANGS, LANGUAGE_NAMES } from '../../../shared/i18n';
 import { formatInstant } from '../../../shared/time';
-import { removeRecent } from '../actions';
+import { chooseLanguage, removeRecent } from '../actions';
 import { api } from '../api';
+import { useLang, useT } from '../i18n';
 import { useStore } from '../store';
 
 function shortenPath(path: string): string {
@@ -10,6 +12,8 @@ function shortenPath(path: string): string {
 }
 
 export function Welcome(): React.JSX.Element {
+  const t = useT();
+  const lang = useLang();
   const recent = useStore((s) => s.recentFiles);
   const version = useStore((s) => s.appVersion);
 
@@ -21,8 +25,8 @@ export function Welcome(): React.JSX.Element {
             <LockKeyhole size={30} strokeWidth={1.6} />
           </div>
           <div>
-            <h1>{APP_NAME}</h1>
-            <p>一个文件，装下你所有的文章。只在本机，全程加密。</p>
+            <h1>{t.app.name}</h1>
+            <p>{t.app.tagline}</p>
           </div>
         </div>
 
@@ -30,22 +34,22 @@ export function Welcome(): React.JSX.Element {
           <button className="welcome-action" data-testid="welcome-new" onClick={() => void api.startNewFile()}>
             <FilePlus2 size={22} strokeWidth={1.6} />
             <span>
-              <strong>新建文件</strong>
-              <em>创建一个新的加密日记本</em>
+              <strong>{t.welcome.newFile}</strong>
+              <em>{t.welcome.newFileHint}</em>
             </span>
           </button>
           <button className="welcome-action" data-testid="welcome-open" onClick={() => void api.startOpenFile()}>
             <FolderOpen size={22} strokeWidth={1.6} />
             <span>
-              <strong>打开文件</strong>
-              <em>打开已有的 .{FILE_EXTENSION} 文件</em>
+              <strong>{t.welcome.openFile}</strong>
+              <em>{t.welcome.openFileHint(FILE_EXTENSION)}</em>
             </span>
           </button>
         </div>
 
         {recent.length > 0 && (
           <div className="welcome-recent">
-            <h2>最近打开</h2>
+            <h2>{t.welcome.recent}</h2>
             <ul>
               {recent.map((r) => (
                 <li key={r.path}>
@@ -54,11 +58,7 @@ export function Welcome(): React.JSX.Element {
                     <span className="recent-path">{shortenPath(r.path)}</span>
                     <span className="recent-time">{r.openedAt ? formatInstant(r.openedAt) : ''}</span>
                   </button>
-                  <button
-                    className="icon-btn subtle"
-                    title="从列表中移除（不会删除文件）"
-                    onClick={() => void removeRecent(r.path)}
-                  >
+                  <button className="icon-btn subtle" title={t.welcome.removeRecent} onClick={() => void removeRecent(r.path)}>
                     <X size={14} />
                   </button>
                 </li>
@@ -68,7 +68,21 @@ export function Welcome(): React.JSX.Element {
         )}
       </div>
       <div className="welcome-foot">
-        {APP_NAME} {version} · 完全离线运行，不联网
+        <span>{t.welcome.footer(version)}</span>
+        {/* 换界面语言（菜单“视图 › 语言”里也能换）。按钮上写的是那种语言自己的名字。 */}
+        {LANGS.filter((other) => other !== lang).map((other) => (
+          <button
+            key={other}
+            className="link welcome-lang"
+            lang={HTML_LANG[other]}
+            title={t.language.switchTitle}
+            data-testid={`switch-language-${other}`}
+            onClick={() => void chooseLanguage(other)}
+          >
+            <Languages size={13} />
+            {LANGUAGE_NAMES[other]}
+          </button>
+        ))}
       </div>
     </div>
   );

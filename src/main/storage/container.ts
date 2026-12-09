@@ -15,8 +15,8 @@
  */
 
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
-import { APP_NAME } from '../../shared/brand';
 import { JournalPadError } from '../../shared/errors';
+import { t } from '../../shared/i18n';
 
 // ---- 文件头布局（共 80 字节）------------------------------------------------
 //  0.. 5  魔数 "JNLPAD"（Journal Pad）
@@ -124,7 +124,7 @@ export function validateKdf(kdf: KdfParams): void {
     Number.isInteger(kdf.p) &&
     kdf.p >= 1 &&
     kdf.p <= 4;
-  if (!ok) throw new JournalPadError('CORRUPT', '文件头中的密钥参数不合法，文件可能已损坏');
+  if (!ok) throw new JournalPadError('CORRUPT', t().errors.kdfParamsInvalid);
 }
 
 /** 密码先做 Unicode NFC 规范化再按 UTF-8 编码，保证不同系统、不同输入法得到同样的字节。 */
@@ -134,7 +134,7 @@ export function passwordBytes(password: string): Buffer {
 
 export function deriveKeys(password: string, salt: Buffer, kdf: KdfParams): Promise<Keys> {
   validateKdf(kdf);
-  if (salt.length !== SALT_SIZE) throw new JournalPadError('CORRUPT', '盐的长度不正确');
+  if (salt.length !== SALT_SIZE) throw new JournalPadError('CORRUPT', t().errors.saltLength);
   const N = 2 ** kdf.logN;
   const maxmem = 128 * N * kdf.r + 128 * kdf.r * kdf.p * 2 + 32 * 1024 * 1024;
   const pw = passwordBytes(password);
@@ -142,7 +142,7 @@ export function deriveKeys(password: string, salt: Buffer, kdf: KdfParams): Prom
     scrypt(pw, salt, KEY_SIZE * 3, { N, r: kdf.r, p: kdf.p, maxmem }, (err, dk) => {
       pw.fill(0);
       if (err) {
-        reject(new JournalPadError('INTERNAL', '密钥派生失败（可能是内存不足）'));
+        reject(new JournalPadError('INTERNAL', t().errors.kdfFailed));
         return;
       }
       const keys: Keys = {
@@ -190,16 +190,16 @@ export function looksLikeJournalPad(buf: Buffer): boolean {
 }
 
 export function parseFileHeader(buf: Buffer): FileHeader {
-  if (!looksLikeJournalPad(buf)) throw new JournalPadError('NOT_JOURNAL_PAD', `这不是一个${APP_NAME}文件`);
+  if (!looksLikeJournalPad(buf)) throw new JournalPadError('NOT_JOURNAL_PAD', t().errors.notJournalPad);
   if (buf.length < FILE_HEADER_SIZE + LEN_PREFIX + TAG_SIZE) {
-    throw new JournalPadError('CORRUPT', '文件不完整（长度过短），可能已损坏');
+    throw new JournalPadError('CORRUPT', t().errors.fileTooShort);
   }
   const version = buf[OFF_VERSION]!;
   if (version > FILE_VERSION) {
-    throw new JournalPadError('TOO_NEW', `这个文件由更新版本的${APP_NAME}创建，请升级软件后再打开`);
+    throw new JournalPadError('TOO_NEW', t().errors.tooNew);
   }
   if (version !== FILE_VERSION || buf[OFF_KDF] !== KDF_SCRYPT || buf[OFF_CIPHER] !== CIPHER_AES_256_GCM) {
-    throw new JournalPadError('CORRUPT', '文件头无法识别，文件可能已损坏');
+    throw new JournalPadError('CORRUPT', t().errors.headerUnrecognized);
   }
   const kdf: KdfParams = { logN: buf[OFF_LOGN]!, r: buf[OFF_R]!, p: buf[OFF_P]! };
   validateKdf(kdf);
@@ -256,7 +256,7 @@ function seal(key: Buffer, header: Buffer, nonce: Buffer, parts: readonly Buffer
   push(Buffer.alloc(padLen));
   off += cipher.final().copy(out, off);
   off += cipher.getAuthTag().copy(out, off);
-  if (off !== total) throw new JournalPadError('INTERNAL', '加密输出长度异常');
+  if (off !== total) throw new JournalPadError('INTERNAL', t().errors.encryptLength);
   return out;
 }
 
@@ -273,11 +273,11 @@ function unseal(key: Buffer, buf: Buffer, headerSize: number, nonce: Buffer): Bu
     const tail = decipher.final(); // 认证失败会在这里抛出
     plain = tail.length === 0 ? body : Buffer.concat([body, tail]);
   } catch {
-    throw new JournalPadError('CORRUPT', '文件内容校验失败：文件已损坏或被篡改');
+    throw new JournalPadError('CORRUPT', t().errors.authFailed);
   }
-  if (plain.length < LEN_PREFIX) throw new JournalPadError('CORRUPT', '文件内容不完整');
+  if (plain.length < LEN_PREFIX) throw new JournalPadError('CORRUPT', t().errors.payloadIncomplete);
   const len = plain.readBigUInt64BE(0);
-  if (len > BigInt(plain.length - LEN_PREFIX)) throw new JournalPadError('CORRUPT', '文件内容长度异常');
+  if (len > BigInt(plain.length - LEN_PREFIX)) throw new JournalPadError('CORRUPT', t().errors.payloadLength);
   return plain.subarray(LEN_PREFIX, LEN_PREFIX + Number(len));
 }
 
@@ -295,7 +295,7 @@ export function checkKeys(header: FileHeader, keys: Keys): boolean {
 /** 解密文件，返回 payload。密码不对抛 BAD_PASSWORD，内容损坏抛 CORRUPT。 */
 export function openFile(file: Buffer, keys: Keys): Buffer {
   const header = parseFileHeader(file);
-  if (!checkKeys(header, keys)) throw new JournalPadError('BAD_PASSWORD', '密码不正确');
+  if (!checkKeys(header, keys)) throw new JournalPadError('BAD_PASSWORD', t().errors.badPassword);
   return unseal(keys.fileKey, file, FILE_HEADER_SIZE, header.nonce);
 }
 
@@ -319,7 +319,7 @@ export function openJournal(buf: Buffer, keys: Keys): Buffer {
     buf.subarray(0, JOURNAL_MAGIC.length).equals(JOURNAL_MAGIC) &&
     buf[6] === 0 &&
     buf[7] === JOURNAL_VERSION;
-  if (!okMagic) throw new JournalPadError('CORRUPT', '恢复数据无法识别');
+  if (!okMagic) throw new JournalPadError('CORRUPT', t().errors.recoveryUnrecognized);
   const nonce = buf.subarray(JOFF_NONCE, JOFF_NONCE + NONCE_SIZE);
   return unseal(keys.journalKey, buf, JOURNAL_HEADER_SIZE, nonce);
 }

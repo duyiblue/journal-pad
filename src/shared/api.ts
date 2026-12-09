@@ -3,6 +3,7 @@
  * 渲染进程运行在沙箱里，没有任何 Node 能力；碰磁盘、碰密钥的事都在主进程做。
  */
 
+import type { Lang } from './i18n';
 import type {
   ArticleFull,
   ArticleHistory,
@@ -28,6 +29,8 @@ export interface InvokeApi {
   boot(): BootState;
   setPrefs(patch: Partial<Prefs>): Prefs;
   removeRecent(path: string): RecentFile[];
+  /** 选定界面语言：记进本机配置，主进程换菜单，并通知所有窗口（language 事件）。 */
+  setLanguage(lang: Lang): void;
   /** 把渲染进程里发生的错误记到本机日志（只记堆栈，不记内容）。 */
   reportError(info: { source: string; name: string; stack: string }): void;
   /** 原生确认框。返回被点中的按钮下标。 */
@@ -144,6 +147,8 @@ export interface EventMap {
   'session-closed': null;
   /** 后台写恢复数据失败等不打断用户的提示。 */
   notice: { level: 'warn' | 'info'; message: string };
+  /** 界面语言换了（在任何一个窗口里选的、或者从菜单换的）。 */
+  language: Lang;
 }
 
 export type EventName = keyof EventMap;

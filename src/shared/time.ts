@@ -5,6 +5,8 @@
  * 所以换时区、换电脑都不应该让它变成另一天。字符串按字典序比较即为时间先后。
  */
 
+import { t } from './i18n';
+
 const STAMP_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})$/;
 
 function pad(n: number, width = 2): string {
@@ -73,23 +75,20 @@ export function stampYear(stamp: string): string {
   return stamp.slice(0, 4);
 }
 
-const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
-
-/** 墙上时间戳对应的星期（与时区无关）。 */
+/** 墙上时间戳对应的星期（与时区无关），用当前界面语言的写法（“周二”/“Tue”）。 */
 export function stampWeekday(stamp: string): string {
   const p = parseStamp(stamp);
   if (!p) return '';
   const d = new Date(Date.UTC(2000, 0, 1));
   d.setUTCFullYear(p.year, p.month - 1, p.day);
-  return WEEKDAYS[d.getUTCDay()] ?? '';
+  return t().time.weekdays[d.getUTCDay()] ?? '';
 }
 
-/** 2026年12月8日 周二 */
+/** 2026年12月8日 周二 / Tue, Dec 8, 2026（当前界面语言） */
 export function formatStampDate(stamp: string, withWeekday = true): string {
   const p = parseStamp(stamp);
   if (!p) return stamp;
-  const base = `${p.year}年${p.month}月${p.day}日`;
-  return withWeekday ? `${base} ${stampWeekday(stamp)}` : base;
+  return t().time.date(p.year, p.month, p.day, withWeekday ? stampWeekday(stamp) : null);
 }
 
 /** 2026-12-08 21:30 */

@@ -369,6 +369,9 @@ mark {
   font-weight: 600;
   letter-spacing: 2px;
 }
+.welcome-brand h1:lang(en) {
+  letter-spacing: 0.3px;
+}
 .welcome-brand p {
   margin-top: 2px;
   color: var(--text-2);
@@ -468,6 +471,49 @@ mark {
 }
 .welcome-foot {
   margin-top: 18px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  color: var(--text-3);
+  font-size: 12px;
+}
+.welcome-lang {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* 语言选择页：这台电脑上第一次打开时出现。两种语言的文字并排写着。 */
+.language-picker .welcome-brand h1 {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  letter-spacing: 2px;
+}
+.picker-name-en {
+  font-size: 18px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--text-2);
+}
+.picker-option {
+  justify-content: center;
+  padding: 18px 16px;
+  text-align: center;
+}
+.picker-option span {
+  align-items: center;
+}
+.picker-option strong {
+  font-size: 18px;
+}
+.picker-option:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.picker-note {
+  margin-top: 22px;
   color: var(--text-3);
   font-size: 12px;
 }
@@ -672,7 +718,8 @@ mark {
 }
 .kv dd {
   margin: 0;
-  word-break: break-all;
+  /* 路径之类的长串照样能折行，但英文单词不从中间断开。 */
+  overflow-wrap: anywhere;
 }
 .row-actions {
   display: flex;
@@ -1196,7 +1243,7 @@ body.resizing * {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 
 /* ---- 编辑区 -------------------------------------------------------------- */
@@ -1386,6 +1433,10 @@ body.resizing * {
   grid-template-columns: 1.3fr 1fr;
   gap: 4px;
 }
+/* 英文界面没有“小四”那一列，只有磅值。 */
+.size-grid.single {
+  grid-template-columns: 1fr;
+}
 .tag-menu {
   width: 230px;
 }
@@ -1447,6 +1498,7 @@ body.resizing * {
 }
 .banner {
   display: flex;
+  flex-wrap: wrap; /* 窄的时候按钮换到下一行，不把说明挤成一列 */
   align-items: center;
   gap: 8px;
   max-width: 820px;
@@ -1458,7 +1510,7 @@ body.resizing * {
   color: var(--text-2);
 }
 .banner > span {
-  flex: 1;
+  flex: 1 1 16em;
 }
 .banner.warn {
   background: var(--warn-bg);
@@ -1657,11 +1709,28 @@ body.resizing * {
   white-space: nowrap;
   overflow: hidden;
 }
-/* 地方不够时让左边的统计信息让位（截断），右边的保存状态和缩放始终完整可见。 */
-.statusbar > * {
+/*
+ * 地方不够时让左边的统计信息让位，右边的保存状态和缩放始终完整可见。
+ * 左边那一组里先截断创建、修改时间；字数、字符数不缩（英文的写法比中文长，常常轮得到这一步）——
+ * 窄到连它们都放不下时，由整组的 overflow 裁掉。
+ * （不能指望按比例的 flex-shrink 排先后：字数哪怕只被压窄零点几个像素，也会显示成省略号。）
+ */
+.status-left {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  overflow: hidden;
+}
+.status-left > * {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.status-left > .status-count {
+  flex: none;
 }
 .statusbar > .save-state,
 .statusbar > .zoom {
@@ -1685,6 +1754,14 @@ body.resizing * {
 .status-link:hover {
   background: var(--bg-hover);
   color: var(--text);
+}
+.status-link > svg {
+  flex: none;
+}
+.status-link-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .save-state {
   display: inline-flex;

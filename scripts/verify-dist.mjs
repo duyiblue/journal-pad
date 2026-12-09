@@ -6,10 +6,11 @@
  * 经过 asar 打包、fuses、签名之后，dist/ 里那个真正交给人用的应用还能不能用。它会：
  *
  *   1. 生成一个用“正式强度”密钥派生（scrypt N = 2^18）加密的示例文件；
- *   2. 启动打包好的应用并让它打开这个文件：错误的密码被拒绝，正确的密码能进去；
+ *   2. 启动打包好的应用并让它打开这个文件：第一次打开先选界面语言（这里选英文，顺便确认英文那套文案在包里），
+ *      然后错误的密码被拒绝，正确的密码能进去；
  *   3. 新建一篇文章、加粗、保存；确认这期间整个进程树没有任何对外的网络连接；
  *   4. 退出后用独立的 Python 解密工具确认改动确实写进了文件，且磁盘上没有明文；
- *   5. 再启动一次，从“最近打开”进入，确认内容和格式都在。
+ *   5. 再启动一次：不再问语言，仍是英文界面；从“最近打开”进入，确认内容和格式都在。
  *
  * 动手之前先核对成品的 Info.plist：应用名、标识、关联的文件扩展名都和配置一致。
  *
@@ -176,10 +177,17 @@ async function main() {
     if (before[10] !== 18) fail(`示例文件的密钥派生强度不对（log2 N = ${before[10]}）`);
     step(`生成示例文件：${SEEDED} 篇文章，scrypt N = 2^18`);
 
-    // 2. 打开：错误密码 / 正确密码
+    // 2. 第一次打开：先选语言（双击文件启动的那个密码框等选完再出来），再试错误密码 / 正确密码
     app = await launch(bin, userData, [file]);
     let { page } = app;
+    await page.getByTestId('language-picker').waitFor();
+    const pickerText = await page.getByTestId('language-picker').innerText();
+    if (!pickerText.includes('请选择界面语言') || !pickerText.includes('Choose your language')) fail('语言选择页上应该两种语言都有');
+    if (await page.getByTestId('dlg-open').count()) fail('还没选语言，密码框就出来了');
+    await page.getByTestId('pick-language-en').click();
     await page.getByTestId('dlg-open').waitFor();
+    if (!(await page.getByTestId('dlg-open').innerText()).includes('Enter Password')) fail('选了英文，密码框却不是英文');
+    step('第一次打开先选界面语言；选英文之后，密码框是英文的');
     await unlock(page, 'not-the-password');
     await page.getByTestId('pw-error').waitFor();
     if (await page.getByTestId('workspace').count()) fail('错误的密码竟然打开了文件');
@@ -251,9 +259,15 @@ async function main() {
       step(`独立的 Python 工具解密成功：${data.articles.length} 篇，刚写的那一篇内容和格式都在`);
     }
 
-    // 5. 再次启动，从“最近打开”进入
+    // 5. 再次启动：不再问语言；从“最近打开”进入
     app = await launch(bin, userData, []);
     page = app.page;
+    await page.getByTestId('welcome-new').waitFor();
+    if (await page.getByTestId('language-picker').count()) fail('已经选过语言，重新打开又问了一次');
+    if (!(await page.getByTestId('welcome-new').innerText()).includes('New File')) fail('重新打开后不是上次选的英文界面');
+    // 日期、时间输入框这些 Chromium 自己画的控件，按启动参数 --lang 的语言显示（启动时按配置定）
+    const chromiumLang = await page.evaluate(() => navigator.language);
+    if (chromiumLang !== 'en-US') fail(`重新打开后 Chromium 的语言是 ${chromiumLang}，应该是 en-US`);
     await page.locator('.recent-item').first().click();
     await page.getByTestId('dlg-open').waitFor();
     await unlock(page, PASSWORD);
@@ -262,7 +276,7 @@ async function main() {
     await page.getByTestId('article-row').first().click();
     await waitFor('重新打开后看到刚写的文章', async () => (await page.locator('.page-body .jp-doc strong').innerText()) === BODY);
     if (await page.getByTestId('dlg-recovery').count()) fail('正常退出之后不应该出现“恢复”提示');
-    step('重新启动，从“最近打开”进入：内容和格式都在，没有多余的恢复提示');
+    step('重新启动：记得英文界面，不再问语言；从“最近打开”进入，内容和格式都在，没有多余的恢复提示');
     await quit(app);
     app = null;
 

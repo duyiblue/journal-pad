@@ -1,11 +1,14 @@
 import { useEffect } from 'react';
+import { t as tr } from '../../shared/i18n';
 import { bootApp, newArticle, openFind, saveFile, saveFileAs, searchFocus } from './actions';
 import { reportError } from './api';
 import { DialogHost } from './components/Dialogs';
+import { LanguagePicker } from './components/LanguagePicker';
 import { Toasts } from './components/Toasts';
 import { Welcome } from './components/Welcome';
 import { Workspace } from './components/Workspace';
 import { fieldUndo, installFieldHistory } from './fieldHistory';
+import { useT } from './i18n';
 import { imeKey } from './ime';
 import { getState, toast, useStore } from './store';
 
@@ -47,7 +50,7 @@ function onKeyDown(e: KeyboardEvent): void {
     fieldUndo(document.activeElement, redo ? 'redo' : 'undo');
     return;
   }
-  if (s.phase !== 'workspace' || s.dialog || s.recovery || s.busy !== null) return;
+  if (s.phase !== 'workspace' || s.chooseLanguage || s.dialog || s.recovery || s.busy !== null) return;
 
   if ((main || ctrlOnMac) && key === 's') {
     claim(e);
@@ -63,8 +66,10 @@ function onKeyDown(e: KeyboardEvent): void {
 }
 
 export function App(): React.JSX.Element {
+  const t = useT();
   const phase = useStore((s) => s.phase);
   const platform = useStore((s) => s.platform);
+  const choosing = useStore((s) => s.chooseLanguage);
   // 有对话框开着（包括“等待决定是否恢复”）时，后面的页面整个不可操作：点不到、Tab 不到、键盘输入也进不去。
   // “正在放弃未保存的修改…”这样的忙碌状态也一样。
   const blocked = useStore((s) => s.dialog !== null || s.recovery !== null || s.busy !== null);
@@ -75,7 +80,7 @@ export function App(): React.JSX.Element {
     booted = true;
     bootApp().catch((err: unknown) => {
       reportError('boot', err);
-      toast('启动时出了点问题，请重新打开软件。', 'error');
+      toast(tr().actions.bootFailed, 'error');
     });
   }, []);
 
@@ -84,6 +89,16 @@ export function App(): React.JSX.Element {
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, []);
+
+  // 这台电脑上第一次打开：先选界面语言。选之前别的都不显示（这期间要打开的文件、要显示的对话框都记着，选完再出来）。
+  if (choosing) {
+    return (
+      <div className={`app platform-${platform}`}>
+        <LanguagePicker />
+        <Toasts />
+      </div>
+    );
+  }
 
   return (
     <div className={`app platform-${platform}`}>
@@ -94,7 +109,7 @@ export function App(): React.JSX.Element {
       <DialogHost />
       {busy !== null && (
         <div className="busy-veil" role="status" aria-live="polite" data-testid="busy">
-          <div className="busy-card">{busy}</div>
+          <div className="busy-card">{t.busy[busy]}</div>
         </div>
       )}
       <Toasts />

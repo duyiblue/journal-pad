@@ -17,8 +17,9 @@ import {
   updatePrefs,
   visibleIds,
 } from '../actions';
-import { buildRows, describeTimeSel, matchesFilter, sortArticles, type Row } from '../derive';
+import { buildRows, describeTimeSel, matchesFilter, monthLabel, sortArticles, type Row } from '../derive';
 import { controller } from '../editor/controller';
+import { useT } from '../i18n';
 import { imeKey } from '../ime';
 import { useStore } from '../store';
 
@@ -54,10 +55,12 @@ interface RowProps {
 }
 
 const ArticleRow = memo(function ArticleRow({ meta, unsynced, hit, active, compact, categoryName, tagNames, countCap }: RowProps) {
+  // 行是 memo 过的：父组件不重画时它也不重画，所以自己订阅语言，换语言时才会跟着变。
+  const t = useT();
   const body = hit?.snippet ? (
     <Highlighted text={hit.snippet.text} ranges={[hit.snippet.range]} />
   ) : (
-    meta.excerpt || <span className="muted">（空白）</span>
+    meta.excerpt || <span className="muted">{t.list.blank}</span>
   );
   return (
     <button
@@ -68,23 +71,25 @@ const ArticleRow = memo(function ArticleRow({ meta, unsynced, hit, active, compa
     >
       <div className="row-title">
         {unsynced ? (
-          <span className="dirty-dot stuck" title="这篇文章的修改没能存进后台，目前只在这个窗口里" data-testid="row-unsynced" />
+          <span className="dirty-dot stuck" title={t.list.unsyncedDot} data-testid="row-unsynced" />
         ) : (
-          meta.dirty && <span className="dirty-dot" title="有未保存的修改" />
+          meta.dirty && <span className="dirty-dot" title={t.list.dirtyDot} />
         )}
         <span className={`row-title-text ${meta.title ? '' : 'untitled'}`}>
-          {meta.title ? <Highlighted text={meta.title} ranges={hit?.titleRanges ?? []} /> : '无标题'}
+          {meta.title ? <Highlighted text={meta.title} ranges={hit?.titleRanges ?? []} /> : t.common.untitled}
         </span>
-        {hit && hit.count > 0 && <span className="row-hits">{hit.count >= countCap ? `${countCap}+` : hit.count} 处</span>}
+        {hit && hit.count > 0 && (
+          <span className="row-hits">{hit.count >= countCap ? t.list.hits(countCap, true) : t.list.hits(hit.count, false)}</span>
+        )}
       </div>
       <div className="row-meta">
         <span className="row-date">
           {formatStampCompact(meta.inherent, false)} {stampWeekday(meta.inherent)}
         </span>
         <span className="row-cat">{categoryName}</span>
-        {tagNames.map((t) => (
-          <span className="row-tag" key={t}>
-            #{t}
+        {tagNames.map((name) => (
+          <span className="row-tag" key={name}>
+            #{name}
           </span>
         ))}
       </div>
@@ -93,14 +98,10 @@ const ArticleRow = memo(function ArticleRow({ meta, unsynced, hit, active, compa
   );
 });
 
-const SORT_LABELS: Record<SortKey, string> = {
-  inherent: '按固有时间',
-  created: '按创建时间',
-  edited: '按修改时间',
-  title: '按标题',
-};
+const SORT_KEYS: SortKey[] = ['inherent', 'created', 'edited', 'title'];
 
 export function ArticleList(): React.JSX.Element {
+  const t = useT();
   const articles = useStore((s) => s.articles);
   const categories = useStore((s) => s.categories);
   const tags = useStore((s) => s.tags);
@@ -134,8 +135,8 @@ export function ArticleList(): React.JSX.Element {
   }, []);
 
   const categoryNames = useMemo(() => new Map(categories.map((c) => [c.id, c.name])), [categories]);
-  const tagNames = useMemo(() => new Map(tags.map((t) => [t.id, t.name])), [tags]);
-  const tagOrder = useMemo(() => new Map(tags.map((t, i) => [t.id, i])), [tags]);
+  const tagNames = useMemo(() => new Map(tags.map((tag) => [tag.id, tag.name])), [tags]);
+  const tagOrder = useMemo(() => new Map(tags.map((tag, i) => [tag.id, i])), [tags]);
 
   const hits = useMemo(() => {
     if (!query) return null;
@@ -223,7 +224,7 @@ export function ArticleList(): React.JSX.Element {
     if (row.kind === 'header') {
       return (
         <div className="list-group">
-          <span>{row.label}</span>
+          <span>{monthLabel(row.month)}</span>
           <span className="list-group-count">{row.count}</span>
         </div>
       );
@@ -231,7 +232,7 @@ export function ArticleList(): React.JSX.Element {
     const m = row.meta;
     const names = [...m.tagIds]
       .sort((a, b) => (tagOrder.get(a) ?? 0) - (tagOrder.get(b) ?? 0))
-      .map((t) => tagNames.get(t) ?? '')
+      .map((id) => tagNames.get(id) ?? '')
       .filter(Boolean);
     return (
       <ArticleRow
@@ -259,7 +260,8 @@ export function ArticleList(): React.JSX.Element {
           <input
             ref={searchRef}
             value={query}
-            placeholder="搜索所有文章（精确匹配）"
+            placeholder={t.list.searchPlaceholder}
+            title={t.list.searchTitle}
             spellCheck={false}
             data-testid="search-input"
             onChange={(e) => setQuery(e.target.value)}
@@ -277,13 +279,13 @@ export function ArticleList(): React.JSX.Element {
             }}
           />
           {query && (
-            <button className="icon-btn subtle" title="清除搜索" onClick={() => setQuery('')}>
+            <button className="icon-btn subtle" title={t.list.clearSearch} onClick={() => setQuery('')}>
               <X size={14} />
             </button>
           )}
           <button
             className={`icon-btn toggle ${searchOptions.caseSensitive ? 'on' : ''}`}
-            title="区分大小写"
+            title={t.list.matchCase}
             data-testid="search-case"
             onClick={() => setSearchOptions({ ...searchOptions, caseSensitive: !searchOptions.caseSensitive })}
           >
@@ -291,7 +293,7 @@ export function ArticleList(): React.JSX.Element {
           </button>
           <button
             className={`icon-btn toggle ${searchOptions.wholeWord ? 'on' : ''}`}
-            title="全字匹配（只对英文单词有意义）"
+            title={t.list.wholeWord}
             data-testid="search-word"
             onClick={() => setSearchOptions({ ...searchOptions, wholeWord: !searchOptions.wholeWord })}
           >
@@ -303,19 +305,19 @@ export function ArticleList(): React.JSX.Element {
           <select
             className="mini-select"
             value={sortKey}
-            title="排序方式"
+            title={t.list.sortBy}
             data-testid="sort-key"
             onChange={(e) => updatePrefs({ sortKey: e.target.value as SortKey })}
           >
-            {(Object.keys(SORT_LABELS) as SortKey[]).map((k) => (
+            {SORT_KEYS.map((k) => (
               <option key={k} value={k}>
-                {SORT_LABELS[k]}
+                {t.list.sort[k]}
               </option>
             ))}
           </select>
           <button
             className="icon-btn"
-            title={sortDesc ? '当前：从新到旧（点击切换）' : '当前：从旧到新（点击切换）'}
+            title={sortDesc ? t.list.newestFirst : t.list.oldestFirst}
             data-testid="sort-dir"
             onClick={() => updatePrefs({ sortDesc: !sortDesc })}
           >
@@ -324,11 +326,11 @@ export function ArticleList(): React.JSX.Element {
           <span className="spacer" />
           {inTrash ? (
             <button className="btn small danger" onClick={() => void emptyTrash()} disabled={sorted.length === 0 || locked} data-testid="empty-trash">
-              清空回收站
+              {t.list.emptyTrash}
             </button>
           ) : (
-            <button className="btn small primary" onClick={() => void newArticle()} disabled={locked} data-testid="new-article" title="新建文章">
-              <Plus size={14} /> 新建文章
+            <button className="btn small primary" onClick={() => void newArticle()} disabled={locked} data-testid="new-article" title={t.list.newArticle}>
+              <Plus size={14} /> {t.list.newArticle}
             </button>
           )}
         </div>
@@ -337,16 +339,16 @@ export function ArticleList(): React.JSX.Element {
           <div className="chips" data-testid="filter-chips">
             {nav.kind === 'category' && (
               <span className="chip">
-                类别：{categoryNames.get(nav.id) ?? ''}
-                <button onClick={() => setNav({ kind: 'all' })} title="取消">
+                {t.list.categoryChip(categoryNames.get(nav.id) ?? '')}
+                <button onClick={() => setNav({ kind: 'all' })} title={t.list.removeFilter}>
                   <X size={12} />
                 </button>
               </span>
             )}
-            {tagFilter.map((t) => (
-              <span className="chip" key={t}>
-                #{tagNames.get(t) ?? ''}
-                <button onClick={() => toggleTagFilter(t, true)} title="取消">
+            {tagFilter.map((tagId) => (
+              <span className="chip" key={tagId}>
+                #{tagNames.get(tagId) ?? ''}
+                <button onClick={() => toggleTagFilter(tagId, true)} title={t.list.removeFilter}>
                   <X size={12} />
                 </button>
               </span>
@@ -354,19 +356,19 @@ export function ArticleList(): React.JSX.Element {
             {timeSel && (
               <span className="chip">
                 {describeTimeSel(timeSel)}
-                <button onClick={() => setTimeSel(null)} title="取消">
+                <button onClick={() => setTimeSel(null)} title={t.list.removeFilter}>
                   <X size={12} />
                 </button>
               </span>
             )}
             {query && (
               <span className="chip-note" data-testid="search-summary">
-                {searching ? '正在搜索…' : `找到 ${sorted.length} 篇${totalMatches ? `，正文共 ${totalMatches} 处` : ''}`}
+                {searching ? t.list.searching : t.list.found(sorted.length, totalMatches)}
               </span>
             )}
             {(tagFilter.length > 0 || timeSel || query) && (
               <button className="link" onClick={clearFilters}>
-                全部清除
+                {t.list.clearAll}
               </button>
             )}
           </div>
@@ -384,14 +386,14 @@ export function ArticleList(): React.JSX.Element {
         {rows.length === 0 ? (
           <div className="list-empty">
             {searching
-              ? '正在搜索…'
+              ? t.list.searching
               : query
-                ? '没有找到匹配的文章。'
+                ? t.list.noMatches
                 : inTrash
-                  ? '回收站是空的。'
+                  ? t.list.trashEmpty
                   : articles.size === 0
-                    ? '这个文件里还没有文章。点“新建文章”开始写第一篇吧。'
-                    : '没有符合条件的文章。'}
+                    ? t.list.noArticles
+                    : t.list.noneMatch}
           </div>
         ) : (
           <div style={{ height: totalH, position: 'relative' }}>
@@ -411,7 +413,7 @@ export function ArticleList(): React.JSX.Element {
       </div>
 
       <div className="list-foot" data-testid="list-count">
-        {inTrash ? `回收站：${sorted.length} 篇` : `${sorted.length} 篇`}
+        {inTrash ? t.list.trashCount(sorted.length) : t.list.count(sorted.length)}
       </div>
     </section>
   );

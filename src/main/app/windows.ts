@@ -11,8 +11,8 @@ import { app, BrowserWindow, Menu, screen, type MenuItemConstructorOptions, type
 import { realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { IPC_EVENT, type EventMap, type EventName } from '../../shared/api';
-import { APP_NAME } from '../../shared/brand';
 import { toErrorInfo, JournalPadError } from '../../shared/errors';
+import { t } from '../../shared/i18n';
 import type { FileSession, SessionEnv } from '../fileSession';
 import type { AppConfig } from './config';
 import { isAsking, showMessage } from './dialogs';
@@ -66,7 +66,7 @@ export function setQuitRequested(v: boolean): void {
 
 export function ctxFromSender(sender: WebContents): WindowCtx {
   const ctx = contexts.get(sender.id);
-  if (!ctx) throw new JournalPadError('INTERNAL', '找不到对应的窗口');
+  if (!ctx) throw new JournalPadError('INTERNAL', t().errors.noWindow);
   return ctx;
 }
 
@@ -117,8 +117,9 @@ export function sessionEnvFor(ctx: WindowCtx): SessionEnv {
       const now = Date.now();
       if (now - lastNotice < 60_000) return;
       lastNotice = now;
-      const what = where === 'backup' ? '自动备份没有成功' : '崩溃恢复数据没有写入成功';
-      sendEvent(ctx, 'notice', { level: 'warn', message: `${what}（${toErrorInfo(err).message}）。不影响正常保存。` });
+      const reason = toErrorInfo(err).message;
+      const n = t().notices;
+      sendEvent(ctx, 'notice', { level: 'warn', message: where === 'backup' ? n.backupFailed(reason) : n.journalFailed(reason) });
     },
   };
 }
@@ -131,7 +132,8 @@ export function refresh(ctx: WindowCtx): void {
   if (ctx.win.isDestroyed()) return;
   const s = ctx.session;
   const dirty = !!s && s.vault.isDirty;
-  ctx.win.setTitle(s ? `${dirty ? '● ' : ''}${s.name} — ${APP_NAME}` : APP_NAME);
+  const appName = t().app.name;
+  ctx.win.setTitle(s ? `${dirty ? '● ' : ''}${s.name} — ${appName}` : appName);
   if (process.platform === 'darwin') {
     ctx.win.setDocumentEdited(dirty);
     ctx.win.setRepresentedFilename(s ? s.path : '');
@@ -196,7 +198,7 @@ export function createWindow(init: { openPath?: string; createPath?: string; inf
     minWidth: 900,
     minHeight: 560,
     show: false,
-    title: APP_NAME,
+    title: t().app.name,
     backgroundColor: '#f4f3f0',
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -233,6 +235,8 @@ export function createWindow(init: { openPath?: string; createPath?: string; inf
   contexts.set(ctx.id, ctx);
 
   win.once('ready-to-show', () => win.show());
+  // 窗口标题由主进程管（文件名、未保存标记、当前语言的软件名，见 refresh）：页面自己的 <title> 不去覆盖它。
+  win.on('page-title-updated', (e) => e.preventDefault());
 
   // 这个窗口只显示应用自己的界面：不允许开新窗口，不允许跳转到别处。
   // 唯一放行的“跳转”是重新加载自己（界面出错后的“重新加载界面”按钮走的就是这条路）。
@@ -285,12 +289,12 @@ export function createWindow(init: { openPath?: string; createPath?: string; inf
     void ctx.session?.flushJournal().catch(() => undefined);
     if (details.reason === 'clean-exit' || win.isDestroyed()) return;
     void (async () => {
+      const d = t().mainDialogs;
       await showMessage(win, {
         type: 'error',
-        message: '界面进程意外退出了',
-        detail:
-          '你的内容没有丢：已经同步到主进程的修改都还在，并且已写入崩溃恢复数据。\n点击“重新加载”即可回到刚才的文件继续编辑。',
-        buttons: ['重新加载'],
+        message: d.rendererGone,
+        detail: d.rendererGoneDetail,
+        buttons: [d.reload],
       });
       if (!win.isDestroyed()) wc.reload();
     })();
@@ -298,11 +302,12 @@ export function createWindow(init: { openPath?: string; createPath?: string; inf
 
   win.on('unresponsive', () => {
     void (async () => {
+      const d = t().mainDialogs;
       const choice = await showMessage(win, {
         type: 'warning',
-        message: '界面暂时没有响应',
-        detail: '可以继续等待；也可以重新加载界面（已经同步的内容不会丢失）。',
-        buttons: ['继续等待', '重新加载'],
+        message: d.unresponsive,
+        detail: d.unresponsiveDetail,
+        buttons: [d.keepWaiting, d.reload],
         defaultId: 0,
         cancelId: 0,
       });
@@ -312,17 +317,18 @@ export function createWindow(init: { openPath?: string; createPath?: string; inf
 
   wc.on('context-menu', (_e, params) => {
     const items: MenuItemConstructorOptions[] = [];
+    const m = t().menu;
     if (params.isEditable) {
       items.push(
-        { label: '剪切', role: 'cut', enabled: params.editFlags.canCut },
-        { label: '复制', role: 'copy', enabled: params.editFlags.canCopy },
-        { label: '粘贴', role: 'paste', enabled: params.editFlags.canPaste },
-        { label: '粘贴为纯文本', role: 'pasteAndMatchStyle', enabled: params.editFlags.canPaste },
+        { label: m.cut, role: 'cut', enabled: params.editFlags.canCut },
+        { label: m.copy, role: 'copy', enabled: params.editFlags.canCopy },
+        { label: m.paste, role: 'paste', enabled: params.editFlags.canPaste },
+        { label: m.pastePlain, role: 'pasteAndMatchStyle', enabled: params.editFlags.canPaste },
         { type: 'separator' },
-        { label: '全选', role: 'selectAll' },
+        { label: m.selectAll, role: 'selectAll' },
       );
     } else if (params.selectionText.trim()) {
-      items.push({ label: '复制', role: 'copy' });
+      items.push({ label: m.copy, role: 'copy' });
     }
     if (items.length) Menu.buildFromTemplate(items).popup({ window: win });
   });
@@ -405,15 +411,13 @@ export async function saveWithPrompts(ctx: WindowCtx): Promise<boolean> {
       return true;
     } catch (err) {
       const info = toErrorInfo(err);
+      const m = t();
       if (!force && (info.code === 'EXTERNAL_CHANGE' || info.code === 'FILE_MISSING')) {
         const choice = await showMessage(ctx.win, {
           type: 'warning',
           message: info.message,
-          detail:
-            info.code === 'EXTERNAL_CHANGE'
-              ? '如果继续保存，磁盘上的那个版本会被当前窗口里的内容覆盖。\n拿不准的话，可以先取消，然后用“另存为”存到别处。'
-              : '如果继续保存，会在原来的位置重新创建这个文件。',
-          buttons: ['仍然保存', '取消'],
+          detail: info.code === 'EXTERNAL_CHANGE' ? m.mainDialogs.externalChangeDetail : m.mainDialogs.fileMissingDetail,
+          buttons: [m.mainDialogs.saveAnyway, m.common.cancel],
           defaultId: 1,
           cancelId: 1,
         });
@@ -426,9 +430,9 @@ export async function saveWithPrompts(ctx: WindowCtx): Promise<boolean> {
       if (info.code === 'INTERNAL') logError('save', err);
       await showMessage(ctx.win, {
         type: 'error',
-        message: '保存没有成功',
-        detail: `${info.message}\n\n磁盘上的文件没有被改动，你的修改也都还在这个窗口里。\n可以稍后再试，或者用“另存为”保存到其他位置。`,
-        buttons: ['好'],
+        message: m.mainDialogs.saveFailed,
+        detail: m.mainDialogs.saveFailedDetail(info.message),
+        buttons: [m.common.ok],
       });
       return false;
     }
@@ -458,28 +462,15 @@ export async function confirmCloseSession(ctx: WindowCtx): Promise<boolean> {
       // 界面里有内容始终没能交给主进程（例如单篇文章过大）：关掉就真的没了，先问清楚。
       // 界面迟迟不回话时也一样：不知道它手里还有没有东西，不能当作“都交过来了”悄悄关掉。
       focusWindow(ctx.win);
-      const go = await showMessage(
-        ctx.win,
-        flushed === 'timeout'
-          ? {
-              type: 'warning',
-              message: '界面没有及时回应',
-              detail:
-                '没能确认窗口里最新的修改是否都已经交到后台（界面可能正忙，也可能卡住了）。\n现在关闭的话，最后一小段输入可能不会被保存。\n可以先返回，稍等片刻再试。',
-              buttons: ['返回', '仍然关闭'],
-              defaultId: 0,
-              cancelId: 0,
-            }
-          : {
-              type: 'warning',
-              message: '有修改没能存进后台，关闭会丢掉它们',
-              detail:
-                '有文章的最新修改一直没能同步成功（界面上应该已经提示过）。\n现在关闭的话，这部分修改不会被保存，也无法恢复。\n建议先返回，把那篇文章的内容复制出来或删减之后再试。',
-              buttons: ['返回', '仍然关闭'],
-              defaultId: 0,
-              cancelId: 0,
-            },
-      );
+      const d = t().mainDialogs;
+      const go = await showMessage(ctx.win, {
+        type: 'warning',
+        message: flushed === 'timeout' ? d.noResponse : d.unsyncedClose,
+        detail: flushed === 'timeout' ? d.noResponseDetail : d.unsyncedCloseDetail,
+        buttons: [d.goBack, d.closeAnyway],
+        defaultId: 0,
+        cancelId: 0,
+      });
       if (go !== 1) return false;
       if (ctx.session !== s) return ctx.session === null;
       unsyncedAccepted = true;
@@ -487,11 +478,12 @@ export async function confirmCloseSession(ctx: WindowCtx): Promise<boolean> {
     if (s.recoveryInfo || !s.vault.isDirty) break;
 
     focusWindow(ctx.win);
+    const m = t();
     const choice = await showMessage(ctx.win, {
       type: 'warning',
-      message: `“${s.name}”有未保存的更改，要保存吗？`,
-      detail: '如果不保存，自上次保存以来的所有改动都会被丢弃，文件保持上次保存时的样子。',
-      buttons: ['保存', '不保存', '取消'],
+      message: m.mainDialogs.saveChanges(s.name),
+      detail: m.mainDialogs.saveChangesDetail,
+      buttons: [m.mainDialogs.save, m.mainDialogs.dontSave, m.common.cancel],
       defaultId: 0,
       cancelId: 2,
     });
@@ -626,9 +618,9 @@ export function requestOpen(path: string, own?: WindowCtx | null): void {
     // 不必等用户输完密码才告诉他（FileSession 里还有一道同样的检查兜底）。
     void showMessage(own && !own.win.isDestroyed() ? own.win : null, {
       type: 'info',
-      message: '这是自动备份文件夹里的文件',
-      detail: '备份会被定期清理，不能直接在这个文件夹里打开。\n请先把这个文件复制到别的文件夹，再打开复制出来的那一份。',
-      buttons: ['好'],
+      message: t().mainDialogs.backupFile,
+      detail: t().mainDialogs.backupFileDetail,
+      buttons: [t().common.ok],
     });
     return;
   }

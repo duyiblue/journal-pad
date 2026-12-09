@@ -2,6 +2,7 @@
 
 import type { Bridge, RendererApi } from '../../shared/api';
 import type { ErrorCode, ErrorInfo } from '../../shared/errors';
+import { t } from '../../shared/i18n';
 
 declare global {
   interface Window {
@@ -23,7 +24,7 @@ export function errorCode(err: unknown): ErrorCode | null {
 }
 
 export function errorMessage(err: unknown): string {
-  return err instanceof ApiError ? err.message : '发生了意料之外的错误';
+  return err instanceof ApiError ? err.message : t().errors.unexpected;
 }
 
 export const bridge: Bridge = window.journalPad;

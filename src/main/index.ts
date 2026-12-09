@@ -10,11 +10,13 @@ import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { FILE_EXTENSION } from '../shared/brand';
+import { setLang, t } from '../shared/i18n';
 import { AppConfig } from './app/config';
 import { enableTestHooks, showMessage } from './app/dialogs';
 import { registerIpc } from './app/ipc';
 import { flushLog, initLog, logError, logInfo, logWarn } from './app/log';
-import { buildMenu } from './app/menu';
+import { chromiumLocale, startupLanguage } from './app/language';
+import { applyLanguage, buildMenu } from './app/menu';
 import {
   allContexts,
   createWindow,
@@ -33,6 +35,11 @@ const devUrl = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined;
 
 // 把应用数据目录指到别处（测试时指到临时位置，避免碰到真实数据）。必须在 ready 之前设置。
 if (process.env.JOURNAL_PAD_USER_DATA) app.setPath('userData', resolve(process.env.JOURNAL_PAD_USER_DATA));
+
+// 本机配置（界面语言、偏好、最近打开的文件）。在 ready 之前就读：选定的界面语言要赶在 Chromium 启动之前
+// 交给它（--lang），日期、时间输入框这些 Chromium 自己画的控件才会用这种语言显示。
+const config = new AppConfig(join(app.getPath('userData'), 'config.json'));
+if (config.language) app.commandLine.appendSwitch('lang', chromiumLocale(config.language));
 if (testMode) {
   enableTestHooks();
   (globalThis as { __jpPermissions?: string[] }).__jpPermissions = [];
@@ -109,7 +116,7 @@ function start(): void {
   initLog(join(userData, 'logs'));
   logInfo('app.start', `v${app.getVersion()} ${process.platform}-${process.arch}${testMode ? ' test' : ''}`);
 
-  const config = new AppConfig(join(userData, 'config.json'));
+  setLang(startupLanguage(config));
   initWindows({
     config,
     testMode,
@@ -120,7 +127,12 @@ function start(): void {
       kdf: testKdf(),
     },
   });
-  registerIpc({ config, testMode, onRecentChanged: () => buildMenu(config) });
+  registerIpc({
+    config,
+    testMode,
+    onRecentChanged: () => buildMenu(config),
+    onLanguageChosen: (lang) => applyLanguage(config, lang),
+  });
   buildMenu(config);
   lockDownNetwork();
 
@@ -151,12 +163,12 @@ function onFatal(where: string, err: unknown): void {
   const now = Date.now();
   if (!started || now - lastCrashNotice < 60_000) return;
   lastCrashNotice = now;
+  const m = t();
   void showMessage(focusedCtx()?.win, {
     type: 'error',
-    message: '程序内部出现了一个错误',
-    detail:
-      '你的内容是安全的：未保存的修改已写入崩溃恢复数据。\n建议现在保存（⌘S / Ctrl+S），然后重新启动软件。',
-    buttons: ['好'],
+    message: m.mainDialogs.fatal,
+    detail: m.mainDialogs.fatalDetail,
+    buttons: [m.common.ok],
   });
 }
 process.on('uncaughtException', (err) => onFatal('main.uncaughtException', err));

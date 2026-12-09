@@ -14,6 +14,9 @@ import { searchVault } from '../../src/main/search';
 import { saveResultOf, stateOf } from '../../src/main/sessionView';
 import type { ConfirmOptions, EventMap, EventName } from '../../src/shared/api';
 import { toErrorInfo, JournalPadError } from '../../src/shared/errors';
+// 主进程那一侧的“当前语言”：这里静态导入的这一份和 FileSession / Vault 用的是同一份；
+// 界面那一侧的在 bootRenderer 里随界面模块一起重新加载，是另一份——正像真实应用里两个进程各有一份。
+import { setLang as setMainLang, type Lang } from '../../src/shared/i18n';
 import { docToText } from '../../src/shared/text';
 import { DEFAULT_PREFS, type BootState, type Change, type DocJson, type RecoveryInfo } from '../../src/shared/types';
 import { makeTempEnv, type TempEnv } from '../unit/helpers';
@@ -45,6 +48,8 @@ export class FakeMain {
   latencyMs = 1;
   /** 启动时要不要假装有待处理的恢复数据。 */
   recovery: RecoveryInfo | null = null;
+  /** 这台“电脑”上选定的界面语言（null：还没选过）。 */
+  language: Lang | null = 'zh';
 
   private readonly listeners = new Map<string, Set<(payload: unknown) => void>>();
   private inTail: Promise<void> = Promise.resolve();
@@ -61,6 +66,7 @@ export class FakeMain {
   ) {}
 
   static async create(): Promise<FakeMain> {
+    setMainLang('zh'); // 上一个测试可能把主进程换成了别的语言
     const env = await makeTempEnv();
     const session = await FileSession.create(env.file(), PW, env.env);
     return new FakeMain(session, env);
@@ -211,6 +217,8 @@ export class FakeMain {
     boot: (): BootState => ({
       platform: 'darwin',
       appVersion: 'test',
+      language: this.language,
+      systemLanguage: 'zh',
       prefs: { ...DEFAULT_PREFS },
       recentFiles: [],
       session: this.hasSession ? stateOf(this.session) : null,
@@ -221,6 +229,12 @@ export class FakeMain {
       testMode: true,
     }),
     setPrefs: (patch: object) => ({ ...DEFAULT_PREFS, ...patch }),
+    setLanguage: (lang: Lang) => {
+      // 照着 menu.ts 的 applyLanguage：记下来、主进程自己换过去、通知界面
+      this.language = lang;
+      setMainLang(lang);
+      this.emit('language', lang);
+    },
     removeRecent: () => [],
     reportError: (info: { source: string; name: string }) => {
       this.reported.push({ source: info.source, name: info.name });

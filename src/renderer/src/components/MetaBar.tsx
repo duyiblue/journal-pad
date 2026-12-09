@@ -9,15 +9,17 @@ import {
 } from '../../../shared/time';
 import type { ArticleMeta } from '../../../shared/types';
 import { createTag, patchArticle, promptNewCategory } from '../actions';
+import { useT } from '../i18n';
 import { useStore } from '../store';
 import { Popover } from './Popover';
 
 const NEW_CATEGORY = '__new__';
 
 function CategorySelect({ meta, disabled }: { meta: ArticleMeta; disabled: boolean }): React.JSX.Element {
+  const t = useT();
   const categories = useStore((s) => s.categories);
   return (
-    <label className="meta-pill" title="类别（每篇文章有且只有一个）">
+    <label className="meta-pill" title={t.meta.categoryTitle}>
       <Folder size={14} />
       <select
         value={meta.categoryId}
@@ -35,22 +37,23 @@ function CategorySelect({ meta, disabled }: { meta: ArticleMeta; disabled: boole
           </option>
         ))}
         <option disabled>──────</option>
-        <option value={NEW_CATEGORY}>新建类别…</option>
+        <option value={NEW_CATEGORY}>{t.meta.newCategory}</option>
       </select>
     </label>
   );
 }
 
 function TagPicker({ meta, disabled }: { meta: ArticleMeta; disabled: boolean }): React.JSX.Element {
+  const t = useT();
   const tags = useStore((s) => s.tags);
   const [filter, setFilter] = useState('');
-  const assigned = useMemo(() => tags.filter((t) => meta.tagIds.includes(t.id)), [tags, meta.tagIds]);
+  const assigned = useMemo(() => tags.filter((tag) => meta.tagIds.includes(tag.id)), [tags, meta.tagIds]);
   const needle = filter.trim();
-  const shown = needle ? tags.filter((t) => t.name.toLowerCase().includes(needle.toLowerCase())) : tags;
-  const exact = tags.find((t) => t.name.toLowerCase() === needle.toLowerCase());
+  const shown = needle ? tags.filter((tag) => tag.name.toLowerCase().includes(needle.toLowerCase())) : tags;
+  const exact = tags.find((tag) => tag.name.toLowerCase() === needle.toLowerCase());
 
   const toggle = (id: string): void => {
-    const next = meta.tagIds.includes(id) ? meta.tagIds.filter((t) => t !== id) : [...meta.tagIds, id];
+    const next = meta.tagIds.includes(id) ? meta.tagIds.filter((x) => x !== id) : [...meta.tagIds, id];
     void patchArticle(meta.id, { tagIds: next });
   };
 
@@ -68,12 +71,12 @@ function TagPicker({ meta, disabled }: { meta: ArticleMeta; disabled: boolean })
 
   return (
     <div className="meta-tags">
-      {assigned.map((t) => (
-        <span className="tag-chip" key={t.id} data-testid="meta-tag">
+      {assigned.map((tag) => (
+        <span className="tag-chip" key={tag.id} data-testid="meta-tag">
           <Hash size={12} />
-          {t.name}
+          {tag.name}
           {!disabled && (
-            <button onClick={() => toggle(t.id)} title="移除这个标签">
+            <button onClick={() => toggle(tag.id)} title={t.meta.removeTag}>
               <X size={12} />
             </button>
           )}
@@ -83,8 +86,8 @@ function TagPicker({ meta, disabled }: { meta: ArticleMeta; disabled: boolean })
         <Popover
           onOpen={() => setFilter('')}
           button={({ toggle: togglePop }) => (
-            <button className="meta-add" onClick={togglePop} data-testid="meta-add-tag" title="添加或移除标签">
-              <Plus size={13} /> 标签
+            <button className="meta-add" onClick={togglePop} data-testid="meta-add-tag" title={t.meta.editTags}>
+              <Plus size={13} /> {t.meta.tags}
             </button>
           )}
         >
@@ -101,7 +104,7 @@ function TagPicker({ meta, disabled }: { meta: ArticleMeta; disabled: boolean })
               >
                 <input
                   className="menu-filter"
-                  placeholder="查找或新建标签…"
+                  placeholder={t.meta.tagFilter}
                   value={filter}
                   autoFocus
                   maxLength={60}
@@ -110,21 +113,21 @@ function TagPicker({ meta, disabled }: { meta: ArticleMeta; disabled: boolean })
                 />
               </form>
               <div className="menu-scroll">
-                {shown.map((t) => {
-                  const on = meta.tagIds.includes(t.id);
+                {shown.map((tag) => {
+                  const on = meta.tagIds.includes(tag.id);
                   return (
-                    <button key={t.id} className={`menu-item check-item ${on ? 'on' : ''}`} onClick={() => toggle(t.id)}>
+                    <button key={tag.id} className={`menu-item check-item ${on ? 'on' : ''}`} onClick={() => toggle(tag.id)}>
                       <span className="check-box">{on && <Check size={13} />}</span>
-                      {t.name}
+                      {tag.name}
                     </button>
                   );
                 })}
                 {needle && !exact && (
                   <button className="menu-item create-item" onClick={() => void createAndAdd()} data-testid="tag-create">
-                    <Plus size={13} /> 新建标签“{needle}”
+                    <Plus size={13} /> {t.meta.createTag(needle)}
                   </button>
                 )}
-                {!needle && tags.length === 0 && <div className="menu-empty">还没有标签。输入名字后回车即可新建。</div>}
+                {!needle && tags.length === 0 && <div className="menu-empty">{t.meta.noTags}</div>}
               </div>
             </div>
           )}
@@ -135,6 +138,7 @@ function TagPicker({ meta, disabled }: { meta: ArticleMeta; disabled: boolean })
 }
 
 function InherentPicker({ meta, disabled }: { meta: ArticleMeta; disabled: boolean }): React.JSX.Element {
+  const t = useT();
   const [draft, setDraft] = useState('');
   const sameAsCreated = meta.inherent === toLocalStamp(meta.createdAt);
   const set = (stamp: string): void => {
@@ -155,7 +159,7 @@ function InherentPicker({ meta, disabled }: { meta: ArticleMeta; disabled: boole
           disabled={disabled}
           onClick={toggle}
           data-testid="meta-inherent"
-          title="固有时间：这篇文章写的是哪一天。默认等于创建时间，可以修改。"
+          title={t.meta.inherentTitle}
         >
           <CalendarDays size={14} />
           <span>
@@ -166,8 +170,8 @@ function InherentPicker({ meta, disabled }: { meta: ArticleMeta; disabled: boole
     >
       {(close) => (
         <div className="menu time-menu" data-testid="inherent-menu">
-          <div className="menu-title">固有时间</div>
-          <p className="menu-note">这篇文章写的是哪一天、哪一刻。它独立于实际的创建和修改时间，列表默认按它排序。</p>
+          <div className="menu-title">{t.meta.inherent}</div>
+          <p className="menu-note">{t.meta.inherentNote}</p>
           <input
             className="text-input"
             type="datetime-local"
@@ -189,7 +193,7 @@ function InherentPicker({ meta, disabled }: { meta: ArticleMeta; disabled: boole
                 setDraft(stampToInputValue(s));
               }}
             >
-              现在
+              {t.meta.now}
             </button>
             <button
               className="btn small"
@@ -199,7 +203,7 @@ function InherentPicker({ meta, disabled }: { meta: ArticleMeta; disabled: boole
                 setDraft(stampToInputValue(s));
               }}
             >
-              昨天
+              {t.meta.yesterday}
             </button>
             <button
               className="btn small"
@@ -209,7 +213,7 @@ function InherentPicker({ meta, disabled }: { meta: ArticleMeta; disabled: boole
                 setDraft(stampToInputValue(s));
               }}
             >
-              前天
+              {t.meta.dayBefore}
             </button>
             <button
               className="btn small"
@@ -221,13 +225,13 @@ function InherentPicker({ meta, disabled }: { meta: ArticleMeta; disabled: boole
                 setDraft(stampToInputValue(s));
               }}
             >
-              恢复为创建时间
+              {t.meta.resetToCreated}
             </button>
           </div>
-          <div className="menu-note">实际创建于 {formatStampCompact(toLocalStamp(meta.createdAt))}</div>
+          <div className="menu-note">{t.meta.createdAt(formatStampCompact(toLocalStamp(meta.createdAt)))}</div>
           <div className="menu-actions">
             <button className="btn small primary" onClick={close}>
-              完成
+              {t.common.done}
             </button>
           </div>
         </div>
