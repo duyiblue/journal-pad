@@ -1,195 +1,192 @@
-# 日本（Journal Pad）
+# Journal Pad (日本)
 
-<img src="build/icon.png" width="112" alt="应用图标：白底上一个黑线勾出的本子，封面中央一个红色圆点">
+English · [简体中文](docs/zh-CN/README.md)
 
-一个只在本机运行、全程加密、以“文章”为单位的写作与日记编辑器。可以把它理解成一个简化版的 Word，只是一个文件里装的不是一篇长文档，而是成千上万篇彼此独立、可以按时间和主题整理的文章。
+<img src="build/icon.png" width="112" alt="App icon: a notebook drawn in black outline on white, with a red dot in the middle of the cover">
 
-名字“日本”取自“日记本”，英文名 Journal Pad，文件扩展名 `.jp`——中英文、扩展名正好对得上。
+A writing and journaling editor that runs only on your own computer, encrypts everything, and is organized around **entries**. Think of it as a simplified Word, except that one file doesn’t hold one long document: it holds thousands of independent entries that you can organize by date and by topic.
 
-![主界面：左侧是类别、标签和固有时间，中间是文章列表，右侧是编辑区](docs/images/main.png)
+The Chinese name 日本 is taken from 日记本 (“diary”), the English name is Journal Pad, and the file extension is `.jp`, so the Chinese name, the English name and the extension all happen to line up.
 
-- **像 Word 一样写**：字体、字号、加粗、斜体、下划线、删除线、项目符号与编号列表、对齐；字数统计；撤销 / 重做覆盖包括格式修改在内的一切操作，且每篇文章各自保留完整的撤销历史。
-- **以文章为单位**：每篇文章有标题、**恰好一个类别**、任意多个**标签**。类别和标签都由你自己创建。
-- **三种时间**：创建时间、历次修改时间（自动记录），以及可以自己改的**固有时间**——“这篇写的是哪一天”。补写前几天的日记时，把固有时间改成那一天即可。列表默认按固有时间排序。
-- **检索**：在所有文章的标题和正文里做精确匹配；文内查找与替换；按类别、标签、固有时间筛选，条件可叠加。
-- **手动保存**：和 Word 一样，按 ⌘S / Ctrl+S 才写入文件。不保存就关闭，文件保持上次保存时的样子；关闭前会提示。
-- **不丢稿**：崩溃、断电、被强制退出后，再次打开文件会提示恢复未保存的内容。每次保存都会留下旧版本，可随时查看和恢复。保存是原子的，不会把文件写坏。
-- **每个文件单独加密**：新建文件时设置密码，之后可以修改（需要旧密码）。没有密码的人拿到文件，除了大致长度什么都看不出来。
-- **完全离线**：不联网、不更新、不上传、不统计。
-- **中文 / English 两种界面**：每台电脑第一次打开时选一次，之后记住；随时可以在菜单“视图 › 语言”里换。两种语言都装在软件里，不用另外下载。
+![Main window: categories, tags and entry dates on the left, the entry list in the middle, the editor on the right](docs/images/main.png)
+
+- **Write like in Word**: fonts, font sizes, bold, italic, underline, strikethrough, bulleted and numbered lists, alignment; word count; undo / redo covers every change, formatting included, and each entry keeps its own complete undo history.
+- **Organized by entries**: each entry has a title, **exactly one category** and any number of **tags**. You create the categories and tags yourself.
+- **Three kinds of time**: when an entry was created, every time it was modified (recorded automatically), and an **entry date** you can change yourself, meaning “which day this entry is about”. When catching up on a diary for past days, just set the entry date to that day. The list is sorted by entry date by default.
+- **Search**: exact matching across the titles and text of all entries; find and replace within an entry; filter by category, tag and entry date, with filters that combine.
+- **Manual saving**: like Word, nothing is written to the file until you press ⌘S / Ctrl+S. Close without saving and the file stays as it was when last saved; you are asked before closing.
+- **No lost work**: after a crash, a power cut or a force-quit, reopening the file offers to recover what you hadn’t saved. Every save keeps the previous version, which you can view and restore at any time. Saving is atomic and won’t corrupt the file.
+- **Each file encrypted separately**: you set a password when creating a file and can change it later (the old password is required). Without the password, nothing can be learned from the file except its approximate size.
+- **Completely offline**: no network access, no updates, no uploads, no analytics.
+- **Chinese / English interface**: chosen once per computer on first launch and remembered; switch at any time from View › Language. Both languages are built in, with nothing extra to download.
 
 ---
 
-## 快速开始
+## Quick start
 
-需要 Node.js 22.12 以上。第一次先安装依赖：
+Requires Node.js 22.12 or later. Install the dependencies first:
 
 ```bash
 npm install
 ```
 
-（如果项目目录里放着自带的 Node.js 工具链 `.toolchain/`——它不在仓库里——先执行 `source scripts/env.sh` 让当前终端用上它。）
+(If the project folder contains its own Node.js toolchain in `.toolchain/`, which isn’t part of the repository, run `source scripts/env.sh` first so the current terminal uses it.)
 
-然后：
+Then:
 
 ```bash
-npm run dev        # 开发模式运行（改代码即时生效）
-npm run build      # 编译到 out/
-npm start          # 运行编译后的版本
-npm run dist       # 打包成 dist/mac-arm64/日本.app
+npm run dev        # run in development mode (code changes apply immediately)
+npm run build      # compile to out/
+npm start          # run the compiled build
+npm run dist       # package as dist/mac-arm64/日本.app
 ```
 
-打包好的 `日本.app` 可以拖进“应用程序”文件夹，之后双击 `.jp` 文件就能直接打开。
+Drag the packaged `日本.app` (the app bundle carries the Chinese name) into Applications; after that, double-clicking a `.jp` file opens it directly.
 
-### 测试
+### Tests
 
 ```bash
-npm run typecheck  # 类型检查
-npm test           # 单元测试（存储、加密、模型、检索……）
-npm run test:renderer  # 界面逻辑测试：切换、同步、保存的各种时序，含随机交错（约 2 分钟）
-npm run test:e2e   # 端到端测试：启动真实应用逐项操作（约 4 分钟；会弹出窗口并拿走键盘焦点，期间别打字）
-npm run test:dist  # 打包成品的冒烟验证（先运行 npm run dist）
+npm run typecheck      # type checking
+npm test               # unit tests (storage, encryption, model, search…)
+npm run test:renderer  # interface-logic tests: timing of switching, syncing and saving, including randomized interleavings (about 2 minutes)
+npm run test:e2e       # end-to-end tests driving the real app (about 4 minutes; windows pop up and take keyboard focus, so don’t type meanwhile)
+npm run test:dist      # smoke test of the packaged app (run npm run dist first)
 ```
 
 ---
 
-## 使用说明
+## Using Journal Pad
 
-### 界面语言
+### Interface language
 
-在一台电脑上第一次打开时，先选界面语言：中文或 English。之后会记住这个选择（记在这台电脑的应用数据目录里，和文件无关：
-同一个 `.jp` 文件拿到英文界面的电脑上照样打开）。随时可以在菜单“视图 › 语言”或欢迎页底部换，换了立刻生效，
-写到一半也没关系。日期、时间输入框是系统控件，换了语言要重新打开软件才换成新语言的格式。
-类别、标签、标题是你自己写的内容，换语言不会改动它们。
+The first time you open the app on a computer, choose the interface language: Chinese or English. The choice is remembered. It is stored in this computer’s application data folder and has nothing to do with your files: the same `.jp` file opens just as well on a computer set to the other language. Change it at any time from View › Language or at the bottom of the welcome page; it takes effect immediately, even in the middle of writing. Date and time input fields are system controls, so they switch to the new language’s format the next time you open the app. Categories, tags and titles are your own content and are never changed by switching languages.
 
-### 文件、文章、类别、标签
+### Files, entries, categories and tags
 
-- 一个 `.jp` 文件就是一个“本子”。新建文件时选位置、设密码；之后每次打开都要输入密码。
-- 新文件里没有任何类别和标签。写第一篇文章时会请你先创建一个类别（比如“日记”）。
-- 每篇文章**必须且只能**属于一个类别；标签可以没有，也可以有多个。在标题下方那一栏里修改。
-- 左侧栏点类别、标签、年份/月份即可筛选；标签按住 ⌘ / Ctrl 可以多选，并可在“同时满足 / 任一满足”之间切换。筛选条件可以叠加，也可以和搜索叠加。
-- 删除的文章先进回收站，可以还原；在回收站里“永久删除”后（并保存），才真正消失。
+- A `.jp` file is one “notebook”. When creating a file you choose where it goes and set a password; you enter the password every time you open it.
+- A new file has no categories or tags. When you write the first entry, you’ll be asked to create a category first (for example “Diary”).
+- Every entry belongs to **exactly one** category; it can have no tags or several. Change them in the bar below the title.
+- Click a category, tag, year or month in the sidebar to filter. Hold ⌘ / Ctrl to select several tags, and toggle between “Match all” and “Match any”. Filters combine with each other and with search.
+- Deleted entries go to the Trash first and can be restored; they’re gone for good only after you choose “Delete Permanently” in the Trash (and save).
 
-### 固有时间
+### Entry date
 
-标题下方日历图标的那一格。默认等于创建时间；点开可以改成任意日期和时刻，也可以一键“昨天 / 前天 / 恢复为创建时间”。
-它不带时区——写的是 12 月 5 日，到哪里看都是 12 月 5 日。修改固有时间不算“修改文章”，不会产生修改记录。
+The field with the calendar icon below the title. It starts out as the creation time; click it to change it to any date and time, or use the one-click “Yesterday / 2 Days Ago / Reset to Creation Time”. It has no time zone: an entry dated December 5 shows December 5 wherever you open it. Changing the entry date doesn’t count as modifying the entry and leaves no modification record.
 
-### 保存、关闭、恢复
+### Saving, closing and recovery
 
-| 你做了什么 | 结果 |
+| What you do | What happens |
 | --- | --- |
-| 按 ⌘S / Ctrl+S | 所有修改写入文件；有内容变化的文章各留下一个旧版本 |
-| 有未保存修改时关窗口 / 关文件 / 退出 | 询问：保存 / 不保存 / 取消 |
-| 选“不保存” | 文件保持上次保存的样子，这次的修改全部丢弃 |
-| 刚按了保存就关窗口，而那次保存没有写成（磁盘满了、文件夹不可写……） | 窗口不会关，提示“保存没有成功”；修改都还在窗口里，可以再存一次或者“另存为” |
-| 文件 › 放弃未保存的修改 | 不关文件，直接回到上次保存的状态。如果这时正好有一次保存还没写完，会等它写完再放弃（那次保存没成功的话，什么都不放弃） |
-| 程序崩溃、断电、被强制结束 | 下次打开这个文件时提示“发现上次没有保存的内容”，可以恢复或放弃。最多丢失最后几秒的输入 |
-| 把内容改回了和上次保存一模一样 | “未保存”标记自动消失 |
-| 新建了一篇文章，但什么都还没写 | 不算修改；离开它（点开别的文章）时这篇空白文章自动消失。写过字（哪怕后来又全删了）、起过标题、改过类别 / 标签 / 日期的不算空白，会一直留着 |
+| Press ⌘S / Ctrl+S | All changes are written to the file; each entry whose content changed keeps its previous version |
+| Close the window / close the file / quit with unsaved changes | You’re asked: Save / Don’t Save / Cancel |
+| Choose “Don’t Save” | The file stays as it was when last saved; all of this session’s changes are discarded |
+| Close the window right after pressing Save, and that save fails (disk full, folder not writable…) | The window doesn’t close and you’re told the file couldn’t be saved; all changes are still in the window, so you can save again or use “Save As” |
+| File › Discard Unsaved Changes | Goes straight back to the last saved state without closing the file. If a save is still being written at that moment, it waits for that save to finish first (and if that save fails, nothing is discarded) |
+| The app crashes, the power goes out, or it’s force-quit | The next time you open the file, you’re told unsaved changes were found and can recover or discard them. At most the last few seconds of typing are lost |
+| Change the content back to exactly how it was at the last save | The “unsaved” marker disappears by itself |
+| Create a new entry but write nothing in it | Doesn’t count as a change; when you leave it (open another entry), the blank entry disappears by itself. An entry that has had any text (even if deleted later), a title, or a changed category / tag / date isn’t blank and stays |
 
-状态栏右侧随时显示是否有未保存的修改；窗口标题前的 ● 也是同一个意思。
+The right end of the status bar always shows whether there are unsaved changes; the ● before the window title means the same.
 
-极少数情况下（例如单篇文章大到超过了上限），某篇文章的最新修改交不到后台，也就存不进文件。这时状态栏会一直用红字提示、
-列表里那篇文章前面有个红点，保存和关闭之前也都会先问——内容还在窗口里，可以把它复制出来或者拆成几篇。
+In rare cases (for example, when a single entry grows beyond the size limit), the latest changes to an entry can’t be synced and so can’t be saved. The status bar then keeps showing a red warning, that entry gets a red dot in the list, and you’re asked before saving and before closing. The content is still in the window, so you can copy it out or split it into several entries.
 
-### 历史版本与修改记录
+### Version history
 
-状态栏上“修改 …”那一项，或菜单“文章 › 历史版本与修改记录”。可以看到这篇文章的创建时间、每一次修改的时间，以及仍保留着内容的旧版本；选中一个旧版本可以预览并“恢复到这个版本”。恢复是一步普通的修改：可以撤销（正文和标题一起回到恢复之前），也需要保存后才生效。
+Click the “Modified …” item in the status bar, or use the menu Entry › Version History. It shows when the entry was created, every time it was modified, and the earlier versions whose content is still kept; select one to preview it and choose “Restore This Version”. Restoring is an ordinary change: you can undo it (text and title go back together), and it only reaches the file once you save.
 
-为了不让文件无限变大，旧版本会自动稀疏：24 小时内的全部保留；30 天内每小时保留一个；更早的每天保留一个。修改**时间**的记录始终是完整的。
+To keep files from growing forever, old versions are thinned out automatically: all of them are kept for 24 hours, one per hour for 30 days, and one per day after that. The record of modification **times** is always complete.
 
-![历史版本：左边是每一次修改，右边预览选中的旧版本](docs/images/history.png)
+![Version history: every modification on the left, a preview of the selected earlier version on the right](docs/images/history.png)
 
-### 查找
+### Finding
 
-- 列表上方的搜索框（⌘⇧F / Ctrl+Shift+F）：在所有文章的标题和正文里做**精确匹配**——输入什么就找什么，不分词、不模糊。可选“区分大小写”和“全字匹配”（后者只对英文单词有意义）。点开结果会自动在文内高亮并定位。
-- ⌘F / Ctrl+F：在当前文章内查找；点左侧小箭头展开“替换 / 全部替换”。
+- The search box above the list (⌘⇧F / Ctrl+Shift+F) does an **exact match** across the titles and text of all entries: it finds exactly what you type, without word segmentation or fuzzy matching. Options: “Match case” and “Whole words” (the latter only matters for English words). Opening a result highlights the matches in the text and scrolls to them.
+- ⌘F / Ctrl+F: find within the current entry; click the small arrow on the left to show “Replace / Replace All”.
 
-![检索：列表里标出命中的文章和次数，点开后在文内高亮](docs/images/search.png)
+![Search: the list marks the matching entries and match counts; opening one highlights the matches in the text](docs/images/search.png)
 
-### 快捷键
+### Keyboard shortcuts
 
-| 操作 | macOS | Windows / Linux |
+| Action | macOS | Windows / Linux |
 | --- | --- | --- |
-| 保存 / 另存为 | ⌘S / ⇧⌘S（Ctrl+S 也可以） | Ctrl+S / Ctrl+Shift+S |
-| 撤销 / 重做 | ⌘Z / ⇧⌘Z（Ctrl+Z / Ctrl+Y 也可以） | Ctrl+Z / Ctrl+Y |
-| 加粗 / 斜体 / 下划线 | ⌘B / ⌘I / ⌘U | Ctrl+B / Ctrl+I / Ctrl+U |
-| 项目符号 / 编号列表 | ⇧⌘8 / ⇧⌘7 | Ctrl+Shift+8 / Ctrl+Shift+7 |
-| 列表缩进 / 取消缩进 | Tab / ⇧Tab | 同左 |
-| 新建文章 | ⌘N | Ctrl+N |
-| 文内查找 / 搜索所有文章 | ⌘F / ⇧⌘F | Ctrl+F / Ctrl+Shift+F |
-| 新建文件 / 打开文件 / 关闭文件 | ⇧⌘N / ⌘O / ⌘W | Ctrl+Shift+N / Ctrl+O / Ctrl+W |
-| 放大 / 缩小 / 实际大小 | ⌘= / ⌘- / ⌘0 | Ctrl+= / Ctrl+- / Ctrl+0 |
+| Save / Save As | ⌘S / ⇧⌘S (Ctrl+S also works) | Ctrl+S / Ctrl+Shift+S |
+| Undo / Redo | ⌘Z / ⇧⌘Z (Ctrl+Z / Ctrl+Y also work) | Ctrl+Z / Ctrl+Y |
+| Bold / Italic / Underline | ⌘B / ⌘I / ⌘U | Ctrl+B / Ctrl+I / Ctrl+U |
+| Bulleted / Numbered list | ⇧⌘8 / ⇧⌘7 | Ctrl+Shift+8 / Ctrl+Shift+7 |
+| Indent / Outdent in a list | Tab / ⇧Tab | Same |
+| New entry | ⌘N | Ctrl+N |
+| Find in entry / Search all entries | ⌘F / ⇧⌘F | Ctrl+F / Ctrl+Shift+F |
+| New file / Open file / Close file | ⇧⌘N / ⌘O / ⌘W | Ctrl+Shift+N / Ctrl+O / Ctrl+W |
+| Zoom in / Zoom out / Actual size | ⌘= / ⌘- / ⌘0 | Ctrl+= / Ctrl+- / Ctrl+0 |
 
-“关闭文件”会回到欢迎页（窗口保留）；已经在欢迎页时再按一次 ⌘W / Ctrl+W 才关掉窗口。
+“Close File” returns to the welcome page (the window stays open); press ⌘W / Ctrl+W again on the welcome page to close the window.
 
-在行首输入 `- ` 或 `1. ` 会自动开始列表。字体菜单底部可以设置正文的默认字体和字号（只是本机的显示偏好，不改动文章内容）。
+Typing `- ` or `1. ` at the start of a line starts a list. At the bottom of the font menu you can set the default font and size for body text (a display preference on this computer only; the content of entries isn’t changed).
 
-界面跟随系统的浅色 / 深色外观：
+The interface follows the system’s light / dark appearance:
 
-![深色外观](docs/images/dark.png)
+![Dark appearance](docs/images/dark.png)
 
 ---
 
-## 数据安全
+## Data security
 
-**加密。** 每个文件用自己的密码加密：密码经 scrypt（N=2¹⁸，约 256 MiB 内存、半秒）派生出密钥，全部内容——文章、标题、类别、标签、时间、文章数量——作为一个整体用 AES-256-GCM 加密并认证，文件长度填充到 64 KiB 的整数倍。任何改动或损坏在打开时都会被发现。算法全部来自 Node/Electron 内置的密码库，没有自己实现任何密码学算法。
+**Encryption.** Each file is encrypted with its own password. The password goes through scrypt (N = 2¹⁸, about 256 MiB of memory and half a second) to derive the key, and everything (entries, titles, categories, tags, times, the number of entries) is encrypted and authenticated as a single unit with AES-256-GCM, with the file padded to a multiple of 64 KiB. Any modification or damage is detected when the file is opened. All algorithms come from the cryptography library built into Node/Electron; no cryptographic algorithm is implemented by hand.
 
-**密码无法找回。** 没有后门、没有“忘记密码”。密码越长越好；软件要求至少 6 个字符，建议 12 个以上或用几个词组成的短句。
+**Passwords can’t be recovered.** There’s no back door and no “forgot password”. Longer passwords are better; the app requires at least 6 characters, and 12 or more, or a short phrase of several words, is recommended.
 
-**格式公开。** 文件格式完整写在 [docs/FILE_FORMAT.md](docs/FILE_FORMAT.md)。[tools/decrypt.py](tools/decrypt.py) 是一份独立的 Python 解密工具：即使这个软件将来不在了，只要记得密码，照样能把所有文字取出来。
+**Open format.** The file format is fully documented in [docs/FILE_FORMAT.md](docs/FILE_FORMAT.md). [tools/decrypt.py](tools/decrypt.py) is a standalone Python decryption tool: even if this app someday disappears, you can still get all your text out as long as you remember the password.
 
 ```bash
-python3 tools/decrypt.py 日记.jp --list          # 列出所有文章
-python3 tools/decrypt.py 日记.jp --text 导出目录   # 每篇导出为一个 .txt（未加密！）
+python3 tools/decrypt.py journal.jp --list            # list all entries
+python3 tools/decrypt.py journal.jp --text exported/  # export each entry as a .txt file (unencrypted!)
 ```
 
-**除了文件本身，电脑上还有什么。** 应用数据目录（macOS：`~/Library/Application Support/日本/`）里有：
+**What else is on your computer besides the file.** The application data folder (on macOS: `~/Library/Application Support/日本/`) contains:
 
-| 内容 | 是否加密 | 说明 |
+| Item | Encrypted? | Notes |
 | --- | --- | --- |
-| `recovery/` 崩溃恢复数据 | 是（同一密码） | 只在有未保存修改时存在；保存或选择不保存后即删除 |
-| `backups/` 自动备份 | 是（同一密码） | 每天第一次保存前留一份旧文件，保留最近 7 份；菜单“关于日本”里可以打开这个文件夹。修改密码时会被清除 |
-| `config.json` | 否 | 界面语言、最近打开的文件**路径**、界面偏好（字体、缩放、窗口大小）。不含任何文章内容 |
-| `logs/` | 否 | 出错时的诊断记录：只有时间、环节、错误类别和调用栈，不含任何文章内容、标题或路径 |
+| `recovery/` crash-recovery data | Yes (same password) | Exists only while there are unsaved changes; deleted after you save or choose not to save |
+| `backups/` automatic backups | Yes (same password) | Before the first save each day, the old file is kept; the latest 7 are kept. You can open this folder from About Journal Pad in the menu. Removed when you change the password |
+| `config.json` | No | Interface language, the **paths** of recently opened files, interface preferences (fonts, zoom, window size). No entry content |
+| `logs/` | No | Diagnostic records when something goes wrong: only time, component, error type and call stack; no entry content, titles or paths |
 
-恢复数据和自动备份都跟着“**某个位置上的某个文件**”走：
+Recovery data and automatic backups belong to “**a particular file at a particular location**”:
 
-- 把文件复制一份（或“另存为”），得到的是两个互不相干的文件，各有各的恢复数据和备份。
-- 文件移动或改名之后，没保存的内容照样能恢复；但旧位置下攒的自动备份不会跟过来（它们还留在备份文件夹里）。
-- 要用某一份备份：先把它**复制到别的文件夹**，再用当时的密码打开复制出来的那一份。软件不允许直接打开备份文件夹里的文件——它们会被定期清理。
-- 删除一个 `.jp` 文件，并不会连带删除它的自动备份。想彻底清掉，请到备份文件夹里手动删除。
+- Copying a file (or using “Save As”) gives you two unrelated files, each with its own recovery data and backups.
+- After a file is moved or renamed, unsaved changes can still be recovered, but automatic backups made at the old location don’t follow it (they stay in the backups folder).
+- To use a backup, first **copy it to another folder**, then open the copy with the password from that time. The app won’t open files directly inside the backups folder, because they’re cleaned up regularly.
+- Deleting a `.jp` file doesn’t delete its automatic backups. To remove them completely, delete them by hand in the backups folder.
 
-**离线。** 软件不发起任何网络连接：Chromium 的后台联网全部关闭，域名解析被整体屏蔽，页面的内容安全策略禁止一切连接。测试里会实际验证这一点。
+**Offline.** The app never makes a network connection: all of Chromium’s background networking is turned off, host name resolution is blocked entirely, and the page’s Content Security Policy forbids any connection. The tests actually verify this.
 
-有一点需要知道：macOS 会往每个应用的“编辑”菜单里自动加上几项**系统自己的**功能（Writing Tools、AutoFill、听写、表情与符号）。它们不属于这个软件，软件本身仍然不联网；但如果你在系统里开启了 Apple 智能，使用 Writing Tools 处理选中的文字时，这些文字是交给系统去处理的（按 Apple 的说明，部分请求会经过它的服务器）。不想让日记内容离开这台电脑，就不要用这一项，或者在“系统设置 › Apple 智能与 Siri”里把它关掉。右键菜单里没有这几项。
+One thing to be aware of: macOS automatically adds a few of **its own** features to every app’s Edit menu (Writing Tools, AutoFill, Dictation, Emoji & Symbols). They aren’t part of this app, and the app itself still never goes online; but if Apple Intelligence is turned on, using Writing Tools on selected text hands that text to the system (according to Apple, some requests go through its servers). If you don’t want diary content to leave this computer, don’t use that item, or turn it off in System Settings › Apple Intelligence & Siri. These items aren’t in the right-click menu.
 
-**防不了什么。** 已经控制了你电脑的恶意软件（键盘记录、读内存）；系统的休眠镜像 / 交换文件；过于简单的密码；以及磁盘损坏——自动备份和原文件通常在同一块硬盘上，**请自己定期把 `.jp` 文件复制到别处**（它是加密的，放哪里都安全）。
+**What it can’t protect against.** Malware that already controls your computer (key loggers, memory readers); the system’s hibernation image and swap files; passwords that are too simple; and disk failure. Automatic backups usually sit on the same drive as the original file, so **copy your `.jp` files somewhere else regularly** (they’re encrypted, so they’re safe anywhere).
 
 ---
 
-## 项目结构
+## Project structure
 
 ```
-src/shared/     两个进程共用的类型与纯函数（文本统计、检索、固有时间）
-src/main/       主进程：加密存储、文档模型、窗口与菜单、IPC
-src/preload/    页面与主进程之间的窄桥
-src/renderer/   界面：编辑器、侧边栏、文章列表、对话框
-tests/          单元测试、界面逻辑测试、端到端测试
-tools/          decrypt.py（独立解密）、make_icon.py（图标）
-docs/           FILE_FORMAT.md（文件格式）、ARCHITECTURE.md（内部结构与设计理由）
+src/shared/     types and pure functions shared by both processes (text statistics, search, entry dates, interface strings)
+src/main/       main process: encrypted storage, document model, windows and menus, IPC
+src/preload/    the narrow bridge between the page and the main process
+src/renderer/   interface: editor, sidebar, entry list, dialogs
+tests/          unit tests, interface-logic tests, end-to-end tests
+tools/          decrypt.py (standalone decryption), make_icon.py (icon)
+docs/           FILE_FORMAT.md (file format), ARCHITECTURE.md (internals and design rationale); zh-CN/ has the Chinese version of this README
 ```
 
-想改代码，先读 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+To change the code, start with [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-## 目前没有做的
+## Not done yet
 
-- 表格、图片、多媒体（文档模型和文件格式都留了扩展余地）。
-- 文字颜色、标题样式、页眉页脚、分页、打印。
-- 从 Word 文档批量导入；导出为 Word / PDF（目前可以直接从 Word 复制粘贴进来，常见格式会保留；也可以用 `tools/decrypt.py` 导出纯文本）。
-- 多台电脑同时编辑同一个文件。
+- Tables, images, multimedia (both the document model and the file format leave room for them).
+- Text color, heading styles, headers and footers, pagination, printing.
+- Bulk import from Word documents; export to Word / PDF (for now you can copy and paste from Word directly, and common formatting is kept; you can also export plain text with `tools/decrypt.py`).
+- Editing the same file on several computers at the same time.
 
-## 许可
+## License
 
-MIT。使用的开源组件：Electron、ProseMirror / TipTap、React、zustand、lucide 图标。
+MIT. Open-source components used: Electron, ProseMirror / TipTap, React, zustand, lucide icons.

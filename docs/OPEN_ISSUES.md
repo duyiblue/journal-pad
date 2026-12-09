@@ -1,128 +1,128 @@
-# 已知的限制与没有验证过的事
+# Known limitations and things not yet verified
 
-更新于 2026-12-09。
+Updated 2026-12-09.
 
-2026-12-08 那一轮代码审查（“编辑器 ↔ 主进程同步、切换文章、关闭流程”）记在这里的 16 个问题**已经全部修复**，
-之后又做过两轮独立审查（2026-12-09，存档在本地的 `.review-repros/round3`、`round4`，没有放进仓库），找到的问题也都修了；每一条都有自动化测试守着。
-（以上审查时软件还叫“文匣”；同日改名为“日本”，从零开始，不兼容改名前的文件。）
-存档里的复现测试，有些断言的是修复之前的错误行为，有些假设已经过时（下面“三”里有说明），仅供对照。
-下面第一节是修了什么、测试在哪里；第二节起是现在仍然成立的限制。
+The 16 issues recorded here from the 2026-12-08 code review (“editor ↔ main-process syncing, switching entries, the close flow”) **have all been fixed**.
+Two more independent reviews followed (2026-12-09, archived locally in `.review-repros/round3` and `round4`, not in the repository), and the issues they found were fixed as well; each one is guarded by automated tests.
+(At the time of those reviews the app was still called “文匣”; it was renamed 日本 that same day and started from scratch, with no compatibility with files from before the rename.)
+Some of the archived reproduction tests assert the buggy behavior from before the fixes, and some rest on assumptions that are now outdated (explained in section 3 below); they’re for reference only.
+Section 1 below lists what was fixed and where the tests are; sections 2 and 3 cover the limitations that still apply.
 
-## 一、已经修复的（备查）
+## 1. Fixed (for the record)
 
-| 当时的问题 | 现在的行为 | 测试 |
+| The problem at the time | Behavior now | Tests |
 | --- | --- | --- |
-| 历史版本对话框开着还能切换文章，“恢复”会写进另一篇 | 对话框是真正的模态（背景 `inert`，焦点圈在对话框里）；恢复前核对屏幕上正是那一篇 | `guards.e2e.ts`、`history-find.test.ts` |
-| 对话框不拦键盘，字会打进后面的文章 | 同上 | `guards.e2e.ts` |
-| “恢复”对话框会被别的对话框顶掉，留下一个锁死的工作区 | 有待恢复的内容时它一直在 | `guards.e2e.ts` |
-| 切换文章的瞬间敲进空白草稿的字随草稿一起被清掉 | 是不是空白草稿由主进程判断，清理前等同步完成 | `switching.test.ts`、随机交错 |
-| 甲 → 乙 → 甲快速来回，中途敲的字丢失 | 要去的就是屏幕上这一篇时不重建编辑器 | `switching.test.ts`、随机交错 |
-| 同步失败之后按保存仍显示“已保存”，切走再回来内容被悄悄换掉 | 状态栏一直标着；保存先问；关闭先警告；内容留在编辑器里并继续重试 | `saving.test.ts`、`guards.e2e.ts` |
-| 只读的文章（回收站、降级只读）仍会被菜单命令和快捷键修改 | 所有会改正文的命令都检查是否可编辑 | `readonly.test.ts`、`guards.e2e.ts` |
-| 只改了日期或标签的新文章，离开时被当成空草稿删除 | 动过任何一项元数据就不再是空白草稿 | `vault.test.ts`、`switching.test.ts` |
-| “替换”在新文字也匹配查找词时原地打转 | 替换后从新文字之后继续找 | `history-find.test.ts`、`guards.e2e.ts` |
-| 关掉查找条后回到查过的文章，高亮又冒出来 | 暂存的编辑状态不带查找高亮 | 同上 |
-| 查找条开着时再按 ⌘F，查找词被清空 | 只把焦点放回查找框 | 同上 |
-| 永久删除一篇文章会清掉其他所有文章的撤销历史 | 只丢掉这一篇的 | `switching.test.ts` |
-| macOS 上 Ctrl+N / Ctrl+F 被当成“新建文章”“查找” | macOS 上只认 ⌘ | `guards.e2e.ts` |
-| 输入法选词期间的回车、Esc、方向键被当成快捷操作 | 所有按键处理先判断是否在组词 | `guards.e2e.ts` |
-| 标题框的撤销和别处共用一个栈 | 每个输入框有自己的撤销历史；换文章时清空 | `guards.e2e.ts` |
-| 重命名类别到一半按 Esc，名字仍被保存 | Esc 是真的放弃 | `guards.e2e.ts` |
-| 新建文章后立刻输入的标题被丢弃 | 见下面第二节第 1 条 | `switching.test.ts` |
+| With the version history dialog open you could still switch entries, and “restore” would write into a different entry | Dialogs are truly modal (background `inert`, focus trapped in the dialog); before restoring, the entry on screen is checked to be the right one | `guards.e2e.ts`, `history-find.test.ts` |
+| Dialogs didn’t block the keyboard, so typing went into the entry behind them | Same as above | `guards.e2e.ts` |
+| The recovery dialog could be pushed aside by other dialogs, leaving a locked workspace | While there is content to recover, it stays up | `guards.e2e.ts` |
+| Text typed into a blank draft at the instant of switching entries was wiped out along with the draft | The main process decides whether it’s a blank draft, and cleanup waits for syncing to finish | `switching.test.ts`, randomized interleaving |
+| In a quick A → B → A round trip, text typed in between was lost | When the target is already the entry on screen, the editor isn’t rebuilt | `switching.test.ts`, randomized interleaving |
+| After a sync failure, pressing Save still showed “Saved”, and switching away and back silently replaced the content | The status bar keeps flagging it; saving asks first; closing warns first; the content stays in the editor and keeps retrying | `saving.test.ts`, `guards.e2e.ts` |
+| Read-only entries (Trash, degraded read-only) could still be changed by menu commands and shortcuts | Every command that changes the text checks whether editing is allowed | `readonly.test.ts`, `guards.e2e.ts` |
+| A new entry with only its date or tags changed was deleted as a blank draft when you left it | Touching any piece of metadata makes it no longer a blank draft | `vault.test.ts`, `switching.test.ts` |
+| “Replace” looped in place when the new text also matched the search term | After replacing, the search continues after the new text | `history-find.test.ts`, `guards.e2e.ts` |
+| After closing the find bar, returning to a searched entry brought the highlights back | The stashed editing state doesn’t keep find highlights | Same as above |
+| Pressing ⌘F again with the find bar open cleared the search term | It only moves focus back to the find box | Same as above |
+| Permanently deleting one entry cleared the undo history of every other entry | Only that entry’s history is dropped | `switching.test.ts` |
+| On macOS, Ctrl+N / Ctrl+F were treated as “New Entry” / “Find” | On macOS only ⌘ counts | `guards.e2e.ts` |
+| Enter, Esc and the arrow keys during IME candidate selection were treated as shortcuts | Every key handler first checks whether composition is in progress | `guards.e2e.ts` |
+| The title field shared one undo stack with everything else | Every input has its own undo history, cleared when switching entries | `guards.e2e.ts` |
+| Pressing Esc halfway through renaming a category still saved the name | Esc really cancels | `guards.e2e.ts` |
+| A title typed right after creating a new entry was dropped | See item 1 in section 2 below | `switching.test.ts` |
 
-同一批里顺带修掉的（来自那次审查里“只读代码发现”的几条）：出错页上的“重新加载”按钮被拦截、
-“是否保存”还开着时按退出留下的隐患、一次打开两个文件时第二个把第一个的密码框顶掉、
-界面进程可以自己指定路径去新建或打开文件、保存结果只涵盖部分文章。
+Also fixed in the same batch (a few items that review found by reading the code): the “Reload” button on the error page being blocked;
+a latent problem when quitting while “save changes?” was still open; when opening two files at once, the second pushing aside the first one’s password dialog;
+the interface process being able to choose its own paths for creating or opening files; save results covering only some of the entries.
 
-2026-12-09 的审查和随机交错测试又找到并修掉的：
+Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
 
-| 当时的问题 | 现在的行为 | 测试 |
+| The problem at the time | Behavior now | Tests |
 | --- | --- | --- |
-| 保存还在写盘时选了“放弃未保存的修改”：文件里是新内容，内存里却回到旧内容并标成“有改动”；再按一次保存，刚存进去的内容被旧内容盖掉 | “放弃修改”和保存排同一条队，等这次保存写完再放弃；那次保存没成功就什么都不放弃 | `fileSession.test.ts`、`save-race.test.ts` |
-| “放弃修改”等主进程回话的那段时间里，把文章从列表点回屏幕，取到的是还原之前的内容；之后敲一个字，放弃掉的内容又回到主进程 | 确认之后整个页面锁住（显示“正在放弃未保存的修改…”），做完再从主进程重新取内容 | `save-race.test.ts`、`guards.e2e.ts` |
-| 恢复历史版本之后撤销：正文回来了，标题还是旧版本的（原来的标题若没保存过，就找不回来了） | 标题跟着那一步撤销 / 重做走 | `history-find.test.ts` |
-| 新文章写了一段又全删掉，切到别的文章再回来：文章和撤销历史都没了 | 有过内容或标题的文章不再是“空白草稿” | `vault.test.ts`、`vault-model.test.ts`、`switching.test.ts` |
-| 同步失败的文章不在屏幕上时，状态栏显示“已保存”，列表里也没有标记 | 状态栏和列表一直标着；点状态栏回到那一篇 | `saving.test.ts`、`guards.e2e.ts` |
-| 删除一篇空白新文章的同一瞬间打的字，随文章一起消失 | 按下删除的那一刻起这篇文章就冻结 | `switching.test.ts`、随机交错 |
-| 文章被永久删除之后才回来的同步结果，让之后每次保存、关闭都多一次“没能存进后台”的警告 | 迟到的结果不作数 | `saving.test.ts`、随机交错 |
-| 按下“新建文章”之后、新文章出现之前敲的字落进原来那一篇 | 见第二节第 1 条 | `guards.e2e.ts` |
-| “是否保存”的询问框不是被用户点掉的（返回值不是任何一个按钮）时，被当成了“不保存” | 一律当作取消；只有明确点了“保存”才写文件、点了“不保存”才丢弃 | `guards.e2e.ts` |
-| 保存还在写盘时又按了一次保存，随后“放弃修改”：两次保存之间写的内容被悄悄丢掉 | “放弃修改”先等界面发起的保存全部有结果 | `save-race.test.ts`（界面逻辑） |
-| “放弃修改”因为保存失败被拒绝，提示“没有放弃任何修改”，可只在窗口里的内容和撤销历史已经没了 | 保存没成就原样解锁，屏幕不动 | 同上 |
-| 刚点了“还原”，紧接着“清空回收站”：还原的那篇被永久删除 | 永久删除只删此刻确实在回收站里的 | `vault.test.ts`、`switching.test.ts` |
-| 保存写到一半时关闭并选“不保存”，那次保存又失败：按过保存的内容哪里都找不回 | 关闭前先等保存有结果再问；万一仍排在失败的保存后面，恢复日志留着 | `save-race.test.ts`（单元）、`guards.e2e.ts` |
-| 一次同步被拒收之后，主进程里的标题被换回早先的旧标题 | 重试时交的是现在的标题 | `saving.test.ts`、随机交错 |
-| “放弃修改”之后一两秒内崩溃，下次打开提示恢复那些已经放弃的修改 | 放弃之后当场删掉恢复日志 | `fileSession.test.ts` |
-| 按了“移到回收站”，删除完成前点了另一篇：最后停在相邻的一篇 | 停在点的那一篇 | `switching.test.ts` |
-| 恢复了“正文一样、只有标题不同”的版本之后，撤销别的操作会把标题带回去 | 标题的更换作为撤销历史里的一步记下来，不再靠比对正文去认 | `history-find.test.ts`、`history.e2e.ts` |
-| 文章被清出回收站之后，它的“历史版本”对话框还“开着”：看不见，却挡住整个页面 | 对话框指着的文章 / 类别没了，对话框跟着关 | `switching.test.ts` |
-| 询问框开着时，菜单里的命令（和快捷键）仍会在它背后执行 | 这期间菜单命令不执行 | `guards.e2e.ts` |
-| 关窗口时界面还没把最后的修改交过来（2.5 秒没回话），被当成“都交过来了” | 先问“界面没有及时回应”（返回 / 仍然关闭） | `guards.e2e.ts` |
-| 保存还在写盘时关窗口：趁“正在保存”问一句“要保存吗”；那次保存要是没写成，“保存没有成功”和“要保存吗”谁先弹出来说不准 | 等保存有了结果：写成了直接关；没写成这次关闭作罢，只报“保存没有成功” | `guards.e2e.ts` |
-| 界面发起的询问框（放弃修改、永久删除……）开着时按了退出：在它背后再叠一个“要保存吗” | 这次关闭 / 退出作罢 | `guards.e2e.ts` |
-| 在标题框里打开“历史版本”并恢复之后，按撤销没有反应（焦点回到了标题框，撤销的是标题框自己的输入） | 恢复之后光标放进正文 | `history.e2e.ts`、成品实机走查 |
-| “清空回收站”确认框开着时又有文章进了回收站：连它一起清掉（确认框上写的篇数不包括它） | 只清提问时列出来的那几篇 | `switching.test.ts` |
-| 新建文章没有建成（主进程报错）时，焦点哪儿也不在：接着打的字没有反应 | 焦点回到原来那篇的正文 | `guards.e2e.ts` |
-| （隐患，现有的询问框都没有踩到）界面发起的询问如果没指明“取消”按钮，被系统收走时会被算成点了第一个按钮 | 类型上要求必须指明；主进程兜底按最后一个按钮算 | `guards.e2e.ts` |
+| Choosing “Discard Unsaved Changes” while a save was still being written: the file had the new content, but memory went back to the old content marked “changed”; pressing Save again overwrote what had just been saved with the old content | Discarding waits in the same queue as saving, until the save has been written; if that save fails, nothing is discarded | `fileSession.test.ts`, `save-race.test.ts` |
+| While a discard was waiting for the main process, clicking the entry in the list brought back the content from before the revert; one more keystroke sent the discarded content back to the main process | After confirming, the whole page is locked (showing “Discarding unsaved changes…”), and the content is fetched again from the main process when it’s done | `save-race.test.ts`, `guards.e2e.ts` |
+| Undo after restoring a version: the text came back but the title stayed from the old version (if the original title had never been saved, it was lost) | The title follows that undo / redo step | `history-find.test.ts` |
+| Write a passage in a new entry, delete it all, switch to another entry and back: the entry and its undo history were gone | An entry that has had content or a title is no longer a “blank draft” | `vault.test.ts`, `vault-model.test.ts`, `switching.test.ts` |
+| When an entry with a sync failure wasn’t on screen, the status bar showed “Saved” and the list had no marker | The status bar and the list keep flagging it; clicking the status bar returns to that entry | `saving.test.ts`, `guards.e2e.ts` |
+| Text typed at the very instant of deleting a blank new entry disappeared along with the entry | The entry is frozen from the moment Delete is pressed | `switching.test.ts`, randomized interleaving |
+| Sync results arriving after an entry had been permanently deleted caused an extra “couldn’t be synced” warning on every later save and close | Late results are ignored | `saving.test.ts`, randomized interleaving |
+| Text typed after pressing “New Entry” but before the new entry appeared went into the previous entry | See item 1 in section 2 | `guards.e2e.ts` |
+| When the “save changes?” prompt was dismissed other than by the user (the return value matched no button), it was treated as “Don’t Save” | Always treated as Cancel; the file is written only on an explicit “Save”, and changes are discarded only on an explicit “Don’t Save” | `guards.e2e.ts` |
+| Pressing Save again while a save was being written, then “Discard Unsaved Changes”: what was written between the two saves was silently lost | Discarding first waits for every save started by the interface to finish | `save-race.test.ts` (interface logic) |
+| When a discard was refused because a save had failed (“Nothing was discarded”), the window-only content and the undo history were gone anyway | If the save fails, unlock as is; the screen is untouched | Same as above |
+| Clicking “Restore” and then immediately “Empty Trash”: the restored entry was permanently deleted | Permanent deletion removes only entries actually in the Trash at that moment | `vault.test.ts`, `switching.test.ts` |
+| Closing with “Don’t Save” while a save was half written, and that save then failing: what the user had pressed Save for couldn’t be found anywhere | Closing waits for the save’s result before asking; if it still ends up queued behind a failed save, the recovery journal is kept | `save-race.test.ts` (unit), `guards.e2e.ts` |
+| After one sync was rejected, the title in the main process was reverted to an earlier one | Retries send the current title | `saving.test.ts`, randomized interleaving |
+| A crash within a second or two after a discard offered, on the next launch, to recover the discarded changes | The recovery journal is deleted on the spot after discarding | `fileSession.test.ts` |
+| Pressing “Move to Trash” and clicking another entry before the deletion finished: you ended up on the neighboring entry | You stay on the entry you clicked | `switching.test.ts` |
+| After restoring a version with the same text but a different title, undoing some other operation brought that title back | The title change is recorded as a step in the undo history, instead of being identified by comparing the text | `history-find.test.ts`, `history.e2e.ts` |
+| After an entry was purged from the Trash, its version history dialog stayed “open”: invisible, but blocking the whole page | When the entry / category a dialog points at is gone, the dialog closes | `switching.test.ts` |
+| With a prompt open, menu commands (and their shortcuts) still ran behind it | Menu commands don’t run during that time | `guards.e2e.ts` |
+| When closing a window before the interface had handed over its last changes (no reply within 2.5 seconds), it was treated as “everything handed over” | First ask “The interface didn’t respond in time” (Go Back / Close Anyway) | `guards.e2e.ts` |
+| Closing a window while a save was still being written: “save changes?” was asked during “Saving…”; if that save then failed, it was unpredictable whether “The file couldn’t be saved” or “save changes?” appeared first | Wait for the save’s result: if it succeeded, close directly; if not, this close is abandoned and only “The file couldn’t be saved” is reported | `guards.e2e.ts` |
+| Pressing Quit while an interface prompt (discard changes, delete permanently…) was open stacked a “save changes?” behind it | This close / quit is abandoned | `guards.e2e.ts` |
+| After opening Version History from the title field and restoring, undo did nothing (focus went back to the title field, so undo applied to the field’s own typing) | After restoring, the cursor goes into the body | `history.e2e.ts`, hands-on walkthrough of the packaged app |
+| A new entry entering the Trash while the “Empty Trash” confirmation was open got purged too (the count in the confirmation didn’t include it) | Only the entries listed when asking are purged | `switching.test.ts` |
+| When creating a new entry failed (the main process reported an error), focus was nowhere, so typing had no effect | Focus returns to the body of the previous entry | `guards.e2e.ts` |
+| (Latent; no existing prompt triggered it) An interface prompt that didn’t specify a “Cancel” button would count as clicking the first button when taken away by the system | The type requires specifying it; the main process falls back to the last button | `guards.e2e.ts` |
 
-## 二、设计上的取舍（不是缺陷，但值得知道）
+## 2. Design trade-offs (not bugs, but worth knowing)
 
-1. **切换文章要等主进程把内容送回来**，通常只有几毫秒，主进程正忙（例如正在保存一个很大的文件）时会长一些。
-   这期间屏幕上仍完整地是原来那一篇。规则是：屏幕上是哪一篇，输入就算哪一篇的（看得见，不会丢，也不会进到一篇没显示出来的文章里）。
-   唯一的例外是“新建文章”：按下之后敲的字是想写进新文章的，所以这一小会儿焦点先从原来那篇上拿走——
-   敲早了的那几个字不被接受，而不是落进原来那篇。没有做“把按键攒起来、等新文章出来再放进去”：
-   输入法组词没法这样攒，做一半比不做更糟。
-2. **按下“删除”之后，这篇文章立刻冻结**，直到删除完成；这一瞬间再敲的字不被接受（不会落进一篇正在消失的文章里）。
-   “放弃未保存的修改”更进一步：确认之后整个页面锁住，主进程还原完再重新显示。平时这只是一瞬间；
-   如果正好有保存还没写完，要等它写完（屏幕中间会显示“正在放弃未保存的修改…”）。
-   保存要是没成功，“放弃修改”就不执行，并提示“没有放弃任何修改：刚才的保存没有成功”——
-   哪怕随后在保存的询问框里选了“仍然保存”并且存上了，也需要再点一次“放弃未保存的修改”。
-   “保存途中又按了一次保存”的那一轮也算在内：它会把按下“放弃”之前写的东西都存进去，这时就没有什么可放弃的了
-   （提示“修改都已经存进文件了”）。宁可这样，也不能把按过保存的内容丢掉。
-3. **询问框开着的时候菜单不响应。** 例如“要保存吗？”还没回答时，菜单里的命令和它们的快捷键都不执行
-   （询问框本身的按钮、系统的复制粘贴不受影响）；这时关窗口、退出也不会进行——先回答眼前这个询问框。回答之后一切照常。
-   同理，按了保存紧接着关窗口，而那次保存没有写成：窗口不会关，只提示“保存没有成功”，需要再关一次。
-4. **恢复一个和现在一模一样的历史版本，什么都不会发生**，也不占一步撤销。
-5. **写过字的新文章不会自动消失。** 只有“从来没写过东西、没起过标题、没动过类别 / 标签 / 日期”的新文章才算空白草稿、
-   离开时自动清掉。写了又全删掉的会留下来（一篇空文章），不要了需要自己删除。这是有意的：它带着撤销历史，
-   用户可能只是想重写。
-6. **历史版本的稀疏依据系统时钟。** 时钟被调乱时可能多删或少删旧版本（历次修改时间的记录不受影响）。决定暂不处理。
-7. **“编辑”菜单里有几项是 macOS 自己加的**（Writing Tools、AutoFill、Start Dictation、Emoji & Symbols）。
-   它们是系统功能：本软件自己不发任何网络请求，但系统开启了 Apple 智能时，Writing Tools 会把选中的文字交给系统处理
-   （可能经过 Apple 的服务器）。听写、表情这两项有公开的开关可以隐藏（`NSDisabledDictationMenuItem`、
-   `NSDisabledCharacterPaletteMenuItem`）；Writing Tools 和 AutoFill 没有找到可靠的办法从菜单栏里去掉
-   （Electron 只管得了右键菜单，而本软件的右键菜单里本来就没有它们）。目前的处理是在 README 里说明。
-8. **换界面语言时，有几样东西不跟着变，或者要等。** 换语言立刻生效，但：已经显示着的提示条、已经弹出来的系统询问框
-   还是原来的语言（提示条几秒后自己消失，询问框关掉再弹就是新语言）；日期、时间输入框是 Chromium 的控件，按启动时的语言显示
-   （启动参数 `--lang`），要重新打开软件才换；macOS 自己往菜单里加的项（上面第 7 条那几项、“服务”）和系统的打开 / 保存面板，
-   按 macOS 的系统语言显示；菜单栏最左边的软件名始终是“日本”（那是应用包的名字，访达、程序坞里也是它）。
-   这些都可以做，但要动应用包的本地化资源或系统偏好设置（`AppleLanguages`），暂时没有做。
+1. **Switching entries waits for the main process to send the content back**, usually just a few milliseconds, longer when the main process is busy (for example, while saving a very large file).
+   During that time the screen still shows the whole previous entry. The rule is: input belongs to whichever entry is on screen (it’s visible, never lost, and never goes into an entry that isn’t displayed).
+   The only exception is “New Entry”: keystrokes after pressing it are meant for the new entry, so for that short moment focus is taken away from the previous entry,
+   and those few early keystrokes are not accepted rather than landing in the previous entry. There’s no “buffer the keystrokes and replay them once the new entry appears”:
+   IME composition can’t be buffered like that, and doing it halfway would be worse than not doing it.
+2. **After pressing “Delete”, the entry is frozen immediately** until the deletion finishes; keystrokes at that instant aren’t accepted (they won’t land in an entry that is disappearing).
+   “Discard Unsaved Changes” goes further: after confirming, the whole page is locked until the main process has reverted, and then it’s shown again. Usually this takes an instant;
+   if a save happens to be still being written, it waits for it to finish (the middle of the screen shows “Discarding unsaved changes…”).
+   If that save fails, the discard isn’t carried out and you’re told “Nothing was discarded: the last save didn’t succeed”;
+   even if you then choose “Save Anyway” in the save prompt and it succeeds, you need to click “Discard Unsaved Changes” again.
+   The extra round from “pressing Save again during a save” counts too: it saves everything written before “Discard” was pressed, so there’s nothing left to discard
+   (you’re told that all changes are already saved in the file). Better that than losing content the user pressed Save for.
+3. **Menus don’t respond while a prompt is open.** For example, while “save changes?” is unanswered, menu commands and their shortcuts don’t run
+   (the prompt’s own buttons and the system’s copy and paste are unaffected); closing the window or quitting doesn’t proceed either: answer the prompt in front of you first. Afterwards everything works as usual.
+   Likewise, if you press Save and immediately close the window, and that save fails, the window doesn’t close: you’re only told “The file couldn’t be saved”, and you need to close it again.
+4. **Restoring a version identical to the current one does nothing**, and takes no undo step.
+5. **New entries with text in them don’t disappear by themselves.** Only a new entry that has “never had any text, never had a title, and never had its category / tags / date changed” is a blank draft
+   and is removed when you leave it. One whose text was written and then deleted stays (as an empty entry); delete it yourself if you don’t want it. This is deliberate: it carries undo history,
+   and the user may just want to rewrite it.
+6. **Thinning of old versions depends on the system clock.** If the clock is wrong, old versions may be thinned too much or too little (the record of modification times isn’t affected). Decided not to address this for now.
+7. **A few items in the Edit menu are added by macOS itself** (Writing Tools, AutoFill, Start Dictation, Emoji & Symbols).
+   They are system features: this app makes no network requests itself, but when Apple Intelligence is enabled, Writing Tools hands the selected text to the system
+   (possibly through Apple’s servers). Dictation and Emoji have public switches to hide them (`NSDisabledDictationMenuItem`,
+   `NSDisabledCharacterPaletteMenuItem`); no reliable way has been found to remove Writing Tools and AutoFill from the menu bar
+   (Electron only controls the right-click menu, and this app’s right-click menu doesn’t contain them anyway). For now this is explained in the README.
+8. **When switching the interface language, a few things don’t follow, or follow later.** Switching takes effect immediately, but toasts already showing and system prompts already open
+   stay in the old language (toasts disappear within seconds, and a prompt shown again comes up in the new language); date and time inputs are Chromium controls, shown in the language at startup
+   (the `--lang` switch), so they change after reopening the app; the items macOS adds to menus on its own (those in item 7 above, and “Services”) and the system Open / Save panels
+   follow the macOS system language; and the app name at the far left of the menu bar is always “日本” (the app bundle’s name, which is also what Finder and the Dock show).
+   All of these could be done, but would mean touching the bundle’s localization resources or the system preferences (`AppleLanguages`); not done yet.
 
-## 三、没有验证过的事
+## 3. Not yet verified
 
-- **真实键盘在前台按下的系统快捷键**（⌘S、⌘Z、⌘W、⌘Q……）没有用自动化直接驱动过。
-  验证方式是：端到端测试经由调试接口发按键、后台触发原生菜单项，以及在打包后的应用里手动走查。
-- **只在 macOS（arm64）上构建和测试过。** Windows、Linux 的打包配置没有运行过；
-  代码里与平台有关的分支（快捷键、菜单、关闭最后一个窗口时的行为）在那两个平台上只是按文档写的。
-- 项目自带的随机交错测试（`tests/renderer/fuzz.test.ts`）覆盖的操作是：打字、改标题、切换、新建、删除、还原、改固有时间、
-  撤销 / 重做、保存（写盘有快有慢），以及（chaos 节奏）同步被拒收、保存失败、放弃修改、永久删除、清空回收站、恢复历史版本、查找替换。
-  类别 / 标签的增删改、另存为、改密码、关闭文件不在里面（它们各有专门的测试）。
-  审查时写的扩展版把这些也加了进去，还包括界面重新加载、崩溃后凭恢复日志恢复、原生确认框开着时做别的事、写盘失败，
-  存档在 `.review-repros/round3/` 和 `round4/`（`t10-fuzz-extended.test.ts`，说明见同目录的 `fuzzlib.ts`；
-  它们不是日常测试的一部分，里面写死了本机路径，所以只留在开发用的电脑上、没有放进仓库）：
-  `R4_SEEDS=120 R4_STEPS=100 npx vitest run --config .review-repros/round4/vitest.config.mts t10`。
-  注意两点：round3 那份直接调用界面逻辑、不理会页面是否锁住，会做出真实界面上做不到的事（例如页面锁住期间调整类别顺序），
-  这类情况下它报出的“界面报了错”不是缺陷；两份存档里各有几条单独的用例（round3 的 t01、t03、t04、t05 和 t11，
-  round4 的 t07）假设的是修复之前、或者与最终做法不同的行为（比如“恢复一个一模一样的版本也算一步撤销”，
-  又比如 t11 的模型按旧规则认为“写过又删空的新文章仍是空白草稿”），现在“失败”是预期之中的。
-  round3 的扩展版还不认识后来才有的两句如实提示（“没有放弃任何修改：刚才的保存没有成功”“没有删除：这篇文章已经不在回收站里了”），会把它们报成“界面报了错”。
-- **真实的系统询问框开着时的行为**只在成品上手动走查过两种情况（“放弃未保存的修改”的询问框开着时）：
-  去点菜单里的“新建文章”——没有执行（列表、标题、正文都没变）；选“退出”——询问框被系统收走（按“取消”处理，
-  什么都没放弃），退出也作罢，再按一次退出才照常询问“要保存吗”。
-  前一种分不清是系统挡下的还是程序自己那层挡下的——自动化测试里询问框是模拟的，测到的是程序自己那一层
-  （见上面第二节第 3 条）。系统本来就挡住的话，这层防护只是多余，没有坏处。
-- **英文界面的措辞**是开发时写的，还没有请以英语为母语的人从头到尾读过。
-  Windows、Linux 上“视图 › 语言”菜单的位置和标签同样只是按代码推断，没有在那两个系统上看过。
-- **端到端测试会弹出窗口并拿走键盘焦点。** 跑的时候如果正好在别的地方打字，按键会落进测试窗口，
-  让某一条测试莫名其妙地失败（遇到过一次：新建文件的“确认密码”框里多出一个字母）。这种失败重跑就过；
-  跑端到端测试和 `test:dist` 的那几分钟里最好不要碰键盘。
+- **System shortcuts pressed on a real keyboard with the app in front** (⌘S, ⌘Z, ⌘W, ⌘Q…) have never been driven directly by automation.
+  They’re verified by sending keystrokes through the debugging interface in end-to-end tests, triggering native menu items in the background, and hands-on walkthroughs of the packaged app.
+- **Built and tested only on macOS (arm64).** The Windows and Linux packaging configurations have never been run;
+  the platform-specific branches in the code (shortcuts, menus, behavior when the last window closes) are written for those two platforms only from the documentation.
+- The project’s own randomized interleaving test (`tests/renderer/fuzz.test.ts`) covers: typing, title changes, switching, creating, deleting, restoring, changing the entry date,
+  undo / redo, saving (with fast and slow writes), and, in the chaos rhythm, rejected syncs, failed saves, discards, permanent deletion, emptying the Trash, restoring versions, and find and replace.
+  Adding / deleting / renaming categories and tags, Save As, changing the password and closing the file aren’t included (each has dedicated tests).
+  The extended versions written during the reviews add those too, plus reloading the interface, recovering from the journal after a crash, doing other things while a native confirmation is open, and failed writes;
+  they’re archived in `.review-repros/round3/` and `round4/` (`t10-fuzz-extended.test.ts`; see `fuzzlib.ts` in the same folder).
+  They aren’t part of the regular tests and contain hard-coded local paths, so they stay only on the development machine and aren’t in the repository:
+  `R4_SEEDS=120 R4_STEPS=100 npx vitest run --config .review-repros/round4/vitest.config.mts t10`.
+  Two things to note. The round3 version calls the interface logic directly and ignores whether the page is locked, so it does things the real interface can’t (such as reordering categories while the page is locked),
+  and an “the interface reported an error” from it in such cases isn’t a bug. And both archives contain a few individual cases (round3’s t01, t03, t04, t05 and t11,
+  round4’s t07) that assume behavior from before the fixes, or different from the final approach (for example “restoring an identical version also counts as an undo step”,
+  or t11’s model following the old rule that “a new entry that was written in and then emptied is still a blank draft”), so their “failures” are now expected.
+  The round3 extended version also doesn’t know the two truthful messages added later (“Nothing was discarded: the last save didn’t succeed” and “Not deleted: this entry is no longer in the Trash”), and reports them as “the interface reported an error”.
+- **Behavior with a real system prompt open** has been checked by hand on the packaged app in only two cases (with the “Discard Unsaved Changes” prompt open):
+  clicking “New Entry” in the menu did nothing (the list, title and text didn’t change); choosing “Quit” made the system take the prompt away (treated as “Cancel”,
+  nothing discarded), the quit was abandoned too, and quitting again asked “save changes?” as usual.
+  In the first case it’s unclear whether the system or the app’s own layer blocked it: in the automated tests prompts are simulated, so what’s tested is the app’s own layer
+  (see item 3 in section 2 above). If the system blocks it anyway, this layer of protection is merely redundant and does no harm.
+- **The English interface wording** was written during development and hasn’t yet been read through by a native English speaker.
+  The position and label of the View › Language menu on Windows and Linux are likewise only inferred from the code and haven’t been seen on those systems.
+- **End-to-end tests pop up windows and take keyboard focus.** If you happen to be typing elsewhere while they run, keystrokes land in the test window
+  and make some test fail for no apparent reason (this happened once: an extra letter in the “confirm password” field when creating a file). Such failures pass on a rerun;
+  it’s best not to touch the keyboard during the few minutes of the end-to-end tests and `test:dist`.

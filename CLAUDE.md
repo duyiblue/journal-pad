@@ -1,68 +1,74 @@
-# 日本（Journal Pad）
+# Journal Pad (日本)
 
-本地、加密、以“文章”为单位的桌面写作/日记编辑器。Electron + TypeScript + TipTap（ProseMirror）+ React。
-界面有中文、英文两套（见下面“界面语言”）；注释、文档、测试名都用中文；和用户交流也用中文。
+A local, encrypted desktop editor for writing and journaling, organized around entries (“文章” in the Chinese interface). Electron + TypeScript + TipTap (ProseMirror) + React.
 
-名字：中文“日本”（取自“日记本”），英文 Journal Pad，文件扩展名 `.jp`。代码里只从 `src/shared/brand.ts` 取名字和扩展名；
-写不进代码的几处（`package.json`、`electron-builder.yml`、`index.html`）由 `tests/unit/naming.test.ts` 核对。
+Languages:
+- The interface has Chinese and English versions (see “Interface language” below).
+- Talk to the user in Chinese. Code comments and test names are written in Chinese.
+- **Developer documentation is English only**: this file, `docs/ARCHITECTURE.md`, `docs/FILE_FORMAT.md`, `docs/OPEN_ISSUES.md`. There is a single copy of each, so a code change updates one document, not two.
+- **Only user-facing documentation also has a Chinese version**: the README (`README.md` and `docs/zh-CN/README.md`). When the README changes, change both.
+- The README’s screenshots come from `tests/e2e/tour.e2e.ts`: the English-interface run (`test-shots/tour-en-*`) goes to `docs/images/`, the Chinese run (`test-shots/tour-*`) to `docs/zh-CN/images/`.
 
-先读 `docs/ARCHITECTURE.md`（设计与理由）和 `docs/FILE_FORMAT.md`（磁盘格式）。
+Names: Chinese “日本” (taken from “日记本”, diary), English Journal Pad, file extension `.jp`. Code takes the names and the extension only from `src/shared/brand.ts`;
+the few places that can’t (`package.json`, `electron-builder.yml`, `index.html`) are checked by `tests/unit/naming.test.ts`.
 
-## 环境
+Read `docs/ARCHITECTURE.md` (design and rationale) and `docs/FILE_FORMAT.md` (on-disk format) first.
 
-这台机器没有全局的 Node；工具链在 `.toolchain/`（未纳入版本管理）。每个 shell 先执行：
+## Environment
+
+This machine has no global Node; the toolchain lives in `.toolchain/` (not under version control). In every shell, run this first:
 
 ```bash
 source scripts/env.sh
 ```
 
-## 常用命令
+## Common commands
 
 ```bash
-npm run typecheck   # 四个 tsconfig：node / web / e2e / rtest
-npm test            # vitest 单元测试（约 2 秒）
-npm run test:renderer  # 界面逻辑对着“假主进程”的测试，含随机交错测试（约 2 分钟）
-npm run test:e2e    # 构建 + Playwright 驱动真实应用（约 4 分钟，会弹出窗口）
+npm run typecheck   # four tsconfigs: node / web / e2e / rtest
+npm test            # vitest unit tests (about 2 seconds)
+npm run test:renderer  # interface logic against a “fake main process”, including randomized interleaving tests (about 2 minutes)
+npm run test:e2e    # build + Playwright driving the real app (about 4 minutes; windows pop up)
 npm run build       # electron-vite → out/
-npm run dist        # 打包到 dist/mac-arm64/日本.app
-npm run test:dist   # 对打包后的成品做冒烟验证（先 dist；约 15 秒，会弹出窗口）
+npm run dist        # package to dist/mac-arm64/日本.app
+npm run test:dist   # smoke test of the packaged app (run dist first; about 15 seconds; windows pop up)
 ```
 
-端到端测试跑的是 `out/` 里的构建产物：改了 `src/` 之后要先 `npm run build`（`test:e2e` 脚本已包含）。
+End-to-end tests run the build in `out/`: after changing `src/`, run `npm run build` first (the `test:e2e` script already does).
 
-## 必须守住的不变式
+## Invariants that must hold
 
-- **文章内容的真身在主进程**（`src/main/vault.ts` 的 saved / working 两份状态）。界面只是视图；编辑器里看到的必须等于主进程里的内容（最多滞后一次同步）。
-- **列表里高亮的、标题框里的、编辑器里的，任何时刻都是同一篇**（`store.currentId === controller.articleId`）。切换文章只走 `actions.selectArticle`；内容还在路上时屏幕完整地停在原来那篇。同步失败的内容不能悄悄丢，也不能在它没交出去时报“已保存”。
-- **只读的文章谁也改不了**（回收站、降级只读）：会改正文的命令都要过 `EditorController` 的 `canEdit`。
-- **会让屏幕上的内容作废的操作，做完之前不能留着能打字、能切换的界面**：删除冻结那一篇（`removing`）；
-  “放弃未保存的修改”锁住整个页面（`store.busy`），先等进行中的保存有结果（没存成就什么都不放弃），
-  在主进程里也和保存排同一条队（`FileSession.revert()`）。
-- **确认框问的是提问那一刻的局面**：询问框开着时菜单命令不执行、关闭 / 退出作罢（`dialogs.ts` 的 `isAsking`）；
-  确认之后要动的对象按当时的样子重新核对（永久删除只删此刻还在回收站里的：`Vault.purgeTrashed`）。
-- **只要有修改还没交到主进程，界面就不能显示“已保存”**，不管那篇文章在不在屏幕上（`derive.ts` 的 `saveStatus`）。
-- **对话框是模态的**，背景 `inert`；对某篇文章动手之前先核对屏幕上正是它。这几条界面规矩见 `docs/ARCHITECTURE.md` 第 6 节。
-- **只有用户按保存才写 `.jp` 文件**。未保存的改动只进恢复日志（应用数据目录，加密）。不保存就关闭 = 文件保持上次保存的样子。
-- **写文件永远走 `writeFileAtomic`**，并且先 `prepareSave()`、落盘成功后才 `commit()`。
-- **磁盘上不能出现任何明文内容**：文件、恢复日志、备份都加密；`config.json` 和日志里不能有标题、正文、标签名、密码。日志只记错误类别和调用栈，不记 `error.message`。
-- **不联网**：不要引入会发请求的依赖或功能；渲染进程保持沙箱 + CSP。
-- 改磁盘格式要同步改 `docs/FILE_FORMAT.md` 和 `tools/decrypt.py`（`tests/unit/interop.test.ts` 会用它交叉验证）；旧版软件读了会丢信息的改动必须提高版本号。
-- 密码学只用 Node 内置 `crypto`，不自己实现算法，不加原生模块。
+- **The real content of an entry lives in the main process** (the saved / working states in `src/main/vault.ts`). The interface is only a view; what the editor shows must equal the content in the main process (lagging by at most one sync).
+- **The entry highlighted in the list, the one in the title field and the one in the editor are the same entry at every moment** (`store.currentId === controller.articleId`). Switching entries goes only through `actions.selectArticle`; while content is on its way, the screen stays entirely on the previous entry. Content whose sync failed must never be silently lost, nor reported as “Saved” before it has been handed over.
+- **Nobody can change a read-only entry** (Trash, degraded read-only): every command that changes the text must go through `canEdit` in `EditorController`.
+- **Operations that invalidate what’s on screen must not leave an interface that can be typed into or switched until they finish**: deleting freezes that entry (`removing`);
+  “Discard Unsaved Changes” locks the whole page (`store.busy`) and first waits for in-progress saves to have a result (if they didn’t succeed, nothing is discarded);
+  in the main process it also waits in the same queue as saving (`FileSession.revert()`).
+- **A confirmation asks about the situation at the moment of asking**: while a prompt is open, menu commands don’t run and close / quit are abandoned (`isAsking` in `dialogs.ts`);
+  after confirming, the objects to act on are checked again as they are now (permanent deletion removes only entries still in the Trash at that moment: `Vault.purgeTrashed`).
+- **As long as any change hasn’t reached the main process, the interface must not show “Saved”**, whether or not that entry is on screen (`saveStatus` in `derive.ts`).
+- **Dialogs are modal**, with the background `inert`; before acting on an entry, check that it’s exactly the one on screen. These interface rules are in section 6 of `docs/ARCHITECTURE.md`.
+- **Only the user pressing Save writes the `.jp` file**. Unsaved changes go only into the recovery journal (application data folder, encrypted). Closing without saving = the file stays as it was when last saved.
+- **Files are always written through `writeFileAtomic`**, calling `prepareSave()` first and `commit()` only after the write succeeds.
+- **No plaintext content on disk, ever**: files, recovery journals and backups are all encrypted; `config.json` and the logs must not contain titles, text, tag names or passwords. Logs record only the error type and call stack, never `error.message`.
+- **No network**: don’t add dependencies or features that make requests; the renderer stays sandboxed with its CSP.
+- Changing the disk format means updating `docs/FILE_FORMAT.md` and `tools/decrypt.py` together (`tests/unit/interop.test.ts` cross-checks against it); a change that would make older versions lose information when reading a file must bump the version number.
+- Cryptography uses only Node’s built-in `crypto`: no hand-written algorithms, no native modules.
 
-## 界面语言
+## Interface language
 
-- **界面上的每一句话都写在 `src/shared/i18n/` 里，中文（`zh.ts`，底本）和英文（`en.ts`）两套都要写**；类型要求两边逐项对应，
-  `tests/unit/i18n.test.ts` 还会扫一遍 `src`，不许有漏在文案表外面的中文。设计见 `docs/ARCHITECTURE.md` 第 7 节。
-- 组件里用 `useT()`（`memo` 过的组件也要自己调用），别处用 `t()`。状态里存“是哪一句”（例如 `busy: 'reverting'`），不存文字。
-- 用户写的东西（标题、类别、标签名）不翻译；文件名、标题这类内容不要拼进带 `**`、`[[ ]]` 标记的文案。
-- 选定的语言是本机设置（`config.json` 的 `language`），不进 `.jp` 文件；换语言只走主进程的 `applyLanguage`。
+- **Every piece of interface text lives in `src/shared/i18n/`, written in both Chinese (`zh.ts`, the master copy) and English (`en.ts`)**; the types require the two to match item for item,
+  and `tests/unit/i18n.test.ts` also scans `src` and fails on any Chinese left outside the string catalogs. Design in section 7 of `docs/ARCHITECTURE.md`.
+- Components use `useT()` (memoized components must call it themselves too); everything else uses `t()`. State stores “which string” (e.g. `busy: 'reverting'`), not the text.
+- User-written things (titles, category and tag names) are never translated; don’t splice file names, titles and the like into strings that use `**` or `[[ ]]` markup.
+- The chosen language is a per-computer setting (`language` in `config.json`), not stored in `.jp` files; changing the language goes only through the main process’s `applyLanguage`.
 
-## 测试约定
+## Testing conventions
 
-- 存储/模型层的改动必须有单元测试；用户可见的流程必须有端到端测试。
-- 界面逻辑里和“先后顺序”有关的改动（切换文章、同步、保存、删除）必须在 `tests/renderer/` 里有测试：那里可以把主进程的某次回复卡住再放行（`tests/renderer/harness.ts`），也可以把“写文件”这一步扣住或弄失败（`tests/renderer/save-race.test.ts`）。改完再多跑一些随机交错：`FUZZ_SEEDS=200 npm run test:renderer -- fuzz`；失败的种子用 `FUZZ_ONLY=<种子>` 重放。
-- 改了 `Vault`（尤其是“有改动”标记、空白草稿、保存 / 放弃 / 恢复日志）之后多跑一些模型测试：`VAULT_SEEDS=4000 VAULT_STEPS=200 npx vitest run tests/unit/vault-model.test.ts`；失败的种子用 `VAULT_ONLY=<种子>` 重放。
-- 端到端测试的 `launch()` 默认这台“电脑”已经选好了中文（预先写一份 `config.json`），现有测试都按中文界面写；
-  要测第一次打开时的语言选择页用 `launch({ language: null })`，要直接从英文界面开始用 `launch({ language: 'en' })`。
-- 测试模式（`JOURNAL_PAD_TEST=1`）下原生对话框不弹出，而是从 `globalThis.__journalPadTest` 的队列取答案；队列为空时等同于“取消”（`holdMessages(true)` 之后改为一直等到有答案，用来模拟“对话框还开着”）。见 `tests/e2e/helpers.ts`。
-- 源码里不要写不可见字符或 `\uXXXX` 形式的特殊字符，用 `String.fromCharCode(0x…)`。
+- Changes to the storage/model layer must have unit tests; user-visible flows must have end-to-end tests.
+- Changes in the interface logic that depend on ordering (switching entries, syncing, saving, deleting) must have tests in `tests/renderer/`: there you can hold back a particular reply from the main process and release it later (`tests/renderer/harness.ts`), or hold back or fail the “write the file” step (`tests/renderer/save-race.test.ts`). Afterwards, run extra randomized interleavings: `FUZZ_SEEDS=200 npm run test:renderer -- fuzz`; replay a failing seed with `FUZZ_ONLY=<seed>`.
+- After changing `Vault` (especially the “changed” markers, blank drafts, save / discard / recovery journal), run extra model tests: `VAULT_SEEDS=4000 VAULT_STEPS=200 npx vitest run tests/unit/vault-model.test.ts`; replay a failing seed with `VAULT_ONLY=<seed>`.
+- `launch()` in the end-to-end tests assumes by default that this “computer” has already chosen Chinese (it writes a `config.json` beforehand), and the existing tests are written against the Chinese interface;
+  to test the language picker on a first launch use `launch({ language: null })`, and to start straight in the English interface use `launch({ language: 'en' })`.
+- In test mode (`JOURNAL_PAD_TEST=1`) native dialogs don’t appear; instead they take their answers from a queue in `globalThis.__journalPadTest`, and an empty queue means “Cancel” (after `holdMessages(true)` it waits until an answer arrives instead, to simulate “the dialog is still open”). See `tests/e2e/helpers.ts`.
+- Don’t write invisible characters, or special characters in `\uXXXX` form, in source code; use `String.fromCharCode(0x…)`.

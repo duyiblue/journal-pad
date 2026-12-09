@@ -1,302 +1,312 @@
-# 日本（Journal Pad）的内部结构
+# Journal Pad (日本): internals
 
-这份文档写给以后要改代码的人（包括未来的自己）。它解释“为什么这样设计”，细节请看代码里的注释。
+This document is for whoever changes the code next (including my future self). It explains *why* things are designed the way they are; for the details, see the comments in the code.
 
-## 1. 技术选型
+## 1. Technology choices
 
-| 层 | 选择 | 原因 |
+| Layer | Choice | Why |
 | --- | --- | --- |
-| 桌面外壳 | Electron | 跨平台；Chromium 对中文输入法和富文本编辑的支持最成熟；可以用 Playwright 驱动真实应用做端到端测试 |
-| 富文本编辑 | TipTap 3（基于 ProseMirror） | 文档是一棵有 schema 的树，撤销/重做覆盖所有修改（含格式）；以后加表格、图片有现成扩展 |
-| 界面 | React + zustand + 手写 CSS | 依赖少，状态简单 |
-| 加密 | Node 内置 `crypto`（scrypt、AES-256-GCM、HMAC-SHA-256） | 不自己实现任何密码学算法，不引入原生模块 |
-| 构建 / 测试 | electron-vite、vitest、Playwright、electron-builder | |
+| Desktop shell | Electron | Cross-platform; Chromium has the most mature support for Chinese input methods and rich-text editing; Playwright can drive the real app for end-to-end tests |
+| Rich-text editing | TipTap 3 (built on ProseMirror) | The document is a tree with a schema, and undo/redo covers every change (formatting included); ready-made extensions exist for adding tables and images later |
+| Interface | React + zustand + hand-written CSS | Few dependencies, simple state |
+| Encryption | Node’s built-in `crypto` (scrypt, AES-256-GCM, HMAC-SHA-256) | No cryptographic algorithm implemented by hand, no native modules |
+| Build / test | electron-vite, vitest, Playwright, electron-builder | |
 
-运行时**没有任何第三方原生模块**，主进程除 Electron 外只用 Node 内置模块。
+At runtime there are **no third-party native modules at all**; besides Electron, the main process uses only Node’s built-in modules.
 
-## 2. 进程与职责
-
-```
-┌─────────────────────────── 主进程（Node） ───────────────────────────┐
-│  FileSession  路径 + 密钥 + 磁盘读写（保存 / 恢复日志 / 备份）            │
-│     └─ Vault  内存里的全部文章：saved（磁盘上那版）+ working（眼前这版）   │
-│  windows.ts   窗口、关闭时的“是否保存”流程、界面崩溃后的恢复              │
-│  ipc.ts       界面能调用的全部接口                                      │
-└───────────────────────────────▲──────────────────────────────────────┘
-                                │ IPC（preload 只暴露 invoke / on / flushDone）
-┌───────────────────────────────┴──────────────────────────────────────┐
-│  渲染进程（沙箱，无 Node 能力，CSP 禁止任何网络连接）                     │
-│  store.ts / actions.ts   界面状态与操作流程                             │
-│  editor/controller.ts    唯一的编辑器实例；切换文章、同步内容、撤销历史    │
-│  fieldHistory.ts         标题框、搜索框等原生输入框各自的撤销 / 重做       │
-│  components/*            侧边栏、文章列表、编辑区、对话框                 │
-└──────────────────────────────────────────────────────────────────────┘
-```
-
-**核心原则：文章内容的“真身”在主进程。** 界面只是它的一个视图。
-原因有三：密钥和磁盘操作不进沙箱；界面进程崩溃或卡死时内容不丢（重新加载界面即可继续）；保存、检索这些重活不阻塞打字。
-
-## 3. 两份状态：saved 与 working
-
-`Vault`（`src/main/vault.ts`）同时持有两份状态：
-
-- **saved**：磁盘上那一版，也就是上次按 ⌘S 时的样子；
-- **working**：用户眼前的样子。
-
-文章记录是不可变对象，两份状态共享没改过的记录。于是：
-
-- “哪些文章有未保存的改动” = 两边对象不相同的那些；
-- 把内容**改回原样**（包括撤销回保存点），记录会被换回 saved 里的同一个对象，“未保存”标记自动消失；
-- **不保存就关闭** = 丢掉 working；
-- **放弃未保存的修改** = 把 working 换回 saved（`Vault.revert()`）。它和保存排同一条队（`FileSession.revert()`）：
-  保存写到一半时来了“放弃修改”，就等这次保存写完再放弃——“上次保存的样子”指的是它完成之后的样子；
-  那次保存要是没成功，就什么都不放弃（用户按下去的时候以为那些内容正在存进文件）。
-  放弃之后恢复日志当场删掉，不等定时器（否则一两秒内崩溃，下次打开会提示“恢复”刚放弃的东西）；
-- “不保存”关闭（`close('discard')`）同样排在保存后面；排在它前面的保存没写成时，文件照样关，
-  但恢复日志留着——下次打开时可以把那些“以为存上了”的内容恢复回来；
-- **永久删除**只删此刻确实在回收站里的文章（`Vault.purgeTrashed`）：要删哪些是界面在用户确认之前定下的，
-  而那之后文章可能已经被还原；
-- **保存** = `prepareSave()` 生成要写的字节 → 写盘成功 → `commit()` 把 working 变成新的 saved。写盘失败就不 commit，内存状态原封不动，改动仍然标记为未保存；
-- 写盘是异步的，期间用户继续打字也没关系：`commit()` 会重新比对，期间的改动保持“未保存”。
-- “任何时候都能存下来”优先于“状态必须完美”：`prepareSave()` 发现文章引用了不存在的类别或标签（所有修改入口都会校验，按理不会出现）时不会拒绝保存，而是把这些文章归入“恢复的文章”类别、摘掉无效标签，再照常保存。
-
-历史记录（历次修改时间、可恢复的旧版本）只属于 saved 一侧，只在保存时增长；保留策略见 `storage/retention.ts`。
-
-**空白草稿。** 按一下“新建文章”就会在 working 里多出一条记录，但用户此刻什么都还没写。
-这一次打开期间新建、**从来没有过**标题和正文、类别 / 标签 / 固有时间也没动过的文章叫“空白草稿”：
-它不算未保存的改动（标题栏不出现 ●，关闭时不询问），不进恢复日志，保存时不写进文件；
-用户离开它（切到别的文章）时由界面请主进程清掉。**是不是空白由主进程判断**（`Vault.isBlankDraft` /
-`discardBlankDrafts`）——界面手里的字数可能是过期的，不能据此删东西。写了一个字、起了标题、
-或者改过任何一项元数据，它就是一篇普通的新文章，**之后把字全删掉也仍然是**：它有撤销历史，
-用户很可能只是想重写，不能趁他切到别处看一眼的工夫把文章连同撤销历史一起清掉。
-（只有空格、空行、空列表的不算“有过内容”。）
-
-## 4. 从按键到磁盘
+## 2. Processes and responsibilities
 
 ```
-按键
- │  ProseMirror 事务（可撤销）
+┌──────────────────────────── Main process (Node) ────────────────────────────┐
+│  FileSession  path + key + disk I/O (save / recovery journal / backups)     │
+│     └─ Vault  every entry in memory: saved (the version on disk)            │
+│               + working (the version on screen)                             │
+│  windows.ts   windows, the “save changes?” flow on close, recovery after    │
+│               an interface crash                                            │
+│  ipc.ts       everything the interface can call                             │
+└──────────────────────────────────▲──────────────────────────────────────────┘
+                                   │ IPC (preload exposes only invoke / on / flushDone)
+┌──────────────────────────────────┴──────────────────────────────────────────┐
+│  Renderer process (sandboxed, no Node, CSP forbids any network access)      │
+│  store.ts / actions.ts   interface state and operation flows                │
+│  editor/controller.ts    the single editor instance: switching entries,     │
+│                          syncing content, undo history                      │
+│  fieldHistory.ts         separate undo / redo for each native input         │
+│                          (title field, search box…)                         │
+│  components/*            sidebar, entry list, editor pane, dialogs          │
+└─────────────────────────────────────────────────────────────────────────────┘
+```
+
+**Core principle: the “real” content of an entry lives in the main process.** The interface is only a view of it.
+There are three reasons: keys and disk operations stay out of the sandbox; if the interface process crashes or hangs, no content is lost (just reload the interface and carry on); and heavy work such as saving and searching doesn’t block typing.
+
+## 3. Two states: saved and working
+
+`Vault` (`src/main/vault.ts`) holds two states at once:
+
+- **saved**: the version on disk, i.e. how things were at the last ⌘S;
+- **working**: what the user sees.
+
+Entry records are immutable objects, and the two states share the records that haven’t changed. So:
+
+- “which entries have unsaved changes” = those whose objects differ between the two;
+- when content is **changed back to how it was** (including undoing back to the save point), the record is swapped back to the very object in saved, and the “unsaved” marker disappears by itself;
+- **close without saving** = throw away working;
+- **discard unsaved changes** = replace working with saved (`Vault.revert()`). It waits in the same queue as saving (`FileSession.revert()`):
+  if a discard arrives while a save is half written, it waits for that save to finish first, because “how it was when last saved” means how it is after that save completes;
+  if that save fails, nothing is discarded (when the user pressed Save, they believed that content was being saved into the file).
+  After discarding, the recovery journal is deleted on the spot instead of waiting for the timer (otherwise a crash within a second or two would offer to “recover” what was just discarded);
+- closing with “Don’t Save” (`close('discard')`) also waits behind saves; if a save queued ahead of it fails, the file is closed anyway
+  but the recovery journal is kept, so the next time the file is opened, the content the user “thought was saved” can be recovered;
+- **delete permanently** removes only entries that are actually in the Trash at that moment (`Vault.purgeTrashed`): the interface decided which ones to delete before the user confirmed,
+  and an entry may have been restored since;
+- **save** = `prepareSave()` produces the bytes to write → the write succeeds → `commit()` turns working into the new saved. If the write fails, there’s no commit: the in-memory state is untouched and the changes stay marked as unsaved;
+- writing to disk is asynchronous, and it’s fine for the user to keep typing meanwhile: `commit()` compares again, and changes made in between stay “unsaved”.
+- “Can always be saved” takes priority over “state must be perfect”: if `prepareSave()` finds entries that refer to categories or tags that don’t exist (every modification path validates this, so it shouldn’t happen), it doesn’t refuse to save; instead it moves those entries into a “Recovered Entries” category, drops the invalid tags, and saves as usual.
+
+The history (modification times, restorable earlier versions) belongs only to the saved side and grows only when saving; the retention policy is in `storage/retention.ts`.
+
+**Blank drafts.** Pressing “New Entry” adds a record to working, but at that moment the user hasn’t written anything.
+An entry created during the current session that has **never had** a title or text, and whose category / tags / entry date have never been touched, is a “blank draft”:
+it doesn’t count as an unsaved change (no ● in the title bar, no prompt on close), doesn’t go into the recovery journal, and isn’t written to the file when saving;
+when the user leaves it (switches to another entry), the interface asks the main process to remove it. **Whether it’s blank is decided by the main process** (`Vault.isBlankDraft` /
+`discardBlankDrafts`): the word count in the interface may be stale and mustn’t be used to delete anything. Once it has a single character, a title,
+or any changed metadata, it’s an ordinary new entry, **and stays one even if all the text is deleted later**: it has undo history,
+the user most likely just wants to rewrite it, and it mustn’t be wiped out together with its undo history while they glance at another entry.
+(Content consisting only of spaces, empty lines or empty lists doesn’t count as “having had content”.)
+
+## 4. From keystroke to disk
+
+```
+Keystroke
+ │  ProseMirror transaction (undoable)
  ▼
-EditorController ──（停顿 350 ms，或持续输入满 1.2 s）──▶ IPC updateArticle ──▶ Vault.working
-                                                                                  │
-                       （最后一次改动后 800 ms，或持续改动满 3 s；窗口失焦时立即）      ▼
-                                                             恢复日志（加密，应用数据目录）
-⌘S ──▶ 先把编辑器里没同步的内容交出去 ──▶ FileSession.save()
-          1. 检查磁盘上的文件没被别的程序动过（比对文件头）
-          2. Vault.prepareSave() → 加密
-          3. 自检：把即将写入的字节当场解密、解析一遍
-          4. 当天第一次保存：先备份旧文件
-          5. 写临时文件 → fsync → 读回逐字节核对 → 原子改名 → fsync 目录
-          6. commit()，删除恢复日志
+EditorController ──(350 ms pause, or 1.2 s of continuous typing)──▶ IPC updateArticle ──▶ Vault.working
+                                                                                              │
+        (800 ms after the last change, or 3 s of continuous changes; at once on window blur)  ▼
+                                                     recovery journal (encrypted, application data folder)
+⌘S ──▶ first hand over whatever the editor hasn’t synced yet ──▶ FileSession.save()
+          1. check that no other program has touched the file on disk (compare the header)
+          2. Vault.prepareSave() → encrypt
+          3. self-check: decrypt and parse the bytes about to be written, right there
+          4. first save of the day: back up the old file first
+          5. write a temporary file → fsync → read it back and compare byte by byte → atomic rename → fsync the folder
+          6. commit(), delete the recovery journal
 ```
 
-所以最坏情况下（断电、`kill -9`），丢失的只是最后几秒的输入。
+So in the worst case (power loss, `kill -9`), only the last few seconds of typing are lost.
 
-**不变式：屏幕上看到的文档 == 主进程里这篇文章的内容**（最多滞后一次同步）。
+**Invariant: the document on screen == the content of that entry in the main process** (lagging by at most one sync).
 
-### 切换文章
+### Switching entries
 
-切换要向主进程要内容，中间隔着一次（有时几次）异步往返，用户的手不会停。规则只有一条：
+Switching requires fetching content from the main process, which takes one (sometimes several) asynchronous round trips, and the user’s hands don’t stop. There is only one rule:
 
-> **任何时刻，列表里高亮的、标题框里的、编辑器里的，是同一篇文章**（`store.currentId === controller.articleId`）。
+> **At any moment, the entry highlighted in the list, the one in the title field and the one in the editor are the same entry** (`store.currentId === controller.articleId`).
 
-做法（`EditorController.open(id, onShow)` 与 `actions.selectArticle`）：
+How it’s done (`EditorController.open(id, onShow)` and `actions.selectArticle`):
 
-- 内容还在路上时，屏幕**完整地停在原来那一篇**：这时打的字、改的标题都算它的，照常同步。
-  （“新建文章”例外：按下之后敲的字是想写进新文章的，所以那一小会儿先把焦点从原来那篇上拿走，敲早了的字不接。）
-- 内容到了，在同一个同步代码块里把编辑器、`currentId`、标题框一起换过去（`onShow` 回调）。
-- 每次 `open` 都会让之前还没完成的 `open` 作废（`openToken`）；要去的就是屏幕上这一篇时直接返回，
-  **不会**拿一份可能已经过期的回复去重建编辑器（否则“甲 → 乙 → 甲”快速来回时，中途敲的字会被冲掉）。
-- 回到之前打开过的文章时沿用当时的编辑状态（光标、完整的撤销历史），但会先核对它与主进程的内容一致，
-  不一致则以主进程为准。暂存的状态里不带查找高亮（`stripFind`）。
-- 取内容失败：报错，屏幕上还是原来那一篇，什么都不动。
+- While the content is still on its way, the screen **stays entirely on the previous entry**: whatever is typed, or changed in the title, meanwhile belongs to that entry and syncs as usual.
+  (“New Entry” is the exception: keystrokes after pressing it are meant for the new entry, so for that short moment focus is taken away from the previous entry, and early keystrokes are not accepted.)
+- When the content arrives, the editor, `currentId` and the title field are all switched over in the same synchronous block (the `onShow` callback).
+- Each `open` invalidates any earlier `open` that hasn’t completed (`openToken`); if the target is already the entry on screen, it returns immediately
+  and **does not** rebuild the editor from a possibly stale reply (otherwise, in a quick “A → B → A”, what was typed in between would be wiped out).
+- Returning to an entry that was open before reuses its editing state (cursor, full undo history), but first checks that it matches the content in the main process;
+  if it doesn’t, the main process wins. The stashed state doesn’t keep find highlights (`stripFind`).
+- If fetching the content fails: report the error; the screen still shows the previous entry and nothing changes.
 
-### 同步失败
+### Sync failures
 
-主进程可能拒收某次同步（例如单篇文章超过大小上限）。这时内容仍然在编辑器里，不能装作没事：
+The main process may reject a sync (for example, when a single entry exceeds the size limit). The content is still in the editor at that point, and we can’t pretend nothing happened:
 
-- `EditorController` 把这篇文章记进 `unsynced`：切走再切回来时，屏幕上仍是用户写的内容并继续重试，
-  暂存区不会把它挤掉。
-- 只要还有交不出去的修改，界面就不显示“已保存”——**不管那篇文章此刻在不在屏幕上**：状态栏一直标着
-  （`derive.ts` 的 `saveStatus`；在屏幕上时点它重试，不在屏幕上时点它回到那一篇），列表里那一行也有红点。
-  提示条（toast）几秒就消失，不能只靠它。
-- 按保存先问“这次保存不会包含它们”；关闭窗口 / 文件前，界面在 `flushDone` 里如实报告，主进程先警告再走平常的保存询问。
-- 同步是异步的，结果可能迟到：文章已经被永久删除、或者整个会话已经换过（放弃修改、关闭文件）之后才回来的结果一律不作数
-  （`forgotten` / `epoch`），不然会给一篇已经不存在的文章记上“没同步”。
-- 失败之后重试，交的是**现在的**正文和标题，不是失败那次带的：这期间用户可能又改过，
-  而且新的标题可能已经随后一次同步交了出去（把旧的再交一遍，就把它盖掉了）。
+- `EditorController` records the entry in `unsynced`: after switching away and back, the screen still shows what the user wrote and keeps retrying,
+  and the stash won’t evict it.
+- As long as there are changes that couldn’t be handed over, the interface never shows “Saved”, **whether or not that entry is on screen right now**: the status bar keeps flagging it
+  (`saveStatus` in `derive.ts`; when the entry is on screen, clicking it retries; when it isn’t, clicking it goes back to that entry), and its row in the list has a red dot.
+  Toasts disappear after a few seconds, so they can’t be relied on alone.
+- Pressing Save first asks whether to go ahead without them; before closing a window / file, the interface reports truthfully in `flushDone`, and the main process warns first and then goes through the usual save prompt.
+- Syncing is asynchronous and results can arrive late: any result that arrives after the entry has been permanently deleted, or after the whole session has been replaced (discarding changes, closing the file), is ignored
+  (`forgotten` / `epoch`); otherwise an entry that no longer exists would be marked “not synced”.
+- A retry after a failure sends the **current** text and title, not the ones from the failed attempt: the user may have changed them since,
+  and a newer title may already have gone out with a later sync (sending the old one again would overwrite it).
 
-### 会改掉屏幕上内容的操作
+### Operations that invalidate what’s on screen
 
-有些操作会让屏幕上这篇文章的内容作废：删除它、放弃全部未保存的修改。请求发出到结果回来之间，
-不能留着一个还能打字的编辑器——那几个字要么落进一篇正在消失的文章，要么在还原之后又把旧内容写回主进程。
-所以：
+Some operations invalidate the content of the entry on screen: deleting it, or discarding all unsaved changes. Between sending the request and getting the result,
+there must not be an editor the user can still type into: those keystrokes would either land in an entry that is disappearing, or write the old content back to the main process after the revert.
+So:
 
-- 删除从按下的那一刻起冻结这篇文章（没删成再解冻）。
-- 放弃修改从确认的那一刻起**锁住整个页面**（`store.busy`：页面 `inert`、快捷键和菜单命令不响应、
-  `selectArticle` / `newArticle` 直接返回，屏幕中间显示“正在放弃未保存的修改…”）。然后分两段：
-  1. **先等界面自己发起的保存全部有结果**（`saveInFlight`，包括“保存途中又按了一次保存”排着的那一轮）。
-     用户按过保存的内容要先落进文件；不等的话，第二次按保存之前写的那一段会排在“放弃”后面被悄悄丢掉。
-     保存没成功，就提示“没有放弃任何修改”并原样解锁——屏幕不清，撤销历史、只在窗口里的（没能同步的）内容都还在。
-  2. 把屏幕清空，再去请主进程还原；主进程回话之后把编辑器再清一次、从主进程重新取内容，然后才解锁。
-     只清屏不锁页面是不够的：这一来一回之间用户在列表里把文章点回来，取到的可能是“还原之前”的内容，
-     它会留在屏幕上，再敲一个字就把刚放弃的东西又同步回主进程。
+- Deleting freezes the entry from the moment the button is pressed (it’s unfrozen if the deletion fails).
+- Discarding changes **locks the whole page** from the moment it’s confirmed (`store.busy`: the page is `inert`, shortcuts and menu commands don’t respond,
+  `selectArticle` / `newArticle` return immediately, and the middle of the screen shows “Discarding unsaved changes…”). Then it proceeds in two stages:
+  1. **First wait for every save started by the interface to finish** (`saveInFlight`, including the extra round queued when Save is pressed again during a save).
+     What the user pressed Save for must land in the file first; otherwise what was written before the second Save would be queued behind the discard and silently lost.
+     If a save fails, show “Nothing was discarded” and unlock as is: the screen isn’t cleared, and the undo history and any window-only (unsynced) content are still there.
+  2. Clear the screen, then ask the main process to revert; once it replies, clear the editor again, fetch the content anew from the main process, and only then unlock.
+     Clearing the screen without locking the page isn’t enough: during that round trip the user could click the entry in the list again and get content from “before the revert”;
+     it would stay on screen, and one more keystroke would sync the discarded content back to the main process.
 
-### 只读
+### Read-only
 
-回收站里的文章、含有当前版本不认识的内容而“降级只读”打开的文章，编辑器不可编辑。
-工具栏本来就是灰的，但菜单和快捷键不看工具栏，所以 `EditorController` 里每个会改内容的命令都先查 `canEdit`，
-不可编辑时产生的文档变化也不会被同步出去。
+Entries in the Trash, and entries opened “read-only in degraded mode” because they contain content this version doesn’t recognize, can’t be edited.
+The toolbar is already greyed out, but menus and shortcuts don’t look at the toolbar, so every command in `EditorController` that changes content checks `canEdit` first,
+and document changes made while editing isn’t allowed are not synced out.
 
-## 5. 关闭与崩溃
+## 5. Closing and crashes
 
-| 情况 | 行为 |
+| Situation | Behavior |
 | --- | --- |
-| 关窗口 / 关文件 / 退出，没有未保存的改动（只多了空白草稿也算没有） | 直接关闭 |
-| 同上，但界面手里有交不到主进程的修改 | 先警告“关闭会丢掉它们”（返回 / 仍然关闭），再按下面几行处理 |
-| 同上，有未保存的改动 | 询问：保存 / 不保存 / 取消。选“不保存”→ 丢掉 working、删除恢复日志，文件保持上次保存的样子 |
-| 保存失败（磁盘满、无权限……） | 说明原因，窗口保持打开，改动仍在 |
-| 界面进程崩溃或卡死 | 内容在主进程里；提示后重新加载界面，直接回到原来的文件，不需要再输密码 |
-| 界面自己出错（React 渲染异常） | 出错页上的“重新加载”按钮重新加载同一个页面，同样回到原来的文件 |
-| 窗口正在问别的事（“是否保存”，或者界面发起的“确定要永久删除吗”之类）时又要求关闭 / 退出 | 这次关闭作罢，退出也随之取消：不在一个还没回答的询问框背后再叠一个“要保存吗” |
-| 询问框开着（等用户回答）时点了菜单里的命令或按了它们的快捷键 | 不执行。主进程记着每个窗口是否正在问（`dialogs.ts` 的 `isAsking`），这期间菜单命令一律不转给界面（macOS 自己也会挡掉大部分，这一层不依赖它） |
-| 关闭时正好有一次保存还在写盘 | 等它有了结果再看“有没有未保存的更改”：写成了就直接关，不必再问；没写成，这次关闭作罢，只报“保存没有成功”——用户是按了保存才关的窗口，得先让他知道没存上（`FileSession.failedSaves`） |
-| 关闭时界面迟迟交不出最后的修改（正忙着同步一篇很大的文章，或者卡住了） | 2.5 秒后先问“界面没有及时回应”（返回 / 仍然关闭），不当作“都交过来了” |
-| 询问框不是被用户点掉的（退出时被系统收走等） | 一律当作“取消”：既不保存也不丢弃。只有明确点了“保存”才会写文件。界面发起的询问（永久删除、放弃修改……）同理：每个询问都必须指明哪个按钮是“取消”（`ConfirmOptions.cancelId`）；万一没指明或指错了，主进程按最后一个按钮算，绝不会算成点了第一个 |
-| 整个程序崩溃、断电、被强制结束 | 下次打开这个文件并输入密码后，发现恢复日志 → 询问是否恢复。恢复的内容仍是“未保存的修改” |
-| 主进程里出现未捕获的异常 | 记日志、立即把恢复日志写到最新、提示用户保存并重启；不直接退出 |
+| Close a window / close a file / quit with no unsaved changes (blank drafts don’t count) | Close immediately |
+| Same, but the interface holds changes it couldn’t hand to the main process | First warn that closing will lose them (Go Back / Close Anyway), then proceed as in the rows below |
+| Same, with unsaved changes | Ask: Save / Don’t Save / Cancel. “Don’t Save” → throw away working, delete the recovery journal; the file stays as it was when last saved |
+| Saving fails (disk full, no permission…) | Explain why; the window stays open and the changes are still there |
+| The interface process crashes or hangs | The content is in the main process; after a notice, reload the interface and go straight back to the file, without entering the password again |
+| The interface itself fails (a React rendering error) | The “Reload” button on the error page reloads the same page and likewise returns to the file |
+| A close / quit is requested while the window is asking something else (“save changes?”, or an interface prompt such as “delete permanently?”) | This close is abandoned, and the quit is cancelled with it: no “save changes?” is stacked behind a question that hasn’t been answered |
+| A menu command is clicked, or its shortcut pressed, while a prompt is open (waiting for an answer) | It isn’t executed. The main process tracks whether each window is asking (`isAsking` in `dialogs.ts`), and during that time no menu command is passed to the interface (macOS itself blocks most of them, but this layer doesn’t rely on that) |
+| A save is still being written when closing | Wait for its result before checking for unsaved changes: if it succeeded, close without asking; if it failed, this close is abandoned and only “The file couldn’t be saved” is reported, because the user pressed Save before closing and needs to learn first that it didn’t work (`FileSession.failedSaves`) |
+| On close, the interface is slow to hand over its last changes (busy syncing a very large entry, or stuck) | After 2.5 seconds, first ask “The interface didn’t respond in time” (Go Back / Close Anyway) instead of assuming everything was handed over |
+| A prompt is dismissed other than by the user (for example, taken away by the system on quit) | Always treated as “Cancel”: neither save nor discard. The file is written only if “Save” was explicitly clicked. Prompts started by the interface (delete permanently, discard changes…) work the same way: every prompt must specify which button is “Cancel” (`ConfirmOptions.cancelId`); if it’s missing or wrong, the main process counts it as the last button and never as the first |
+| The whole app crashes, the power goes out, or it’s force-quit | After the file is next opened and the password entered, the recovery journal is found → ask whether to recover. Recovered content is still “unsaved changes” |
+| An uncaught exception in the main process | Log it, bring the recovery journal up to date immediately, and prompt the user to save and restart; don’t exit outright |
 
-恢复日志带有“基于哪一次保存”的标识（`rev`），以及“是哪一次打开、在第几步修改时写的”。如果日志里的改动其实都已经在文件里了（保存成功后、日志还没删干净就断电），不会多此一问：要么日志内容与文件完全一致，要么日志和文件出自同一次打开、且日志不比那次保存新。
+The recovery journal records which save it’s based on (`rev`), and “which session wrote it, and at which modification step”. If the changes in the journal are actually all in the file already (the power went out after a successful save but before the journal was deleted), you won’t be asked needlessly: either the journal’s content matches the file exactly, or the journal and the file come from the same session and the journal isn’t newer than that save.
 
-恢复日志和自动备份都属于“某个位置上的某个文件”（名字由文件标识加真实路径决定）：把文件复制一份或另存为，得到的是互不相干的两个文件。文件在崩溃后被移动或改名，下次打开时会把旧路径名下的日志认领回来。细节见 `docs/FILE_FORMAT.md` 第 5、6 节。
+Recovery journals and automatic backups both belong to “a particular file at a particular location” (their names are derived from the file’s identity plus its real path): copying a file or saving it under another name gives two unrelated files. If a file is moved or renamed after a crash, the next time it’s opened it reclaims the journal filed under the old path. Details in sections 5 and 6 of [`FILE_FORMAT.md`](FILE_FORMAT.md).
 
-## 6. 界面上的几条规矩
+## 6. Rules for the interface
 
-这些都是踩过坑之后定下来的，改界面时请守住：
+These were all learned the hard way; please keep them when changing the interface:
 
-- **对话框是真正的模态。** 任何对话框开着时，后面的整个界面是 `inert` 的（点不到、Tab 不到、打字进不去），
-  `Modal` 把焦点移进对话框、把 Tab 圈在里面，最后一个对话框关掉时把焦点还给原来的位置。
-  有待恢复的内容时，“恢复”对话框一直在，别的对话框和菜单命令都顶不掉它。
-- **动手之前核对对象。** 对话框、菜单命令里凡是“对某篇文章做某事”的（恢复历史版本、删除……），
-  执行时都要核对屏幕上正是那一篇（`restoreVersion` 就是例子），不能假定对话框打开之后用户什么都没碰。
-- **撤销各管各的。** 正文的撤销是 ProseMirror 的，每篇文章一份；标题框、搜索框、查找框、对话框里的输入框
-  各有自己的一份（`fieldHistory.ts`）。不用 Chromium 自带的撤销——它是整页共用一个栈，会从标题框一路撤到别的输入框里去。
-  换了文章，标题框的撤销历史清空。
-- **输入法优先。** 输入法组词 / 选词期间的回车、Esc、方向键是给输入法的，所有 `keydown` 处理都先过 `imeKey()`。
-- **快捷键分平台。** macOS 上只有 ⌘ 是“命令键”：Ctrl+N、Ctrl+F 等是文本框里移动光标的键，不拦。
-  Ctrl+S / Ctrl+Z / Ctrl+Y 在 macOS 上额外也认（它们在文本框里本来没有别的用途）。
-- **焦点当场给。** 在标题框里按回车，焦点同步地进正文——不能等到下一帧，否则紧接着打的字会留在标题里。
-- **程序换掉的标题跟着那一步撤销走。** “恢复历史版本”同时换掉正文和标题，是正文撤销历史里的一步；
-  撤销 / 重做这一步时，标题跟着一起回去、回来——否则撤销之后正文是原来的、标题却是旧版本的，
-  而被换掉的那个标题可能还没保存过，别处找不回来。做法是让那次替换的事务多带一个不改文档的步骤
-  （`EditorController` 里的 `TitleStep`）：撤销历史像对待别的步骤一样记住它，撤销 / 重做时把它的反向步骤放进事务，
-  `followTitle` 看到了就换标题。“是哪一步”由撤销历史自己说了算——曾经试过靠比对正文去认，
-  遇到“正文一样、只有标题不同”的版本就会认错。
-  用户自己在标题框里改的标题不在此列：它归标题框自己的撤销管；恢复之后用户又改过标题的话，撤销正文不去动它。
-  恢复一个和现在一模一样的版本什么都不做，也不占一步撤销。
-  恢复之后光标放进正文：这一步在正文的撤销历史里，接下来按撤销就是撤销它
-  （焦点若回到标题框，撤销只会去撤销标题框自己的输入，看上去就是“撤销没反应”）。
-- **对话框指着的东西没了，对话框跟着关。** 某篇文章的“历史版本”、某个类别的“删除类别”对话框，在那篇文章 / 那个类别
-  不存在之后什么都画不出来，却仍然把整个页面挡在后面（`store.ts` 的 `pruneDialog`）。
+- **Dialogs are truly modal.** While any dialog is open, the whole interface behind it is `inert` (it can’t be clicked, tabbed into or typed into);
+  `Modal` moves focus into the dialog and traps Tab inside it, and when the last dialog closes, focus goes back to where it was.
+  While there is content to recover, the recovery dialog stays up, and no other dialog or menu command can push it aside.
+- **Check the target before acting.** Whenever a dialog or menu command “does something to a particular entry” (restoring a version, deleting…),
+  check at execution time that the entry on screen is exactly that one (`restoreVersion` is an example); never assume the user touched nothing after the dialog opened.
+- **Each undo history minds its own business.** Undo in the body text is ProseMirror’s, one history per entry; the title field, search box, find box and the inputs in dialogs
+  each have their own (`fieldHistory.ts`). Chromium’s built-in undo isn’t used: it’s a single stack for the whole page and would undo from the title field all the way into other inputs.
+  When the entry changes, the title field’s undo history is cleared.
+- **Input methods come first.** Enter, Esc and the arrow keys during IME composition / candidate selection belong to the input method; every `keydown` handler goes through `imeKey()` first.
+- **Shortcuts are per platform.** On macOS only ⌘ is the “command key”: Ctrl+N, Ctrl+F and so on move the cursor in text fields and aren’t intercepted.
+  Ctrl+S / Ctrl+Z / Ctrl+Y are also accepted on macOS (they have no other use in text fields).
+- **Hand over focus immediately.** Pressing Enter in the title field moves focus into the body synchronously; it can’t wait until the next frame, or the keys typed right afterwards would end up in the title.
+- **A title replaced by the app follows that undo step.** “Restore this version” replaces both the text and the title, as one step in the body’s undo history;
+  undoing / redoing that step takes the title back and forth with it. Otherwise, after an undo the text would be the current one while the title stayed from the old version,
+  and the replaced title may never have been saved and couldn’t be found anywhere else. This is done by giving the replacing transaction an extra step that doesn’t change the document
+  (`TitleStep` in `EditorController`): the undo history remembers it like any other step, puts its inverse into the transaction on undo / redo,
+  and `followTitle` switches the title when it sees it. “Which step” is decided by the undo history itself: matching by comparing the text was tried once,
+  and it picked the wrong step when versions had the same text but different titles.
+  Titles the user changes in the title field don’t count: they belong to the title field’s own undo; if the user changes the title after restoring, undoing in the body leaves it alone.
+  Restoring a version identical to the current one does nothing and takes no undo step.
+  After restoring, the cursor goes into the body: that step lives in the body’s undo history, so the next undo undoes it
+  (if focus went back to the title field, undo would only undo the title field’s own typing, which looks like “undo doesn’t work”).
+- **When what a dialog points at is gone, the dialog closes too.** A version-history dialog for an entry, or a delete-category dialog for a category, can’t draw anything
+  once that entry / category no longer exists, yet would still block the whole page (`pruneDialog` in `store.ts`).
 
-## 7. 界面语言
+## 7. Interface language
 
-界面有中文、英文两套文字，都编译进程序里（主进程和界面各带一份）：装上就都有，换语言不用下载、不用重装。
+The interface has Chinese and English text, both compiled into the program (the main process and the interface each carry a copy): installing it gets both, and switching languages needs no download or reinstall.
 
-- **文案在哪里。** `src/shared/i18n/zh.ts` 是底本，`en.ts` 是英文。类型 `Messages` 从中文那一份推出来，英文那一份必须逐项对应：
-  少一项、多一项、函数的参数对不上都编译不过。带参数的文案写成函数（英文的单复数在函数里处理）。
-  少数需要加粗、按键样式的说明文字带简单标记：`**加粗**`、`[[按键]]`、`` `代码` ``，由界面的 `Rich` 组件画出来——
-  标记只用在文案自己的文字上，文件名、标题这类用户写的东西不拼进带标记的文案（要拼就像“打开 **文件名**”那样在 JSX 里拼）。
-- **怎么取。** 组件里用 `useT()`（`renderer/src/i18n.tsx`）：它订阅语言变化，换语言时组件自己重画。
-  `memo` 过的组件（列表的每一行）也必须自己调用它——父组件不重画时，它不会跟着重画。
-  别的代码（主进程、actions、各种工具函数）用 `t()`：`t().menu.save`、`t().list.count(3)`。
-  `useMemo` 里不要把文字算死，除非把 `t` 放进依赖。
-- **状态里存“是哪一句”，不存文字。** `store.busy` 存的是 `'reverting'`，输入名字的对话框存的是 `text: 'newCategory'`，
-  列表的月份小标题存的是 `'YYYY-MM'`：换了语言，屏幕上的字跟着变。例外是提示条（toast）和已经弹出的系统询问框：
-  存的是文字，几秒后就没了，不值得为它们多绕一道。
-- **选择记在哪里、谁说了算。** 选的是这台电脑的界面语言，记在 `config.json`（`language`；还没选过是 `null`），不进 `.jp` 文件。
-  主进程和每个窗口各有一份“当前语言”：启动时主进程读配置（没选过就按系统语言猜一个，`guessLang`），界面从 `boot()` 拿到它——
-  是 `null` 就先显示语言选择页（`LanguagePicker`，两种语言的文字并排写着）。这期间要打开的文件、要显示的对话框照常记在 store 里，
-  选完才露出来。换语言（语言选择页、欢迎页上的切换、菜单“视图 › 语言”）都走主进程的 `applyLanguage`：
-  写配置、换主进程自己的语言、重建菜单、改窗口标题，再给所有窗口发 `language` 事件（发起的那个窗口已经先换过去了，重复无妨）。
-  菜单里“语言”那一项的名字带着另一种语言的写法（“语言（Language）”），选错了语言、看不懂眼前文字的人也认得出它。
-- **错误信息用抛出那一刻的语言。** 主进程里各层（`Vault`、`FileSession`、存储）直接 `new JournalPadError(code, t().errors.xxx)`，
-  界面显示的就是这句话。
-- **用户写的不翻译。** 类别、标签、标题都是用户的数据，换语言不动它们。唯一由软件起名的数据是保存时兜底建的“恢复的文章”类别
-  （`Vault.repairReferences`）：按当时的语言起名；以后再修的时候两种语言的名字都认，不会再建第二个。
-- **只能在启动时定的。** Chromium 自己画的控件（日期、时间输入框和弹出的日历）用启动参数 `--lang` 的语言：
-  `index.ts` 在 ready 之前读配置、设好它。运行中换了语言，这几个控件要到下次启动才跟着换。
-  macOS 自己往菜单里加的项（Writing Tools、听写、表情与符号……）和系统的打开 / 保存面板按 macOS 的系统语言显示，软件管不到。
-- **测试。** `tests/unit/i18n.test.ts`：两套文案逐项对应；英文里没有中文；带参数的文案两种语言都能生成、没把参数弄丢；标记成对；
-  另外用语法树扫一遍 `src`，字符串和 JSX 文字里不许有文案表之外的中文（少数不是界面文字的，在测试里逐条列明）。
-  `tests/renderer/language.test.ts`：第一次打开先选语言；写到一半换语言不碰文章（内容、撤销历史、未保存标记、同步）；
-  换过之后询问、提示和主进程报的错都是新语言。`tests/e2e/language.e2e.ts`：真实应用里的语言选择页、菜单、窗口标题、
-  重新打开不再问、`--lang`。
+- **Where the strings are.** `src/shared/i18n/zh.ts` is the master copy and `en.ts` the English one. The type `Messages` is derived from the Chinese copy, and the English copy must match it item for item:
+  a missing item, an extra item or mismatched function parameters fail to compile. Strings with parameters are functions (English plurals are handled inside them).
+  A few explanatory texts that need bold or key styling use simple markup, `**bold**`, `[[key]]` and `` `code` ``, rendered by the interface’s `Rich` component.
+  Markup is used only on the strings’ own text; user-written things such as file names and titles are never spliced into marked-up strings (to include one, compose it in JSX, as with “Open **file name**”).
+- **How to get them.** In components, use `useT()` (`renderer/src/i18n.tsx`): it subscribes to language changes, so components re-render themselves when the language switches.
+  Memoized components (each row of the entry list) must call it themselves too: when the parent doesn’t re-render, they wouldn’t either.
+  Other code (the main process, actions, utility functions) uses `t()`: `t().menu.save`, `t().list.count(3)`.
+  Don’t bake text into a `useMemo` unless `t` is among its dependencies.
+- **State stores “which string”, not the text.** `store.busy` holds `'reverting'`, the name-input dialog holds `text: 'newCategory'`,
+  and the month headers in the entry list hold `'YYYY-MM'`: when the language changes, the text on screen follows. The exceptions are toasts and system prompts that are already showing:
+  they hold text, but they’re gone within seconds and not worth the extra indirection.
+- **Where the choice lives and who decides.** The choice is this computer’s interface language, stored in `config.json` (`language`; `null` if never chosen), not in the `.jp` file.
+  The main process and each window have their own “current language”. At startup the main process reads the configuration (if nothing was chosen yet, it guesses from the system language with `guessLang`), and the interface gets it from `boot()`;
+  if it’s `null`, the language picker (`LanguagePicker`, with both languages side by side) is shown first. Files to open and dialogs to show in the meantime are recorded in the store as usual
+  and appear once the choice is made. Every language change (the picker, the switch on the welcome page, the View › Language menu) goes through the main process’s `applyLanguage`:
+  write the configuration, switch the main process’s own language, rebuild the menus, update the window titles, then send a `language` event to every window (the window that started it has already switched; the repeat is harmless).
+  The menu item for language carries the word in the other language as well (“语言（Language）” / “Language (语言)”), so someone who picked the wrong language and can’t read the text in front of them can still find it.
+- **Error messages use the language of the moment they’re thrown.** Every layer of the main process (`Vault`, `FileSession`, storage) does `new JournalPadError(code, t().errors.xxx)` directly,
+  and that is the message the interface shows.
+- **User content is never translated.** Categories, tags and titles are the user’s data, and switching languages doesn’t touch them. The only data the app names itself is the fallback “Recovered Entries” category created when saving
+  (`Vault.repairReferences`): it’s named in the language of that moment, and later repairs recognize the name in either language instead of creating a second one.
+- **Things fixed at startup.** Controls that Chromium draws itself (date and time inputs and their pop-up calendars) use the language given by the `--lang` startup switch:
+  `index.ts` reads the configuration before `ready` and sets it. If the language is changed while the app is running, these controls follow at the next launch.
+  The items macOS adds to menus on its own (Writing Tools, Dictation, Emoji & Symbols…) and the system Open / Save panels follow the macOS system language, which the app can’t control.
+- **Tests.** `tests/unit/i18n.test.ts`: the two sets of strings match item for item; the English set contains no Chinese; strings with parameters can be generated in both languages without dropping any parameter; markup is balanced;
+  and it scans `src` with a syntax tree, failing on any Chinese in string literals or JSX text outside the string catalogs (the few that aren’t interface text are listed one by one in the test).
+  `tests/renderer/language.test.ts`: the language is chosen first on a first launch; switching languages in the middle of writing doesn’t touch the entry (content, undo history, unsaved marker, syncing);
+  after switching, prompts, toasts and errors from the main process all use the new language. `tests/e2e/language.e2e.ts`: the language picker, menus, window titles,
+  not asking again after reopening, and `--lang`, in the real app.
 
-## 8. 安全边界
+## 8. Security boundaries
 
-- **威胁模型**：别人拿到了软件和某个 `.jp` 文件（以及应用数据目录），但没有密码，也没有在你使用时控制你的电脑。
-- 文件、恢复日志、自动备份全部是密文；应用数据目录里的配置（界面语言、最近打开的文件路径、界面偏好）和日志不含任何文章内容。日志只记“何时、哪个环节、哪类错误、调用栈”，不记错误消息（消息里可能夹带数据片段）。
-- 渲染进程：`sandbox`、`contextIsolation`、无 `nodeIntegration`；CSP `default-src 'none'`、`connect-src 'none'`；禁止开新窗口，禁止跳转（唯一的例外是重新加载当前这个页面）。
-- 界面不能自己指定路径去读写文件：只能打开 / 新建主进程交给它的那个路径（用户在系统对话框里选的、双击的、命令行带的），或者点名“最近打开”列表里的文件。
-- 网络：启动参数关闭 Chromium 的各种后台联网，所有域名解析直接失败（`--host-resolver-rules`），并在 session 层拦截一切非本地请求。不含自动更新、崩溃上报、统计。
-- 密钥只存在于主进程内存里，关闭文件时清零。修改密码会换盐、换密钥、重写文件，并清除旧密码加密的备份。
+- **Threat model**: someone has the app and a `.jp` file (and the application data folder) but not the password, and doesn’t control your computer while you use it.
+- Files, recovery journals and automatic backups are all ciphertext; the configuration in the application data folder (interface language, paths of recently opened files, interface preferences) and the logs contain no entry content. Logs record only “when, which component, what kind of error, call stack”, never error messages (a message may contain fragments of data).
+- Renderer process: `sandbox`, `contextIsolation`, no `nodeIntegration`; CSP `default-src 'none'`, `connect-src 'none'`; opening new windows and navigating are forbidden (the only exception is reloading the current page).
+- The interface can’t choose paths to read or write on its own: it can only open / create the path the main process hands it (chosen by the user in a system dialog, double-clicked, or passed on the command line), or name a file from the recent-files list.
+- Network: startup switches turn off Chromium’s various kinds of background networking, all host name resolution fails immediately (`--host-resolver-rules`), and every non-local request is blocked at the session level. No auto-update, crash reporting or analytics.
+- Keys exist only in the main process’s memory and are zeroed when the file is closed. Changing the password changes the salt and the key, rewrites the file, and removes backups encrypted with the old password.
 
-没有防的：已经控制了你电脑的恶意软件（键盘记录、读内存）；操作系统的交换文件 / 休眠镜像；太弱的密码。
+Not protected against: malware that already controls your computer (key loggers, memory readers); the operating system’s swap file / hibernation image; passwords that are too weak.
 
-## 9. 目录
+## 9. Layout
 
 ```
-src/shared/      主进程与界面共用：类型、文本统计、检索匹配、固有时间、IPC 接口定义、软件的名字（brand.ts）
-  i18n/          两套界面文案：zh.ts（底本）、en.ts；当前语言 t() / setLang()
+src/shared/      shared by the main process and the interface: types, text statistics, search matching,
+                 entry dates, IPC interface definitions, the app’s names (brand.ts)
+  i18n/          the two sets of interface strings: zh.ts (master), en.ts; current language t() / setLang()
 src/main/
-  storage/       container.ts 加密容器 · codec.ts 明文布局 · atomic.ts 原子写与备份 · retention.ts 版本保留策略
-  vault.ts       内存模型与全部修改操作
-  fileSession.ts 一个打开的文件：打开/保存/改密码/恢复日志
-  sessionView.ts 把会话状态整理成界面要的样子（不依赖 Electron，测试台也用它）
-  search.ts      跨文章检索
-  app/           windows.ts · ipc.ts · menu.ts · dialogs.ts · config.ts · log.ts
-  index.ts       入口：离线加固、单实例、生命周期
-src/preload/     与界面之间的窄桥
-src/renderer/    界面
-tests/unit/      存储、模型、检索等（vitest；含与 Python 解密工具的互通测试）
-tests/renderer/  界面逻辑对着“假主进程”的测试：切换、同步、保存的各种时序，以及随机交错测试
-tests/e2e/       驱动真实应用的端到端测试（Playwright）
-tools/           decrypt.py 独立解密工具 · make_icon.py 图标生成
-docs/            本文档 · FILE_FORMAT.md 文件格式
+  storage/       container.ts encrypted container · codec.ts plaintext layout · atomic.ts atomic writes
+                 and backups · retention.ts version retention policy
+  vault.ts       in-memory model and every modification operation
+  fileSession.ts one open file: open / save / change password / recovery journal
+  sessionView.ts shapes session state the way the interface wants it (no Electron dependency;
+                 the test harness uses it too)
+  search.ts      cross-entry search
+  app/           windows.ts · ipc.ts · menu.ts · dialogs.ts · config.ts · language.ts · log.ts
+  index.ts       entry point: offline hardening, single instance, lifecycle
+src/preload/     the narrow bridge to the interface
+src/renderer/    the interface
+tests/unit/      storage, model, search and more (vitest; includes interoperability tests with the
+                 Python decryption tool)
+tests/renderer/  interface-logic tests against a “fake main process”: timing of switching, syncing and
+                 saving, plus randomized interleaving tests
+tests/e2e/       end-to-end tests driving the real app (Playwright)
+tools/           decrypt.py standalone decryption tool · make_icon.py icon generator
+docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md known limitations
+  zh-CN/         the Chinese version of the README (the only user-facing document; developer docs are English only)
 ```
 
-## 10. 测试
+## 10. Tests
 
-- `npm test`：单元测试。覆盖加密往返与篡改检测、索引校验、两份状态的各种边角（保存失败、保存期间继续编辑、改回原样）、恢复日志、改密码、备份、检索、字数统计等。
-  `naming.test.ts` 核对 `package.json`、`electron-builder.yml`、`index.html` 里的名字和 `src/shared/brand.ts` 一致。
-  `i18n.test.ts` 核对两套界面文案，并检查源码里没有漏在文案表外面的中文（见第 7 节）。
-  `vault-model.test.ts` 是 `Vault` 的模型测试：随机执行各种修改（包括夹在“保存进行到一半”里的操作、保存失败、放弃修改），
-  每一步都和一个朴素的参照模型对表——内存里的内容、各种“有改动”标记、写进文件的内容，以及“此刻崩溃，凭文件加恢复日志能不能原样恢复”。
-  默认 150 个种子；`VAULT_SEEDS=4000 VAULT_STEPS=200 npx vitest run tests/unit/vault-model.test.ts` 可以多跑，`VAULT_ONLY=<种子>` 重放并打印操作序列。
-- `npm run test:renderer`：界面逻辑测试。把真实的 `actions` / `store` / `EditorController`（无界面的 TipTap）
-  接到一个“假主进程”上（`tests/renderer/harness.ts`；里面是一个真实的 `FileSession`），消息的先后、延迟都由测试控制，
-  可以把某一次回复卡住（`gateReply`）再放行。竞态只能在这一层稳定地复现：切换途中打字、甲 → 乙 → 甲来回、
-  保存途中再改、同步失败、只读保护、查找替换等。`save-race.test.ts` 把“写 .jp 文件”这一步扣住（或让它失败），
-  专门测“保存还在写盘时”又来了别的操作（单元测试里也有一份同名的，测会话这一层）。`fuzz.test.ts` 是随机交错测试：把打字、改标题、切换、新建、删除、
-  撤销、保存按随机顺序和间隔混在一起（线路延迟、写盘耗时也各不相同），检查“每篇文章在主进程里的内容，正是它最后一次在屏幕上时的样子”
-  等几条总是该成立的事，最后保存并从磁盘读回来核对。三种节奏：`any`（任何时刻都可能打字）、`human`（按人手的节奏）、
-  `chaos`（再加上同步被拒收、保存失败、放弃修改、永久删除、清空回收站、恢复历史版本、查找替换）。
-  默认每种节奏 20 个种子；`FUZZ_SEEDS=300 npm run test:renderer -- fuzz` 可以多跑，`FUZZ_ONLY=<种子>` 重放某一个并打印全过程。
-- `npm run test:e2e`：先构建，再用 Playwright 启动真实应用逐项操作：格式与撤销、保存/关闭的各个分支、`kill -9` 后恢复、界面进程崩溃、类别/标签/固有时间、检索与替换、历史版本、回收站、改密码、离线验证、一万篇文章的性能。
-  `guards.e2e.ts` 专门验证“不该发生的事确实不会发生”：对话框后面的页面碰不到、只读的文章改不动、撤销不串到别处、输入法选词时的按键不被抢、同步失败不会被说成已保存、放弃修改做完之前页面动不了等。
-  `launch()` 默认这台“电脑”已经选好了中文（预先写一份只有 `language` 的 `config.json`），别的测试都按中文界面写；
-  `launch({ language: null })` 是第一次打开、还没选过语言，`language.e2e.ts` 用它测语言选择页。
-  测试模式（`JOURNAL_PAD_TEST=1`）只做两件事：降低新建文件的 KDF 强度以加快速度、让原生对话框从预置的队列里取“用户的选择”。应用数据目录由 `JOURNAL_PAD_USER_DATA` 指到临时位置（这个环境变量平时也可以用，例如想把数据放到别处）。
-- `npm run test:dist`（先 `npm run dist`）：对**打包后的成品**做冒烟验证（`scripts/verify-dist.mjs`）。先核对成品 Info.plist 里的应用名、标识和关联的扩展名，再在全新的应用数据目录里启动（先出现语言选择页，选英文——顺便确认英文那套文案在包里），用正式强度的密钥派生打开一个示例文件、新建并保存一篇文章、确认没有对外连接和明文落盘、用 `tools/decrypt.py` 交叉解密、再重新启动（不再问语言，仍是英文）、从“最近打开”进入。打包后的应用关掉了主进程的调试入口，所以这一步只通过 Chromium 的远程调试端口操作界面，不涉及系统对话框。
+- `npm test`: unit tests. They cover encryption round trips and tamper detection, index validation, the corner cases of the two states (failed saves, editing during a save, changing content back), recovery journals, password changes, backups, search, word counts and more.
+  `naming.test.ts` checks that the names in `package.json`, `electron-builder.yml` and `index.html` match `src/shared/brand.ts`.
+  `i18n.test.ts` checks the two sets of interface strings, and that no Chinese text has slipped outside the string catalogs in the source (see section 7).
+  `vault-model.test.ts` is a model test of `Vault`: it performs random modifications (including operations squeezed into the middle of a save, failed saves, and discards),
+  and at every step compares against a naive reference model: the content in memory, the various “changed” markers, what gets written to the file, and “if it crashed right now, could the file plus the recovery journal restore everything exactly”.
+  150 seeds by default; run more with `VAULT_SEEDS=4000 VAULT_STEPS=200 npx vitest run tests/unit/vault-model.test.ts`, and replay one with `VAULT_ONLY=<seed>`, which prints the sequence of operations.
+- `npm run test:renderer`: interface-logic tests. The real `actions` / `store` / `EditorController` (with a headless TipTap)
+  are wired to a “fake main process” (`tests/renderer/harness.ts`; inside it is a real `FileSession`), with the order and latency of messages controlled by the test,
+  which can hold back a particular reply (`gateReply`) and release it later. Race conditions can only be reproduced reliably at this level: typing while switching, A → B → A round trips,
+  editing during a save, sync failures, read-only protection, find and replace, and so on. `save-race.test.ts` holds back (or fails) the “write the .jp file” step
+  to test what happens when other operations arrive while a save is still being written (there’s also a unit test of the same name that tests the session layer). `fuzz.test.ts` is a randomized interleaving test: it mixes typing, title changes, switching, creating, deleting,
+  undo and saving in random order and at random intervals (with varying wire latency and write times), checks invariants that should always hold, such as “the content of each entry in the main process is exactly how it last looked on screen”,
+  and finally saves and reads everything back from disk to compare. Three rhythms: `any` (typing may happen at any moment), `human` (at the pace of human hands),
+  and `chaos` (adding rejected syncs, failed saves, discards, permanent deletion, emptying the Trash, restoring versions, and find and replace).
+  20 seeds per rhythm by default; run more with `FUZZ_SEEDS=300 npm run test:renderer -- fuzz`, and replay one with `FUZZ_ONLY=<seed>`, which prints the whole process.
+- `npm run test:e2e`: builds first, then uses Playwright to launch the real app and exercise it step by step: formatting and undo, every branch of saving / closing, recovery after `kill -9`, interface process crashes, categories / tags / entry dates, search and replace, version history, the Trash, password changes, offline verification, and performance with ten thousand entries.
+  `guards.e2e.ts` specifically verifies that “what mustn’t happen really doesn’t”: the page behind a dialog can’t be reached, read-only entries can’t be changed, undo doesn’t leak elsewhere, keys during IME candidate selection aren’t stolen, sync failures are never reported as saved, the page can’t be used until a discard has finished, and so on.
+  `launch()` assumes by default that this “computer” has already chosen Chinese (it writes a `config.json` containing only `language` beforehand), and the other tests are written against the Chinese interface;
+  `launch({ language: null })` is a first launch with no language chosen yet, which `language.e2e.ts` uses to test the language picker.
+  Test mode (`JOURNAL_PAD_TEST=1`) does only two things: it lowers the KDF strength for new files to speed things up, and makes native dialogs take “the user’s choice” from a pre-filled queue. The application data folder is pointed to a temporary location with `JOURNAL_PAD_USER_DATA` (this environment variable can also be used normally, for example to keep the data elsewhere).
+- `npm run test:dist` (run `npm run dist` first): a smoke test of the **packaged app** (`scripts/verify-dist.mjs`). It first checks the app name, identifier and associated file extension in the packaged app’s Info.plist, then launches the app with a fresh application data folder (the language picker appears first; it picks English, which also confirms that the English strings are in the package), opens a sample file using the full-strength key derivation, creates and saves an entry, confirms there are no outgoing connections and no plaintext on disk, cross-decrypts with `tools/decrypt.py`, then relaunches (no language prompt this time, still English) and goes in through the recent-files list. The packaged app has the main process’s debugging entry point turned off, so this step drives the interface only through Chromium’s remote debugging port and doesn’t involve system dialogs.
 
-## 11. 以后要加功能时
+## 11. When adding features
 
-- **新的界面文字**：先在 `src/shared/i18n/zh.ts` 里加，再在 `en.ts` 里加同名的一项（见第 7 节）。不要在组件、菜单、报错里直接写中文或英文。
-- **再加一种语言**：在 `src/shared/i18n/` 里照着 `en.ts` 写一份；`index.ts` 的 `Lang`、`LANGS`、`LANGUAGE_NAMES`、`HTML_LANG`、`CATALOGS`
-  加上它，`guessLang` 认得它；`main/app/language.ts` 的 `chromiumLocale`；`electron-builder.yml` 的 `electronLanguages` 加上对应的语言包。
-  语言选择页、菜单、欢迎页上的切换都是按 `LANGS` 列出来的，不用改。
-- **新的格式或节点（颜色、标题、表格、图片）**：在 `src/renderer/src/editor/extensions.ts` 加扩展；`src/shared/text.ts` 里的纯文本提取要认识新节点；更新 `docs/FILE_FORMAT.md`。如果旧版软件打开后会丢信息，提高 `PAYLOAD_VERSION`。
-- **图片等二进制内容**：内容块区已经是“任意字节 + 引用”的结构，可以直接放二进制块，在索引里加引用即可。
-- **文件级设置**：索引里预留了 `settings`。
-- **新的 IPC 接口**：在 `src/shared/api.ts` 的 `InvokeApi` 里加一行，再到 `src/main/app/ipc.ts` 实现；类型会强制两边一致。
+- **New interface text**: add it to `src/shared/i18n/zh.ts` first, then add the item with the same name to `en.ts` (see section 7). Don’t write Chinese or English text directly in components, menus or error messages.
+- **Another language**: write a copy in `src/shared/i18n/` modeled on `en.ts`; add it to `Lang`, `LANGS`, `LANGUAGE_NAMES`, `HTML_LANG` and `CATALOGS` in `index.ts`,
+  and teach `guessLang` to recognize it; add it to `chromiumLocale` in `main/app/language.ts`; add the matching language pack to `electronLanguages` in `electron-builder.yml`.
+  The language picker, the menu and the switch on the welcome page are all listed from `LANGS` and need no changes.
+- **New formats or nodes (color, headings, tables, images)**: add the extension in `src/renderer/src/editor/extensions.ts`; the plain-text extraction in `src/shared/text.ts` must recognize the new node; update `docs/FILE_FORMAT.md`. If older versions of the app would lose information when opening such a file, bump `PAYLOAD_VERSION`.
+- **Binary content such as images**: the content-block area is already “arbitrary bytes + references”, so binary blocks can go there directly, with a reference added to the index.
+- **File-level settings**: the index reserves `settings`.
+- **New IPC calls**: add a line to `InvokeApi` in `src/shared/api.ts`, then implement it in `src/main/app/ipc.ts`; the types force both sides to agree.

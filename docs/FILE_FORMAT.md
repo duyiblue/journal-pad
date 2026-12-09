@@ -1,290 +1,291 @@
-# 日本（Journal Pad）的文件格式（.jp）
+# Journal Pad (日本) file format (.jp)
 
-本文档完整描述 `.jp` 文件在磁盘上的格式。格式是公开的：只要有密码，不依赖本软件也能把内容取出来。
-[`tools/decrypt.py`](../tools/decrypt.py) 是一份只照着本文档写的独立 Python 实现（约 150 行），自动化测试会用它交叉验证软件写出的文件。
+This document fully describes the on-disk format of `.jp` files. The format is public: with the password, the content can be extracted without this app.
+[`tools/decrypt.py`](../tools/decrypt.py) is a standalone Python implementation (about 150 lines) written only from this document, and the automated tests use it to cross-check the files the app writes.
 
-当前版本：容器版本 **1**，payload 版本 **1**。所有多字节整数均为**大端**。
+Current versions: container version **1**, payload version **1**. All multi-byte integers are **big-endian**.
 
 ---
 
-## 1. 设计目标
+## 1. Design goals
 
-| 目标 | 做法 |
+| Goal | Approach |
 | --- | --- |
-| 没有密码的人，除了“这是日本文件”和**大致长度**外什么都得不到 | 全部内容（文章、标题、标签、类别、时间、文章数量……）在同一个密文块里；文件总长向上填充到 64 KiB 的整数倍 |
-| 任何篡改、损坏都能被发现 | AES-256-GCM 认证加密，文件头作为附加认证数据（AAD） |
-| 弱一点的密码也难以暴力破解 | scrypt（N = 2¹⁸，r = 8，p = 1）：每猜一次约需 256 MiB 内存、半秒 CPU |
-| 保存不会把文件写坏 | 每次保存都是“写临时文件 → 刷盘 → 读回校验 → 原子改名” |
-| 十年二十年后仍能读 | 只用标准算法（scrypt、HMAC-SHA-256、AES-256-GCM、DEFLATE、JSON、UTF-8），格式公开 |
+| Without the password, nothing can be learned except “this is a Journal Pad file” and its **approximate size** | All content (entries, titles, tags, categories, times, the number of entries…) is in a single ciphertext block; the total file size is padded up to a multiple of 64 KiB |
+| Any tampering or damage is detected | AES-256-GCM authenticated encryption, with the file header as additional authenticated data (AAD) |
+| Even weaker passwords are hard to brute-force | scrypt (N = 2¹⁸, r = 8, p = 1): each guess needs about 256 MiB of memory and half a second of CPU |
+| Saving never corrupts the file | Every save is “write a temporary file → flush it to disk → read it back and verify → atomic rename” |
+| Still readable in ten or twenty years | Only standard algorithms (scrypt, HMAC-SHA-256, AES-256-GCM, DEFLATE, JSON, UTF-8) and a public format |
 
 ---
 
-## 2. 整体结构
+## 2. Overall structure
 
 ```
-┌──────────────────────── 文件 ────────────────────────┐
-│ 文件头（80 字节，明文，参与认证）                        │
+┌──────────────────────── File ────────────────────────┐
+│ Header (80 bytes, plaintext, authenticated)          │
 ├──────────────────────────────────────────────────────┤
-│ 密文（AES-256-GCM），与明文等长                         │
-│   明文 = 8 字节 payload 长度 ‖ payload ‖ 全零填充       │
+│ Ciphertext (AES-256-GCM), same length as plaintext   │
+│   plaintext = 8-byte payload length ‖ payload        │
+│               ‖ zero padding                         │
 ├──────────────────────────────────────────────────────┤
-│ GCM 认证标签（16 字节）                                 │
+│ GCM authentication tag (16 bytes)                    │
 └──────────────────────────────────────────────────────┘
-文件总长度 = 65536 的整数倍
+Total file length = a multiple of 65536
 ```
 
-### 2.1 文件头（80 字节）
+### 2.1 Header (80 bytes)
 
-| 偏移 | 长度 | 内容 |
+| Offset | Length | Content |
 | ---: | ---: | --- |
-| 0 | 6 | 魔数，ASCII `JNLPAD`（Journal Pad） |
+| 0 | 6 | Magic, ASCII `JNLPAD` (Journal Pad) |
 | 6 | 1 | `0x00` |
-| 7 | 1 | 容器版本，目前为 `1` |
-| 8 | 1 | KDF 编号：`1` = scrypt |
-| 9 | 1 | 加密算法编号：`1` = AES-256-GCM |
-| 10 | 1 | scrypt 的 log₂N（本软件写入 `18`；读取时接受 10–20） |
-| 11 | 1 | scrypt 的 r（写入 `8`；接受 1–8） |
-| 12 | 1 | scrypt 的 p（写入 `1`；接受 1–4） |
-| 13 | 3 | 保留，全零 |
-| 16 | 32 | 盐。每次**设置/修改密码**时重新随机生成 |
-| 48 | 16 | 密钥校验值（见 2.3） |
-| 64 | 12 | GCM 随机数（nonce）。**每次写文件**都重新随机生成 |
-| 76 | 4 | 保留，全零 |
+| 7 | 1 | Container version, currently `1` |
+| 8 | 1 | KDF id: `1` = scrypt |
+| 9 | 1 | Cipher id: `1` = AES-256-GCM |
+| 10 | 1 | scrypt log₂N (this app writes `18`; 10–20 accepted when reading) |
+| 11 | 1 | scrypt r (writes `8`; 1–8 accepted) |
+| 12 | 1 | scrypt p (writes `1`; 1–4 accepted) |
+| 13 | 3 | Reserved, all zeros |
+| 16 | 32 | Salt. Regenerated randomly every time the password is **set / changed** |
+| 48 | 16 | Key check value (see 2.3) |
+| 64 | 12 | GCM nonce. Regenerated randomly **every time the file is written** |
+| 76 | 4 | Reserved, all zeros |
 
-读取时对 KDF 参数做范围检查，防止恶意文件用离谱的参数耗尽内存（允许范围内最多需要 128 × 2²⁰ × 8 = 1 GiB）。
+When reading, the KDF parameters are range-checked, so that a malicious file can’t exhaust memory with absurd parameters (within the allowed range, at most 128 × 2²⁰ × 8 = 1 GiB is needed).
 
-### 2.2 密钥派生
-
-```
-密码字节 = UTF-8( NFC规范化(密码) )
-dk       = scrypt(密码字节, 盐, N = 2^logN, r, p, 输出长度 = 96)
-文件密钥     = dk[ 0..32)     ← 加密 .jp 文件
-恢复日志密钥 = dk[32..64)     ← 加密崩溃恢复日志（见第 5 节）
-校验密钥     = dk[64..96)     ← 计算密钥校验值
-```
-
-密码先做 Unicode NFC 规范化，保证同一个密码在不同系统、不同输入法下得到相同的字节。
-
-### 2.3 密钥校验值
+### 2.2 Key derivation
 
 ```
-校验值 = HMAC-SHA-256(校验密钥, "journal-pad-key-check-v1") 的前 16 字节
+password bytes = UTF-8( NFC-normalize(password) )
+dk             = scrypt(password bytes, salt, N = 2^logN, r, p, output length = 96)
+file key       = dk[ 0..32)     ← encrypts the .jp file
+journal key    = dk[32..64)     ← encrypts the crash-recovery journal (see section 5)
+check key      = dk[64..96)     ← computes the key check value
 ```
 
-它的唯一用途是把“密码错误”和“文件损坏”区分开：校验值不匹配 → 密码不对；校验值匹配但 GCM 认证失败 → 文件损坏或被篡改。
-它不会降低安全性：验证一次猜测仍然要完整地跑一遍 scrypt。
+The password is first Unicode NFC-normalized, so the same password yields the same bytes on different systems and with different input methods.
 
-### 2.4 加密
+### 2.3 Key check value
 
 ```
-明文   = uint64_be(payload 长度) ‖ payload ‖ 0x00 × 填充长度
-密文‖标签 = AES-256-GCM(密钥 = 文件密钥, nonce = 头部的 12 字节随机数,
-                        AAD = 完整的 80 字节文件头, 明文)
-文件   = 文件头 ‖ 密文 ‖ 标签(16 字节)
+check value = the first 16 bytes of HMAC-SHA-256(check key, "journal-pad-key-check-v1")
 ```
 
-填充长度取使文件总长成为 65536 的整数倍的最小非负值。填充也在密文之内，外部无法区分哪部分是填充。
+Its only purpose is to tell “wrong password” apart from “damaged file”: if the check value doesn’t match, the password is wrong; if the check value matches but GCM authentication fails, the file is damaged or has been tampered with.
+It doesn’t weaken security: verifying a guess still requires a full scrypt run.
+
+### 2.4 Encryption
+
+```
+plaintext       = uint64_be(payload length) ‖ payload ‖ 0x00 × padding length
+ciphertext‖tag  = AES-256-GCM(key = file key, nonce = the 12-byte nonce in the header,
+                              AAD = the full 80-byte header, plaintext)
+file            = header ‖ ciphertext ‖ tag (16 bytes)
+```
+
+The padding length is the smallest non-negative value that makes the total file length a multiple of 65536. The padding is inside the ciphertext, so from the outside you can’t tell which part is padding.
 
 ---
 
-## 3. payload（解密后的内容）
+## 3. Payload (the decrypted content)
 
 ```
-偏移  长度  内容
-0     4     魔数，ASCII "JPDB"
-4     4     payload 版本（uint32，目前为 1）
-8     4     索引长度 L（uint32）
-12    4     保留，全零
-16    L     索引：UTF-8 编码的 JSON
-16+L  …     内容块区：各篇文章及其历史版本的正文，首尾相接
+offset  length  content
+0       4       magic, ASCII "JPDB"
+4       4       payload version (uint32, currently 1)
+8       4       index length L (uint32)
+12      4       reserved, all zeros
+16      L       index: UTF-8 encoded JSON
+16+L    …       content-block area: the text of every entry and of its earlier versions, back to back
 ```
 
-索引保存全部元数据；正文不在索引里，而是通过“内容引用”指向内容块区。这样打开文件只需解析索引，正文按需读取；保存时没改动的正文原样拷贝。
+The index holds all the metadata; the text isn’t in the index but is referenced through “content references” pointing into the content-block area. So opening a file only requires parsing the index, and text is read on demand; when saving, unchanged text is copied over as is.
 
-### 3.1 内容引用
+### 3.1 Content references
 
-`[offset, length, codec]`——相对内容块区起点的偏移、字节长度、编码方式：
+`[offset, length, codec]`: the offset from the start of the content-block area, the length in bytes, and the encoding:
 
-| codec | 含义 |
+| codec | Meaning |
 | ---: | --- |
-| 0 | 原始 UTF-8 文本 |
-| 1 | raw DEFLATE（RFC 1951，无 zlib/gzip 头）压缩后的 UTF-8 文本 |
+| 0 | Raw UTF-8 text |
+| 1 | UTF-8 text compressed with raw DEFLATE (RFC 1951, no zlib/gzip header) |
 
-解出来的文本是一段 JSON：这篇文章正文的文档树（见第 4 节）。多个引用可以指向同一块内容（例如只改了标题的版本）。
-出现其他 codec 值的文件会被拒绝打开。
+The decoded text is JSON: the document tree of the entry’s text (see section 4). Several references may point to the same block (for example, a version where only the title changed).
+Files containing any other codec value are refused.
 
-### 3.2 索引
+### 3.2 Index
 
 ```jsonc
 {
-  "v": 1,                      // payload 版本
-  "app": "0.1.0",              // 写入该文件的软件版本（仅供排查问题）
-  "fileId": "…",               // 文件的随机标识，创建后不变
-  "createdAt": 1796738400000,  // 文件创建时间（epoch 毫秒）
-  "savedAt": 1796742000000,    // 本次保存时间
-  "saveCount": 42,             // 累计保存次数
-  "rev": "…",                  // 每次保存都变的随机标识（用于匹配恢复日志）
-  "writer": "…",               // 可选：写下这一版的那一次“打开”的随机标识
-  "wseq": 87,                  // 可选：那次打开到保存时为止做过的修改步数（与 writer 成对出现，见第 5 节）
-  "settings": {},              // 文件级设置，目前为空
-  "categories": [ { "id": "…", "name": "日记", "createdAt": 1796738400000 } ],
-  "tags":       [ { "id": "…", "name": "学校", "createdAt": 1796738400000 } ],
+  "v": 1,                      // payload version
+  "app": "0.1.0",              // version of the app that wrote the file (for troubleshooting only)
+  "fileId": "…",               // random identifier of the file, fixed after creation
+  "createdAt": 1796738400000,  // when the file was created (epoch milliseconds)
+  "savedAt": 1796742000000,    // when this save happened
+  "saveCount": 42,             // total number of saves
+  "rev": "…",                  // random identifier that changes on every save (used to match recovery journals)
+  "writer": "…",               // optional: random identifier of the session that wrote this version
+  "wseq": 87,                  // optional: modification steps that session had made by this save (paired with writer, see section 5)
+  "settings": {},              // file-level settings, currently empty
+  "categories": [ { "id": "…", "name": "Diary", "createdAt": 1796738400000 } ],
+  "tags":       [ { "id": "…", "name": "school", "createdAt": 1796738400000 } ],
   "articles": [
     {
       "id": "…",
-      "title": "标题",
-      "cat": "类别 id",                    // 有且只有一个，必须存在于 categories
-      "tags": ["标签 id", "…"],            // 可以为空，每个都必须存在于 tags
-      "inherent": "2026-12-08T21:30:00",   // 固有时间：不带时区的本地墙上时间
-      "created": 1796738400000,            // 创建时间（epoch 毫秒）
-      "edited": 1796741000000,             // 当前内容最近一次修改的时间
-      "deleted": null,                     // 进入回收站的时间；null = 未删除
-      "words": 1234, "chars": 2345,        // 字数、字符数（缓存值）
-      "excerpt": "正文开头的一小段……",       // 列表里显示的摘要（缓存值）
-      "modified": [1796739000000, …],      // 历次修改时间（完整记录）
-      "blob": [0, 812, 1],                 // 当前正文的内容引用
-      "versions": [                        // 仍保留着完整内容的历史版本，旧 → 新
-        { "t": 1796739000000, "title": "当时的标题", "words": 900, "blob": [812, 640, 1] }
+      "title": "Title",
+      "cat": "category id",                // exactly one; must exist in categories
+      "tags": ["tag id", "…"],             // may be empty; each must exist in tags
+      "inherent": "2026-12-08T21:30:00",   // entry date: local wall-clock time without a time zone
+      "created": 1796738400000,            // creation time (epoch milliseconds)
+      "edited": 1796741000000,             // when the current content was last modified
+      "deleted": null,                     // when it went into the Trash; null = not deleted
+      "words": 1234, "chars": 2345,        // word count, character count (cached values)
+      "excerpt": "The first few words…",   // excerpt shown in the list (cached value)
+      "modified": [1796739000000, …],      // every modification time (complete record)
+      "blob": [0, 812, 1],                 // content reference of the current text
+      "versions": [                        // earlier versions whose full content is still kept, old → new
+        { "t": 1796739000000, "title": "The title back then", "words": 900, "blob": [812, 640, 1] }
       ]
     }
   ]
 }
 ```
 
-说明：
+Notes:
 
-- **固有时间**是“这篇文章写的是哪一天、哪一刻”，由用户决定，与物理时间无关，所以存成不带时区的字符串；按字典序比较即为先后。
-- **modified** 在每次保存时追加：只有标题或正文真的变了才记一条（时间取内容最后一次被编辑的时刻）。只改类别、标签、固有时间不算修改。
-- **versions** 是每次保存时被替换掉的“上一版”。为控制文件大小会自动稀疏：24 小时内全部保留；24 小时–30 天内每个整点小时保留最后一个；30 天以前每个自然日保留最后一个。`modified` 不受稀疏影响。
-- 类别、标签的顺序即数组顺序（用户可调整）。
+- The **entry date** (`inherent`) is “which day and moment this entry is about”. The user decides it and it’s unrelated to physical time, so it’s stored as a string without a time zone; lexicographic order is chronological order.
+- **modified** is appended to on each save: an item is recorded only if the title or the text actually changed (the time is when the content was last edited). Changing only the category, tags or entry date doesn’t count as a modification.
+- **versions** holds the “previous version” replaced at each save. To limit file size they’re thinned out automatically: all are kept within 24 hours; between 24 hours and 30 days, the last one in each whole hour is kept; beyond 30 days, the last one of each calendar day is kept. `modified` isn’t affected by thinning.
+- The order of categories and tags is the array order (the user can rearrange it).
 
-读取时会逐字段校验索引（类型、引用是否越界、类别/标签是否存在、id 是否重复……），不合法即拒绝打开。
+When reading, the index is validated field by field (types, out-of-range references, whether categories/tags exist, duplicate ids…), and the file is refused if anything is invalid.
 
-**兼容性约定**：本软件再次保存时只会写出它认识的字段，不认识的字段会被丢掉。所以今后凡是新增“丢了就会出问题”的字段，都必须提高 payload 版本号。
+**Compatibility rule**: when this app saves again, it writes out only the fields it knows, and unknown fields are dropped. So from now on, adding any field whose loss would cause problems requires bumping the payload version.
 
 ---
 
-## 4. 正文的文档树
+## 4. Document tree of the text
 
-正文是 [ProseMirror](https://prosemirror.net/) 文档的 JSON 形式。
+The text is a [ProseMirror](https://prosemirror.net/) document in JSON form.
 
-节点：
+Nodes:
 
-| type | 说明 | 属性 |
+| type | Description | Attributes |
 | --- | --- | --- |
-| `doc` | 根节点，子节点为块 | |
-| `paragraph` | 段落 | `textAlign`: `null` / `"center"` / `"right"` / `"justify"` |
-| `bulletList` | 项目符号列表，子节点为 `listItem` | |
-| `orderedList` | 编号列表，子节点为 `listItem` | `start`（起始编号）、`type` |
-| `listItem` | 列表项，子节点为块（可嵌套列表） | |
-| `hardBreak` | 段内换行 | |
-| `text` | 文本，内容在 `text` 字段，格式在 `marks` 数组 | |
+| `doc` | Root node; its children are blocks | |
+| `paragraph` | Paragraph | `textAlign`: `null` / `"center"` / `"right"` / `"justify"` |
+| `bulletList` | Bulleted list; its children are `listItem` | |
+| `orderedList` | Numbered list; its children are `listItem` | `start` (starting number), `type` |
+| `listItem` | List item; its children are blocks (lists can nest) | |
+| `hardBreak` | Line break within a paragraph | |
+| `text` | Text; the content is in the `text` field, the formatting in the `marks` array | |
 
-标记（marks）：
+Marks:
 
-| type | 说明 | 属性 |
+| type | Description | Attributes |
 | --- | --- | --- |
-| `bold` / `italic` / `underline` / `strike` | 加粗 / 斜体 / 下划线 / 删除线 | |
-| `textStyle` | 字体与字号 | `fontFamily`：CSS font-family 值或 `null`；`fontSize`：磅值（数字）或 `null` |
+| `bold` / `italic` / `underline` / `strike` | Bold / italic / underline / strikethrough | |
+| `textStyle` | Font and size | `fontFamily`: a CSS font-family value or `null`; `fontSize`: size in points (a number) or `null` |
 
-例：
+Example:
 
 ```json
 { "type": "doc", "content": [
   { "type": "paragraph", "attrs": { "textAlign": null }, "content": [
-    { "type": "text", "text": "普通文字，" },
-    { "type": "text", "text": "加粗的小二号字", "marks": [
+    { "type": "text", "text": "Plain text, " },
+    { "type": "text", "text": "bold text at 18 pt", "marks": [
       { "type": "textStyle", "attrs": { "fontFamily": null, "fontSize": 18 } },
       { "type": "bold" } ] } ] } ] }
 ```
 
-以后增加表格、图片等节点类型时，如果旧版软件无法安全处理，会提高 payload 版本号；旧版软件遇到更高的版本号会拒绝打开并提示升级，而不是冒险改写。
+When node types such as tables and images are added later, the payload version will be bumped if older versions of the app can’t handle them safely; an older app that meets a higher version refuses to open the file and asks for an upgrade, rather than risk rewriting it.
 
 ---
 
-## 5. 崩溃恢复日志
+## 5. Crash-recovery journal
 
-日志不属于 `.jp` 文件本身，而是软件运行期间写在**应用数据目录**里的一个独立文件（macOS：`~/Library/Application Support/日本/recovery/`）。
-它保存“相对上次保存的全部未保存改动”，在正常保存或选择“不保存”关闭时删除。
+The journal isn’t part of the `.jp` file; it’s a separate file the app writes in the **application data folder** while running (on macOS: `~/Library/Application Support/日本/recovery/`).
+It holds “all unsaved changes relative to the last save”, and it’s deleted after a normal save or when closing with “Don’t Save”.
 
 ```
-偏移  长度  内容
-0     6     魔数，ASCII "JPJRNL"
-6     1     0x00
-7     1     版本，目前为 1
-8     12    GCM 随机数
-20    12    保留，全零
-32    …     密文（AES-256-GCM，密钥 = 恢复日志密钥，AAD = 这 32 字节头）
-末尾  16    GCM 认证标签
+offset  length  content
+0       6       magic, ASCII "JPJRNL"
+6       1       0x00
+7       1       version, currently 1
+8       12      GCM nonce
+20      12      reserved, all zeros
+32      …       ciphertext (AES-256-GCM, key = journal key, AAD = this 32-byte header)
+end     16      GCM authentication tag
 ```
 
-明文同样是 `uint64_be(长度) ‖ 内容 ‖ 填充`，文件总长填充到 4096 的整数倍。内容是一段 JSON：
+The plaintext is again `uint64_be(length) ‖ content ‖ padding`, with the total file length padded to a multiple of 4096. The content is JSON:
 
 ```jsonc
 {
   "v": 1,
-  "fileId": "…",            // 属于哪个文件
-  "baseRev": "…",           // 这些改动基于哪一次保存（对应索引里的 rev）
+  "fileId": "…",            // which file it belongs to
+  "baseRev": "…",           // which save these changes are based on (matches rev in the index)
   "baseSaveCount": 42,
   "baseSavedAt": 1796742000000,
   "writtenAt": 1796743000000,
-  "session": "…",           // 写这份日志的那一次“打开”的随机标识
-  "seq": 53,                // 写日志时，那次打开已经做过的修改步数
-  "path": "/…/日记.jp",      // 写日志时文件所在的路径
-  "categories": [ … ],      // 仅当类别表有改动时出现（完整的新表）
-  "tags": [ … ],            // 同上
-  "settings": { … },        // 同上
-  "articles": [             // 有改动的文章的完整当前状态
+  "session": "…",           // random identifier of the session that wrote this journal
+  "seq": 53,                // modification steps that session had made when writing the journal
+  "path": "/…/journal.jp",  // where the file was when the journal was written
+  "categories": [ … ],      // present only if the category list changed (the complete new list)
+  "tags": [ … ],            // likewise
+  "settings": { … },        // likewise
+  "articles": [             // the complete current state of each changed entry
     { "id": "…", "title": "…", "cat": "…", "tags": [], "inherent": "…",
       "created": 0, "edited": 0, "deleted": null, "words": 0, "chars": 0, "excerpt": "…",
-      "doc": "{…文档树的 JSON 字符串…}" }   // 正文没变时省略 doc
+      "doc": "{…JSON string of the document tree…}" }   // doc is omitted when the text didn’t change
   ],
-  "purged": ["已永久删除的文章 id", "…"]
+  "purged": ["id of a permanently deleted entry", "…"]
 }
 ```
 
-由于密钥来自同一个密码和盐，没有密码同样无法读取日志内容。
+Since the key comes from the same password and salt, the journal can’t be read without the password either.
 
-**文件名**：`<A>.<B>.jpj`，其中
+**File name**: `<A>.<B>.jpj`, where
 
 ```
-A = SHA-256("journal-pad-journal:" + fileId + ":" + 文件的真实路径) 的前 32 个十六进制字符
-B = SHA-256("journal-pad-journal-key:" + fileId + ":" + 盐的十六进制) 的前 8 个十六进制字符
+A = the first 32 hex characters of SHA-256("journal-pad-journal:" + fileId + ":" + the file's real path)
+B = the first 8 hex characters of SHA-256("journal-pad-journal-key:" + fileId + ":" + the salt in hex)
 ```
 
-两段都掺了 `fileId`（只存在于加密内容里），所以文件名不含任何可读信息，也无法和某个 `.jp` 文件对上号。
+Both parts mix in `fileId` (which exists only inside the encrypted content), so the file name contains no readable information and can’t be matched to a particular `.jp` file.
 
-- **日志属于“某个位置上的某个文件”。** 把文件复制一份、或者另存为，得到的是两个各自独立的文件，各有各的日志（自动备份也一样，见第 6 节）。
-- **文件被移动或改名之后**，日志还在旧路径的名下。打开文件时如果自己名下没有日志，软件会在恢复目录里找“用这把密钥解得开、`fileId` 相同”的日志；只要日志里记录的 `path` 上没有放着同一把密钥（同一个盐）的文件，就认领它。
-- **保存之后残留的旧日志不再提示。** 如果日志的 `session` 等于索引里的 `writer`，且 `seq` ≤ `wseq`，说明写日志的那次打开随后成功保存过，日志里的内容已经全部在文件里了（保存成功、日志还没删干净就断电时会遇到），直接丢弃。日志内容与文件完全一致时同样丢弃。
-- **修改密码**：先用新密钥把日志写到“新盐”对应的名字下，再替换 `.jp` 文件，最后删除旧名字下的日志。任何一步断电，磁盘上都留有一份和文件同一把密钥的日志；新日志写不成则整个修改作罢。
+- **A journal belongs to “a particular file at a particular location”.** Copying a file, or saving it under another name, gives two independent files, each with its own journal (the same goes for automatic backups, see section 6).
+- **After a file is moved or renamed**, its journal is still filed under the old path. When a file being opened has no journal under its own name, the app looks in the recovery folder for a journal “that this key can decrypt and that has the same `fileId`”; it claims that journal as long as the `path` recorded in it doesn’t hold a file with the same key (the same salt).
+- **Old journals left over after a save no longer trigger a prompt.** If the journal’s `session` equals the index’s `writer` and `seq` ≤ `wseq`, the session that wrote the journal later saved successfully, so everything in the journal is already in the file (this happens if the power goes out after a successful save but before the journal has been deleted); the journal is simply discarded. It’s also discarded when its content matches the file exactly.
+- **Changing the password**: first write the journal under the name for the “new salt”, with the new key; then replace the `.jp` file; and finally delete the journal under the old name. Whichever step the power goes out at, there’s always a journal on disk under the same key as the file; if the new journal can’t be written, the whole password change is abandoned.
 
 ---
 
-## 6. 自动备份
+## 6. Automatic backups
 
-每个自然日第一次覆盖保存之前，软件会把磁盘上现有的文件**原样**复制一份到
-`<应用数据目录>/backups/<SHA-256("journal-pad-backup:" + fileId + ":" + 文件的真实路径) 前 32 位>/YYYY-MM-DD.jp`，保留最近 7 份。
-备份就是当时的 `.jp` 文件：复制到别处之后，用当时的密码就能打开。修改密码时，旧密码加密的备份会被清除。
+Before the first save that overwrites the file on each calendar day, the app copies the existing file on disk **as is** to
+`<application data folder>/backups/<the first 32 characters of SHA-256("journal-pad-backup:" + fileId + ":" + the file's real path)>/YYYY-MM-DD.jp`, keeping the latest 7.
+A backup is simply the `.jp` file as it was at that time: copy it elsewhere and open it with the password from that time. When the password is changed, backups encrypted with the old password are removed.
 
-软件不允许就地打开备份目录里的文件（它们会被定期清理），也不允许把文件新建或另存到应用数据目录里。
+The app won’t open files in place inside the backups folder (they’re cleaned up regularly), and won’t create or save files into the application data folder either.
 
 ---
 
-## 7. 用 Python 解密的最小示例
+## 7. Minimal decryption example in Python
 
 ```python
 import hashlib, hmac, json, struct, unicodedata, zlib
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-data = open("日记.jp", "rb").read()
+data = open("journal.jp", "rb").read()
 assert data[:6] == b"JNLPAD"
 log_n, r, p = data[10], data[11], data[12]
 salt, kcv, nonce = data[16:48], data[48:64], data[64:76]
 
-pw = unicodedata.normalize("NFC", "你的密码").encode()
+pw = unicodedata.normalize("NFC", "your password").encode()
 dk = hashlib.scrypt(pw, salt=salt, n=1 << log_n, r=r, p=p, dklen=96, maxmem=2**30)
-assert hmac.new(dk[64:], b"journal-pad-key-check-v1", "sha256").digest()[:16] == kcv, "密码不对"
+assert hmac.new(dk[64:], b"journal-pad-key-check-v1", "sha256").digest()[:16] == kcv, "wrong password"
 
 plain = AESGCM(dk[:32]).decrypt(nonce, data[80:], data[:80])
 payload = plain[8 : 8 + struct.unpack(">Q", plain[:8])[0]]
