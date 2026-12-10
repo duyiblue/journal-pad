@@ -9,6 +9,7 @@
  */
 
 import { vi } from 'vitest';
+import { sanitizePrefs } from '../../src/main/app/config';
 import { FileSession } from '../../src/main/fileSession';
 import { searchVault } from '../../src/main/search';
 import { saveResultOf, stateOf } from '../../src/main/sessionView';
@@ -18,7 +19,7 @@ import { toErrorInfo, JournalPadError } from '../../src/shared/errors';
 // 界面那一侧的在 bootRenderer 里随界面模块一起重新加载，是另一份——正像真实应用里两个进程各有一份。
 import { setLang as setMainLang, type Lang } from '../../src/shared/i18n';
 import { DEFAULT_ALIGN, docToText } from '../../src/shared/text';
-import { DEFAULT_PREFS, type BootState, type Change, type DocJson, type RecoveryInfo } from '../../src/shared/types';
+import { DEFAULT_PREFS, type BootState, type Change, type DocJson, type Prefs, type RecoveryInfo } from '../../src/shared/types';
 import { makeTempEnv, type TempEnv } from '../unit/helpers';
 
 export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -50,6 +51,8 @@ export class FakeMain {
   recovery: RecoveryInfo | null = null;
   /** 这台“电脑”上选定的界面语言（null：还没选过）。 */
   language: Lang | null = 'zh';
+  /** 这台“电脑”上的界面偏好。 */
+  prefs: Prefs = { ...DEFAULT_PREFS };
 
   private readonly listeners = new Map<string, Set<(payload: unknown) => void>>();
   private inTail: Promise<void> = Promise.resolve();
@@ -219,7 +222,7 @@ export class FakeMain {
       appVersion: 'test',
       language: this.language,
       systemLanguage: 'zh',
-      prefs: { ...DEFAULT_PREFS },
+      prefs: { ...this.prefs },
       recentFiles: [],
       session: this.hasSession ? stateOf(this.session) : null,
       recovery: this.hasSession ? this.recovery : null,
@@ -228,7 +231,11 @@ export class FakeMain {
       pendingInfo: null,
       testMode: true,
     }),
-    setPrefs: (patch: object) => ({ ...DEFAULT_PREFS, ...patch }),
+    // 照着 config.ts 的 setPrefs：在原有的偏好上改，答复的是改完之后的整份偏好
+    setPrefs: (patch: object) => {
+      this.prefs = sanitizePrefs({ ...this.prefs, ...patch }, this.prefs);
+      return { ...this.prefs };
+    },
     setLanguage: (lang: Lang) => {
       // 照着 menu.ts 的 applyLanguage：记下来、主进程自己换过去、通知界面
       this.language = lang;

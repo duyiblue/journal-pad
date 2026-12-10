@@ -123,6 +123,8 @@ To keep files from growing forever, old versions are thinned out automatically: 
 
 Typing `- ` or `1. ` at the start of a line starts a list. At the bottom of the font menu you can set the default font and size for body text (a display preference on this computer only; the content of entries isn’t changed).
 
+To change the width of the sidebar or the entry list, drag the line on its right edge: the column follows the pointer as you drag. Double-click the line to return that column to its default width. Every column keeps a minimum width, so the two lines never cross and no column can be squeezed out of the window; in a narrow window the editor gives way first, then the entry list, then the sidebar, and they go back to the widths you chose when the window gets wider. When a column is too narrow for something, it is shown more compactly rather than cut off: New Entry shrinks to a plus sign, hints inside the search and find boxes get shorter, and long category and tag names wrap or end in an ellipsis. The widths are also a display preference on this computer only.
+
 The interface follows the system’s light / dark appearance:
 
 ![Dark appearance](docs/images/dark.png)

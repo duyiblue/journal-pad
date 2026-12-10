@@ -398,6 +398,11 @@ export const zh = {
     newTag: { title: '新建标签', label: '标签名称', placeholder: '例如：旅游', confirm: '创建' },
   },
 
+  workspace: {
+    /** 栏与栏之间那条竖线上的提示。 */
+    splitterTitle: '拖动可调整栏宽；双击恢复默认宽度',
+  },
+
   sidebar: {
     all: '全部文章',
     categories: '类别',
@@ -427,6 +432,8 @@ export const zh = {
     hits: (n: number, capped: boolean) => `${n}${capped ? '+' : ''} 处`,
     sort: { inherent: '按固有时间', created: '按创建时间', edited: '按修改时间', title: '按标题' },
     searchPlaceholder: '搜索所有文章（精确匹配）',
+    /** 搜索框窄到放不下上面那一句时用的（中栏最窄时也放得下）。 */
+    searchPlaceholderShort: '搜索所有文章',
     searchTitle: '在所有文章的标题和正文里做精确匹配',
     clearSearch: '清除搜索',
     matchCase: '区分大小写',
@@ -539,6 +546,8 @@ export const zh = {
     hideReplace: '收起替换',
     showReplace: '展开替换',
     placeholder: '在本文中查找',
+    /** 查找框窄到放不下上面那一句时用的。 */
+    placeholderShort: '查找',
     matchCase: '区分大小写',
     wholeWord: '全字匹配',
     previous: '上一处',
@@ -759,6 +768,10 @@ export const zh = {
           `每天第一次保存前，软件会把旧文件原样留一份（同样是加密的），保留最近 7 份，放在 \`${backups}\` 下面。要用某一份时，先把它**复制到别的文件夹**再打开。`,
           `自动备份和原文件通常在同一块硬盘上，防不了硬盘损坏。请自己定期把 \`.${ext}\` 文件复制到别处——它是加密的，放在哪里都安全。`,
         ],
+      },
+      {
+        heading: '栏宽',
+        items: ['按住栏与栏之间的竖线拖动，可以调整左栏、中栏的宽度；**双击**竖线，它左边那一栏恢复默认宽度。'],
       },
       {
         heading: '界面语言',

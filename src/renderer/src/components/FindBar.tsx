@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { SearchOptions } from '../../../shared/search';
 import { closeFind } from '../actions';
 import { controller } from '../editor/controller';
+import { useFittingPlaceholder } from '../fit';
 import { useT } from '../i18n';
 import { imeKey } from '../ime';
 import { toast, useStore } from '../store';
@@ -49,6 +50,8 @@ export function FindBar(): React.JSX.Element {
   };
 
   const position = snap.findCount === 0 ? (query ? t.find.noResults : '') : `${snap.findActive + 1} / ${snap.findCount}`;
+  // 编辑区窄的时候查找框会跟着变窄：提示文字放不下就换成短的。
+  const findHint = useFittingPlaceholder(inputRef, t.find.placeholder, t.find.placeholderShort);
 
   return (
     <div
@@ -71,7 +74,7 @@ export function FindBar(): React.JSX.Element {
             ref={inputRef}
             className="find-input"
             value={query}
-            placeholder={t.find.placeholder}
+            placeholder={findHint}
             spellCheck={false}
             data-testid="find-input"
             onChange={(e) => apply(e.target.value, options)}
@@ -82,32 +85,34 @@ export function FindBar(): React.JSX.Element {
               }
             }}
           />
-          <span className={`find-count ${query && snap.findCount === 0 ? 'none' : ''}`} data-testid="find-count">
-            {position}
-          </span>
-          <button
-            className={`icon-btn toggle ${options.caseSensitive ? 'on' : ''}`}
-            title={t.find.matchCase}
-            onClick={() => apply(query, { ...options, caseSensitive: !options.caseSensitive })}
-          >
-            <CaseSensitive size={16} />
-          </button>
-          <button
-            className={`icon-btn toggle ${options.wholeWord ? 'on' : ''}`}
-            title={t.find.wholeWord}
-            onClick={() => apply(query, { ...options, wholeWord: !options.wholeWord })}
-          >
-            <WholeWord size={16} />
-          </button>
-          <button className="icon-btn" title={t.common.shortcut(t.find.previous, '⇧Enter')} disabled={snap.findCount === 0} onClick={() => controller.findStep(-1)} data-testid="find-prev">
-            <ChevronUp size={16} />
-          </button>
-          <button className="icon-btn" title={t.common.shortcut(t.find.next, 'Enter')} disabled={snap.findCount === 0} onClick={() => controller.findStep(1)} data-testid="find-next">
-            <ChevronDown size={16} />
-          </button>
-          <button className="icon-btn" title={t.common.shortcut(t.common.close, 'Esc')} onClick={closeFind} data-testid="find-close">
-            <X size={16} />
-          </button>
+          <div className="find-tail">
+            <span className={`find-count ${query && snap.findCount === 0 ? 'none' : ''}`} data-testid="find-count">
+              {position}
+            </span>
+            <button
+              className={`icon-btn toggle ${options.caseSensitive ? 'on' : ''}`}
+              title={t.find.matchCase}
+              onClick={() => apply(query, { ...options, caseSensitive: !options.caseSensitive })}
+            >
+              <CaseSensitive size={16} />
+            </button>
+            <button
+              className={`icon-btn toggle ${options.wholeWord ? 'on' : ''}`}
+              title={t.find.wholeWord}
+              onClick={() => apply(query, { ...options, wholeWord: !options.wholeWord })}
+            >
+              <WholeWord size={16} />
+            </button>
+            <button className="icon-btn" title={t.common.shortcut(t.find.previous, '⇧Enter')} disabled={snap.findCount === 0} onClick={() => controller.findStep(-1)} data-testid="find-prev">
+              <ChevronUp size={16} />
+            </button>
+            <button className="icon-btn" title={t.common.shortcut(t.find.next, 'Enter')} disabled={snap.findCount === 0} onClick={() => controller.findStep(1)} data-testid="find-next">
+              <ChevronDown size={16} />
+            </button>
+            <button className="icon-btn" title={t.common.shortcut(t.common.close, 'Esc')} onClick={closeFind} data-testid="find-close">
+              <X size={16} />
+            </button>
+          </div>
         </div>
         {showReplace && (
           <div className="find-row">
@@ -125,25 +130,27 @@ export function FindBar(): React.JSX.Element {
                 }
               }}
             />
-            <button
-              className="btn small"
-              disabled={snap.findCount === 0 || !snap.editable}
-              onClick={() => controller.replaceOne(replacement)}
-              data-testid="replace-one"
-            >
-              {t.find.replace}
-            </button>
-            <button
-              className="btn small"
-              disabled={snap.findCount === 0 || !snap.editable}
-              data-testid="replace-all"
-              onClick={() => {
-                const n = controller.replaceEvery(replacement);
-                if (n > 0) toast(t.actions.replaced(n));
-              }}
-            >
-              {t.find.replaceAll}
-            </button>
+            <div className="find-tail">
+              <button
+                className="btn small"
+                disabled={snap.findCount === 0 || !snap.editable}
+                onClick={() => controller.replaceOne(replacement)}
+                data-testid="replace-one"
+              >
+                {t.find.replace}
+              </button>
+              <button
+                className="btn small"
+                disabled={snap.findCount === 0 || !snap.editable}
+                data-testid="replace-all"
+                onClick={() => {
+                  const n = controller.replaceEvery(replacement);
+                  if (n > 0) toast(t.actions.replaced(n));
+                }}
+              >
+                {t.find.replaceAll}
+              </button>
+            </div>
           </div>
         )}
       </div>

@@ -1,4 +1,4 @@
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, CaseSensitive, Plus, Search, WholeWord, X } from 'lucide-react';
+import { ArrowDownWideNarrow, ArrowUpNarrowWide, CaseSensitive, Plus, Search, Trash2, WholeWord, X } from 'lucide-react';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { Range } from '../../../shared/search';
 import { formatStampCompact, stampWeekday } from '../../../shared/time';
@@ -19,6 +19,7 @@ import {
 } from '../actions';
 import { buildRows, describeTimeSel, matchesFilter, monthLabel, sortArticles, type Row } from '../derive';
 import { controller } from '../editor/controller';
+import { useFittingPlaceholder, useTightWhenOverflowing } from '../fit';
 import { useT } from '../i18n';
 import { imeKey } from '../ime';
 import { useStore } from '../store';
@@ -87,11 +88,15 @@ const ArticleRow = memo(function ArticleRow({ meta, unsynced, hit, active, compa
           {formatStampCompact(meta.inherent, false)} {stampWeekday(meta.inherent)}
         </span>
         <span className="row-cat">{categoryName}</span>
-        {tagNames.map((name) => (
-          <span className="row-tag" key={name}>
-            #{name}
+        {tagNames.length > 0 && (
+          <span className="row-tags">
+            {tagNames.map((name) => (
+              <span className="row-tag" key={name}>
+                #{name}
+              </span>
+            ))}
           </span>
-        ))}
+        )}
       </div>
       {!compact && <div className="row-excerpt">{body}</div>}
     </button>
@@ -119,6 +124,7 @@ export function ArticleList(): React.JSX.Element {
   const locked = useStore((s) => s.recovery !== null);
 
   const searchRef = useRef<HTMLInputElement>(null);
+  const toolsRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewH, setViewH] = useState(600);
@@ -249,6 +255,9 @@ export function ArticleList(): React.JSX.Element {
   };
 
   const inTrash = nav.kind === 'trash';
+  // 中栏可以拖得很窄：搜索框里的提示放不下就换成短的；排序那一排放不下，“新建文章”就只留图标。
+  const searchHint = useFittingPlaceholder(searchRef, t.list.searchPlaceholder, t.list.searchPlaceholderShort);
+  useTightWhenOverflowing(toolsRef, [t, inTrash, sortKey]);
   const totalMatches = hits ? sorted.reduce((n, a) => n + (hits.get(a.id)?.count ?? 0), 0) : 0;
   const hasChips = nav.kind === 'category' || tagFilter.length > 0 || timeSel !== null;
 
@@ -260,7 +269,7 @@ export function ArticleList(): React.JSX.Element {
           <input
             ref={searchRef}
             value={query}
-            placeholder={t.list.searchPlaceholder}
+            placeholder={searchHint}
             title={t.list.searchTitle}
             spellCheck={false}
             data-testid="search-input"
@@ -301,7 +310,7 @@ export function ArticleList(): React.JSX.Element {
           </button>
         </div>
 
-        <div className="list-tools">
+        <div className="list-tools" ref={toolsRef} data-testid="list-tools">
           <select
             className="mini-select"
             value={sortKey}
@@ -325,12 +334,28 @@ export function ArticleList(): React.JSX.Element {
           </button>
           <span className="spacer" />
           {inTrash ? (
-            <button className="btn small danger" onClick={() => void emptyTrash()} disabled={sorted.length === 0 || locked} data-testid="empty-trash">
-              {t.list.emptyTrash}
+            <button
+              className="btn small danger"
+              onClick={() => void emptyTrash()}
+              disabled={sorted.length === 0 || locked}
+              data-testid="empty-trash"
+              title={t.list.emptyTrash}
+              aria-label={t.list.emptyTrash}
+            >
+              <Trash2 size={14} className="tight-only" />
+              <span className="btn-label">{t.list.emptyTrash}</span>
             </button>
           ) : (
-            <button className="btn small primary" onClick={() => void newArticle()} disabled={locked} data-testid="new-article" title={t.list.newArticle}>
-              <Plus size={14} /> {t.list.newArticle}
+            <button
+              className="btn small primary"
+              onClick={() => void newArticle()}
+              disabled={locked}
+              data-testid="new-article"
+              title={t.list.newArticle}
+              aria-label={t.list.newArticle}
+            >
+              <Plus size={14} />
+              <span className="btn-label">{t.list.newArticle}</span>
             </button>
           )}
         </div>
@@ -339,7 +364,7 @@ export function ArticleList(): React.JSX.Element {
           <div className="chips" data-testid="filter-chips">
             {nav.kind === 'category' && (
               <span className="chip">
-                {t.list.categoryChip(categoryNames.get(nav.id) ?? '')}
+                <span className="chip-text">{t.list.categoryChip(categoryNames.get(nav.id) ?? '')}</span>
                 <button onClick={() => setNav({ kind: 'all' })} title={t.list.removeFilter}>
                   <X size={12} />
                 </button>
@@ -347,7 +372,7 @@ export function ArticleList(): React.JSX.Element {
             )}
             {tagFilter.map((tagId) => (
               <span className="chip" key={tagId}>
-                #{tagNames.get(tagId) ?? ''}
+                <span className="chip-text">#{tagNames.get(tagId) ?? ''}</span>
                 <button onClick={() => toggleTagFilter(tagId, true)} title={t.list.removeFilter}>
                   <X size={12} />
                 </button>
@@ -355,7 +380,7 @@ export function ArticleList(): React.JSX.Element {
             ))}
             {timeSel && (
               <span className="chip">
-                {describeTimeSel(timeSel)}
+                <span className="chip-text">{describeTimeSel(timeSel)}</span>
                 <button onClick={() => setTimeSel(null)} title={t.list.removeFilter}>
                   <X size={12} />
                 </button>

@@ -13,6 +13,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { IPC_EVENT, type EventMap, type EventName } from '../../shared/api';
 import { toErrorInfo, JournalPadError } from '../../shared/errors';
 import { t } from '../../shared/i18n';
+import { WINDOW_MIN_WIDTH } from '../../shared/layout';
 import type { FileSession, SessionEnv } from '../fileSession';
 import type { AppConfig } from './config';
 import { isAsking, showMessage } from './dialogs';
@@ -195,7 +196,7 @@ export function createWindow(init: { openPath?: string; createPath?: string; inf
     height: b.height,
     x: b.x,
     y: b.y,
-    minWidth: 900,
+    minWidth: WINDOW_MIN_WIDTH,
     minHeight: 560,
     show: false,
     title: t().app.name,

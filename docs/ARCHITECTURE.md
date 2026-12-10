@@ -202,6 +202,37 @@ These were all learned the hard way; please keep them when changing the interfac
   (if focus went back to the title field, undo would only undo the title field’s own typing, which looks like “undo doesn’t work”).
 - **When what a dialog points at is gone, the dialog closes too.** A version-history dialog for an entry, or a delete-category dialog for a category, can’t draw anything
   once that entry / category no longer exists, yet would still block the whole page (`pruneDialog` in `store.ts`).
+- **The three columns always fit in the window, and the two splitters never cross.** The sidebar and the entry list each have a *wanted* width
+  (a preference: set by dragging the splitter on the column’s right edge; double-clicking the splitter restores the default), and the editor takes what is left.
+  What is shown is the wanted widths passed through “it has to fit”: no column goes below its minimum width, and when space runs out the editor gives way first,
+  then the entry list, and only then the sidebar. So whatever the preferences hold and however narrow the window gets, both splitters stay inside the window in order
+  and no column disappears; the wanted widths are left alone, and the columns return to them when the window widens.
+  The rule is `shownColumns` in `src/shared/layout.ts`, and the page is laid out by the style sheet itself with the same arithmetic
+  (`.workspace` in `app.css`; `Workspace` hands it the minimum widths), so it holds on every layout pass without any script having to run. Change the two together:
+  `tests/e2e/layout.e2e.ts` compares the page against `shownColumns` across window widths and random drags.
+  The window’s minimum width (`WINDOW_MIN_WIDTH`) must leave room for the three minimum widths and for the default widths (`tests/unit/layout.test.ts`).
+  While a splitter is dragged, `Splitter` writes the CSS variable on the workspace element directly, so the column follows the pointer without React re-rendering anything,
+  and stores the preference on release; `dragColumn` limits the width to what can be shown, so what is stored is what was on screen.
+  The drag starts from the width actually shown (which may be less than the wanted one in a narrow window), or the line would jump.
+  A press that turns into a drag is not a double-click: Chromium still fires `dblclick` when the second press of a quick pair ends far from where it began,
+  so the splitter ignores a `dblclick` whose press moved more than a few pixels.
+- **Too narrow means compact, never clipped.** The entry list can be dragged down to its minimum width and the editor shrinks with the window,
+  so controls have to cope with less room than their full text needs. How much room that is depends on the language and on the system’s fonts,
+  so it is measured on the spot and never hard-coded (`renderer/src/fit.ts`). `useTightWhenOverflowing` lays a row out in full, checks whether it overflows,
+  and if so marks it `data-tight`, all before the frame is painted; the style sheet decides what “tight” looks like
+  (above the list: “New Entry” / “Empty Trash” become square icon-only buttons, and as a last resort the sort menu gives up some width).
+  It measures again when the row is resized and when what it shows changes (a language switch, entering or leaving the Trash, another sort key).
+  `useFittingPlaceholder` swaps an input’s placeholder for a shorter one when the full one doesn’t fit (the search box, the find box).
+  Anything that shows a user-written name must survive a long name in a narrow column: filter chips wrap onto two lines and then end in an ellipsis;
+  in each row of the list the tags give way first (they get whatever the date and the category name leave over, and are hidden altogether
+  once that is too little to show more than a sliver; a container query on `.row-tags`), and only then is the category name shortened.
+  The find bar never extends beyond the editor: its two inputs share one grid column, which narrows with the editor.
+  A popover (`Popover.tsx`: entry date, tags, font, size) is aligned with its button, which in a narrow editor would push it past the editor’s edge;
+  when it opens, and whenever the area around it or the popover itself changes size, it is moved back just far enough to fit
+  inside the nearest ancestor that would clip it. Two details there are deliberate. A popover that sticks out for an instant lets an auto-focused field
+  scroll the page sideways, so the horizontal scroll position from before it opened is put back first. And the area is watched by its border box,
+  not its content box: a popover that sticks out makes a scroll bar appear and disappear again once it has been moved,
+  which would count as a change of size caused by the observer itself (Chromium reports that as a “ResizeObserver loop” error).
 
 ## 7. Interface language
 
@@ -252,7 +283,8 @@ Not protected against: malware that already controls your computer (key loggers,
 
 ```
 src/shared/      shared by the main process and the interface: types, text statistics, search matching,
-                 entry dates, IPC interface definitions, the app’s names (brand.ts)
+                 entry dates, IPC interface definitions, the app’s names (brand.ts),
+                 the sizing rules of the three columns (layout.ts)
   i18n/          the two sets of interface strings: zh.ts (master), en.ts; current language t() / setLang()
 src/main/
   storage/       container.ts encrypted container · codec.ts plaintext layout · atomic.ts atomic writes
@@ -281,6 +313,8 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
 - `npm test`: unit tests. They cover encryption round trips and tamper detection, index validation, the corner cases of the two states (failed saves, editing during a save, changing content back), recovery journals, password changes, backups, search, word counts and more.
   `naming.test.ts` checks that the names in `package.json`, `electron-builder.yml` and `index.html` match `src/shared/brand.ts`.
   `i18n.test.ts` checks the two sets of interface strings, and that no Chinese text has slipped outside the string catalogs in the source (see section 7).
+  `layout.test.ts` checks the sizing rules of the three columns (section 6): the limits are consistent with each other and with the window’s minimum width,
+  and under random preferences, window widths and drags the splitters stay in order inside the window and no column goes below its minimum.
   `vault-model.test.ts` is a model test of `Vault`: it performs random modifications (including operations squeezed into the middle of a save, failed saves, and discards),
   and at every step compares against a naive reference model: the content in memory, the various “changed” markers, what gets written to the file, and “if it crashed right now, could the file plus the recovery journal restore everything exactly”.
   150 seeds by default; run more with `VAULT_SEEDS=4000 VAULT_STEPS=200 npx vitest run tests/unit/vault-model.test.ts`, and replay one with `VAULT_ONLY=<seed>`, which prints the sequence of operations.
@@ -293,7 +327,11 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   and finally saves and reads everything back from disk to compare. Three rhythms: `any` (typing may happen at any moment), `human` (at the pace of human hands),
   and `chaos` (adding rejected syncs, failed saves, discards, permanent deletion, emptying the Trash, restoring versions, and find and replace).
   20 seeds per rhythm by default; run more with `FUZZ_SEEDS=300 npm run test:renderer -- fuzz`, and replay one with `FUZZ_ONLY=<seed>`, which prints the whole process.
-- `npm run test:e2e`: builds first, then uses Playwright to launch the real app and exercise it step by step: formatting and undo, every branch of saving / closing, recovery after `kill -9`, interface process crashes, categories / tags / entry dates, search and replace, version history, the Trash, password changes, offline verification, and performance with ten thousand entries.
+- `npm run test:e2e`: builds first, then uses Playwright to launch the real app and exercise it step by step: formatting and undo, every branch of saving / closing, recovery after `kill -9`, interface process crashes, categories / tags / entry dates, search and replace, version history, the Trash, password changes, offline verification, performance with ten thousand entries,
+  and resizing the columns (`layout.e2e.ts`: the column follows the pointer before the button is released, double-click restores the default, and the page matches `shownColumns` however the splitters are dragged and the window resized).
+  `narrow.e2e.ts` covers what happens when a column gets narrow: it measures in the running app how much room the full controls need, then checks just above and just below that point
+  (in both languages) that nothing in the list header is ever clipped, that long category names wrap and then end in an ellipsis,
+  and that the find bar and every popover stay inside the narrowest editor, at any zoom, without the page reporting an error.
   `guards.e2e.ts` specifically verifies that “what mustn’t happen really doesn’t”: the page behind a dialog can’t be reached, read-only entries can’t be changed, undo doesn’t leak elsewhere, keys during IME candidate selection aren’t stolen, sync failures are never reported as saved, the page can’t be used until a discard has finished, and so on.
   `launch()` assumes by default that this “computer” has already chosen Chinese (it writes a `config.json` containing only `language` beforehand), and the other tests are written against the Chinese interface;
   `launch({ language: null })` is a first launch with no language chosen yet, which `language.e2e.ts` uses to test the language picker.

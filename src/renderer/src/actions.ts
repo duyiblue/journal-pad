@@ -140,10 +140,21 @@ async function refreshRecent(): Promise<void> {
   }
 }
 
+/** 最近一次改偏好的请求是第几个。 */
+let prefsRequest = 0;
+
+/**
+ * 改界面偏好：这个窗口马上按新的来，同时交给主进程记下。
+ * 主进程的答复是它那边整份偏好；只认最近一次请求的答复——连着改两次时，
+ * 第一次的答复到的时候第二次已经改完了，照它写回去会让界面先退回旧值、再跳回来。
+ */
 export function updatePrefs(patch: Partial<Prefs>): void {
   setState((s) => ({ prefs: { ...s.prefs, ...patch } }));
+  const request = ++prefsRequest;
   api.setPrefs(patch).then(
-    (prefs) => setState({ prefs }),
+    (prefs) => {
+      if (request === prefsRequest) setState({ prefs });
+    },
     () => undefined,
   );
 }

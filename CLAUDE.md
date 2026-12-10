@@ -48,6 +48,8 @@ End-to-end tests run the build in `out/`: after changing `src/`, run `npm run bu
   after confirming, the objects to act on are checked again as they are now (permanent deletion removes only entries still in the Trash at that moment: `Vault.purgeTrashed`).
 - **As long as any change hasn’t reached the main process, the interface must not show “Saved”**, whether or not that entry is on screen (`saveStatus` in `derive.ts`).
 - **Dialogs are modal**, with the background `inert`; before acting on an entry, check that it’s exactly the one on screen. These interface rules are in section 6 of `docs/ARCHITECTURE.md`.
+- **The three columns always fit in the window and the two splitters never cross**: every column keeps its minimum width, whatever the preferences hold and however the splitters are dragged or the window resized.
+  The rule is `shownColumns` in `src/shared/layout.ts`, and the style sheet lays the page out with the same arithmetic (`.workspace` in `app.css`); change the two together (`tests/e2e/layout.e2e.ts` checks that they agree).
 - **Only the user pressing Save writes the `.jp` file**. Unsaved changes go only into the recovery journal (application data folder, encrypted). Closing without saving = the file stays as it was when last saved.
 - **Files are always written through `writeFileAtomic`**, calling `prepareSave()` first and `commit()` only after the write succeeds.
 - **No plaintext content on disk, ever**: files, recovery journals and backups are all encrypted; `config.json` and the logs must not contain titles, text, tag names or passwords. Logs record only the error type and call stack, never `error.message`.

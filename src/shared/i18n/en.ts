@@ -386,6 +386,10 @@ export const en: Messages = {
     newTag: { title: 'New Tag', label: 'Tag name', placeholder: 'e.g. Travel', confirm: 'Create' },
   },
 
+  workspace: {
+    splitterTitle: 'Drag to resize; double-click to restore the default width',
+  },
+
   sidebar: {
     all: 'All Entries',
     categories: 'Categories',
@@ -414,6 +418,7 @@ export const en: Messages = {
     hits: (n, capped) => (capped ? `${n}+ matches` : matches(n)),
     sort: { inherent: 'By Entry Date', created: 'By Date Created', edited: 'By Date Modified', title: 'By Title' },
     searchPlaceholder: 'Search all entries',
+    searchPlaceholderShort: 'Search',
     searchTitle: 'Exact match in the titles and text of all entries',
     clearSearch: 'Clear search',
     matchCase: 'Match case',
@@ -510,6 +515,7 @@ export const en: Messages = {
     hideReplace: 'Hide replace',
     showReplace: 'Show replace',
     placeholder: 'Find in this entry',
+    placeholderShort: 'Find',
     matchCase: 'Match case',
     wholeWord: 'Whole words',
     previous: 'Previous',
@@ -729,6 +735,10 @@ export const en: Messages = {
           `Before the first save each day, the app keeps a copy of the old file as it was (still encrypted); the latest 7 are kept in \`${backups}\`. To use one, first **copy it to another folder**, then open the copy.`,
           `Automatic backups usually sit on the same drive as the original, so they don’t protect against a drive failure. Copy your \`.${ext}\` files somewhere else regularly: they’re encrypted, so they’re safe wherever you keep them.`,
         ],
+      },
+      {
+        heading: 'Column Widths',
+        items: ['Drag the line between two columns to resize the sidebar or the entry list. **Double-click** a line to return the column on its left to its default width.'],
       },
       {
         heading: 'Interface Language',

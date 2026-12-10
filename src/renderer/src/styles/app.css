@@ -885,7 +885,16 @@ mark {
 .workspace {
   height: 100%;
   display: grid;
-  grid-template-columns: var(--sidebar-w, 210px) 1px var(--list-w, 300px) 1px minmax(0, 1fr);
+  /*
+   * 左栏、中栏的宽度：想要的宽度（--sidebar-w、--list-w：来自偏好，拖分隔线时直接改）先过一道“窗口放得下”。
+   * 谁也不窄过自己的最小宽度；地方不够时先收右栏，右栏到了最小宽度再收中栏，最后才收左栏。
+   * 这样两条分隔线永远一左一右、都在窗口里，哪一栏都不会被挤没——不管偏好里存的是什么、窗口被拉成多窄。
+   * 和 src/shared/layout.ts 的 shownColumns 是同一个算法（各个最小宽度也是它经 Workspace 传进来的）：改一边就要改另一边。
+   */
+  --columns-room: calc(100% - 2 * var(--splitter-w) - var(--editor-min));
+  --sidebar-shown: max(var(--sidebar-min), min(var(--sidebar-w), var(--columns-room) - var(--list-min)));
+  --list-shown: max(var(--list-min), min(var(--list-w), var(--columns-room) - var(--sidebar-shown)));
+  grid-template-columns: var(--sidebar-shown) var(--splitter-w) var(--list-shown) var(--splitter-w) minmax(0, 1fr);
   /* 行高必须被限制在窗口高度内，否则内容一多，各栏会被撑开而不是各自滚动。 */
   grid-template-rows: minmax(0, 1fr);
   overflow: hidden;
@@ -894,6 +903,7 @@ mark {
   position: relative;
   background: var(--border);
   cursor: col-resize;
+  touch-action: none; /* 触摸屏上按住它是拖线，不是滚动页面 */
   z-index: 5;
 }
 .splitter::after {
@@ -1072,6 +1082,25 @@ body.resizing * {
   gap: 4px;
   margin-top: 8px;
 }
+/*
+ * 中栏窄到这一排放不下完整的按钮时（data-tight：useTightWhenOverflowing 当场量出来加上的），
+ * “新建文章”“清空回收站”只留图标，变成和旁边那些一样大的方形按钮。
+ */
+.list-tools[data-tight] .btn {
+  flex: none;
+  width: 26px;
+  padding: 0;
+}
+.list-tools[data-tight] .btn-label,
+.list-tools:not([data-tight]) .tight-only {
+  display: none;
+}
+/* 连方形按钮都放不下（字体特别宽的系统上）：排序方式那一格再让一点。 */
+.list-tools[data-tight] .mini-select {
+  flex: 0 1 auto;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
 .mini-select {
   height: 26px;
   padding: 0 4px;
@@ -1096,14 +1125,26 @@ body.resizing * {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  height: 22px;
-  padding: 0 3px 0 9px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 22px;
+  padding: 2px 3px 2px 9px;
   border-radius: 11px;
   background: var(--accent-weak);
   color: var(--accent);
   font-size: 12px;
 }
+/* 名字太长（中栏又窄）时折成两行；两行还放不下，末尾用省略号。 */
+.chip-text {
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
 .chip button {
+  flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1221,17 +1262,41 @@ body.resizing * {
   overflow: hidden;
 }
 .row-date {
+  flex: none;
   font-variant-numeric: tabular-nums;
 }
+/*
+ * 这一行放不下时先让标签：日期、类别名排完，剩下的地方才归标签，显示得下几个字就显示几个字，截掉的地方用省略号；
+ * 剩下的地方连两三个字都显示不下，标签就干脆不显示（不然只会露出半截省略号）。标签让完了，类别名才缩短，同样用省略号。
+ */
 .row-cat {
+  flex: 0 1 auto;
+  min-width: 0;
   padding: 0 6px;
   border-radius: 4px;
   background: var(--bg-hover);
   font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.row-tags {
+  flex: 1 1 0;
+  min-width: 0;
+  container: row-tags / inline-size;
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .row-tag {
   color: var(--accent);
-  font-size: 11px;
+}
+@container row-tags (max-width: 32px) {
+  .row-tag {
+    display: none;
+  }
+}
+.row-tag + .row-tag {
+  margin-left: 8px;
 }
 .row-excerpt {
   margin-top: 3px;
@@ -1650,6 +1715,8 @@ body.resizing * {
   position: absolute;
   top: 10px;
   right: 26px;
+  /* 编辑区窄的时候不伸到编辑区外面去（左边也留一点），里面的输入框跟着变窄。 */
+  max-width: calc(100% - 36px);
   z-index: 20;
   display: flex;
   align-items: flex-start;
@@ -1660,18 +1727,29 @@ body.resizing * {
   background: var(--bg-elev);
   box-shadow: var(--shadow-pop);
 }
+/*
+ * 两行（查找、替换）共用两列：左边是输入框，右边是各自的那一组按钮。
+ * 输入框平时 210px；地方不够时两行的输入框一起变窄，始终一样宽、左右对齐。
+ */
 .find-rows {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
+  flex: 0 1 auto;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(72px, 210px) auto;
+  align-items: center;
+  gap: 5px 3px;
 }
 .find-row {
+  display: contents;
+}
+.find-tail {
   display: flex;
   align-items: center;
   gap: 3px;
 }
 .find-input {
-  width: 210px;
+  width: 100%;
+  min-width: 0;
   height: 26px;
   padding: 0 8px;
   border: 1px solid var(--border-strong);

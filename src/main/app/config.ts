@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { basename, dirname, extname } from 'node:path';
 import { isLang, type Lang } from '../../shared/i18n';
+import { COLUMN_LIMITS } from '../../shared/layout';
 import { DEFAULT_PREFS, type Prefs, type RecentFile, type SortKey } from '../../shared/types';
 import { writeFileAtomic } from '../storage/atomic';
 import { logError } from './log';
@@ -45,8 +46,9 @@ export function sanitizePrefs(raw: unknown, base: Prefs = DEFAULT_PREFS): Prefs 
     zoom: Math.round(clamp(r.zoom, 50, 300, base.zoom)),
     sortKey: SORT_KEYS.includes(r.sortKey as SortKey) ? (r.sortKey as SortKey) : base.sortKey,
     sortDesc: typeof r.sortDesc === 'boolean' ? r.sortDesc : base.sortDesc,
-    sidebarWidth: Math.round(clamp(r.sidebarWidth, 150, 420, base.sidebarWidth)),
-    listWidth: Math.round(clamp(r.listWidth, 200, 600, base.listWidth)),
+    // 这两项是“想要的宽度”；窗口窄的时候实际显示多宽，由界面按 shared/layout.ts 的规则再算。
+    sidebarWidth: Math.round(clamp(r.sidebarWidth, COLUMN_LIMITS.sidebar.min, COLUMN_LIMITS.sidebar.max, base.sidebarWidth)),
+    listWidth: Math.round(clamp(r.listWidth, COLUMN_LIMITS.list.min, COLUMN_LIMITS.list.max, base.listWidth)),
     showExcerpt: typeof r.showExcerpt === 'boolean' ? r.showExcerpt : base.showExcerpt,
   };
 }
