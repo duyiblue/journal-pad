@@ -4,7 +4,7 @@ import { DEFAULT_PREFS } from '../../src/shared/types';
 import { addTag, answerPrompt, clickMenu, createFile, doc, launch, MOD, writeArticle, type Running } from './helpers';
 
 /**
- * 中栏、编辑区被拖到很窄时：放不下的东西换成紧凑的样子，而不是被裁掉一截。
+ * 中栏、编辑区被拖到很窄时：放不下的东西换成紧凑的样子，而不是被裁掉一截，也不会跑到自己的框外面去。
  * 放不放得下取决于文字多长、字体多宽，所以这里的宽度都是当场量出来再去试的，不写死。
  */
 
@@ -36,6 +36,21 @@ async function watchErrors(page: Page): Promise<() => Promise<string[]>> {
     window.addEventListener('error', (e) => seen.push(e.message));
   });
   return () => page.evaluate(() => (window as unknown as { __seenErrors: string[] }).__seenErrors);
+}
+
+/** 纸面的显示比例能调到的各档（和 renderer/src/actions.ts 的 ZOOM_STEPS 一样）。 */
+const ZOOMS = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300];
+
+/** 把纸面的显示比例调到 percent：一下一下按状态栏上的 − / +。 */
+async function setZoom(page: Page, percent: number): Promise<void> {
+  const value = page.getByTestId('zoom-value');
+  for (let i = 0; i < 2 * ZOOMS.length; i++) {
+    const now = parseInt((await value.textContent()) ?? '', 10);
+    if (now === percent) return;
+    await page.getByTestId(now < percent ? 'zoom-in' : 'zoom-out').click();
+    await expect(value).not.toHaveText(`${now}%`);
+  }
+  throw new Error(`cannot reach zoom ${percent}%`);
 }
 
 const listWidth = (page: Page): Promise<number> =>
@@ -127,8 +142,8 @@ async function hintClipped(input: Locator, text?: string): Promise<boolean> {
 }
 
 const TEXT = {
-  zh: { category: '日记', searchLong: '搜索所有文章（精确匹配）', searchShort: '搜索所有文章', newArticle: '新建文章', emptyTrash: '清空回收站', findLong: '在本文中查找', findShort: '查找' },
-  en: { category: 'Diary', searchLong: 'Search all entries', searchShort: 'Search', newArticle: 'New Entry', emptyTrash: 'Empty Trash', findLong: 'Find in this entry', findShort: 'Find' },
+  zh: { category: '日记', searchLong: '搜索所有文章（精确匹配）', searchShort: '搜索所有文章', newArticle: '新建文章', emptyTrash: '清空回收站', findLong: '在本文中查找', findShort: '查找', newCategory: '新建类别…' },
+  en: { category: 'Diary', searchLong: 'Search all entries', searchShort: 'Search', newArticle: 'New Entry', emptyTrash: 'Empty Trash', findLong: 'Find in this entry', findShort: 'Find', newCategory: 'New Category…' },
 } as const;
 
 for (const language of ['zh', 'en'] as const) {
@@ -505,12 +520,8 @@ for (const language of ['zh', 'en'] as const) {
     };
 
     // 纸面原大小、放到最大、缩到最小：四个浮层都整个在编辑区里
-    const zoomTo = async (button: 'zoom-in' | 'zoom-out', percent: string): Promise<void> => {
-      for (let i = 0; i < 20 && (await page.getByTestId('zoom-value').textContent()) !== percent; i++) await page.getByTestId(button).click();
-      await expect(page.getByTestId('zoom-value')).toHaveText(percent);
-    };
-    for (const zoom of ['100%', '300%', '50%'] as const) {
-      await zoomTo(zoom === '50%' ? 'zoom-out' : 'zoom-in', zoom);
+    for (const zoom of [100, 300, 50]) {
+      await setZoom(page, zoom);
       for (const which of POPOVERS) {
         await openInside(which);
         await close(which);
@@ -537,6 +548,143 @@ for (const language of ['zh', 'en'] as const) {
     await expect.poll(async () => { const at = await popoverAt(page, 'inherent-menu'); return at.right - (at.pane.right - 8); }).toBeLessThanOrEqual(0.5);
     expect((await popoverAt(page, 'inherent-menu')).left).toBeGreaterThanOrEqual(narrow.pane.left + 8 - 0.5);
     await close(POPOVERS[0]);
+
+    expect(await errors()).toEqual([]);
+  });
+}
+
+/** 纸、正文那一栏、标题下面那一行现在的样子（都是屏幕上的像素）。 */
+async function paperShape(page: Page): Promise<{
+  sideways: boolean;
+  room: number;
+  paper: number;
+  margins: [number, number];
+  text: number;
+  body: number;
+  dateCut: boolean;
+  problems: string[];
+}> {
+  return page.evaluate(() => {
+    const scroll = document.querySelector('[data-testid="editor-scroll"]')!;
+    const style = getComputedStyle(scroll);
+    const paper = document.querySelector('.page')!.getBoundingClientRect();
+    const title = document.querySelector('[data-testid="title-input"]')!.getBoundingClientRect();
+    const bar = document.querySelector('[data-testid="meta-bar"]')!;
+    const row = bar.getBoundingClientRect();
+    const date = bar.querySelector('[data-testid="meta-inherent"] span')!;
+    const problems: string[] = [];
+    // 这一行里的每一样：整个在这一行的范围里；它里面的字、图标、按钮，整个在它自己的框里
+    for (const item of bar.querySelectorAll('.meta-pill, .tag-chip, .meta-add')) {
+      const box = item.getBoundingClientRect();
+      const name = `${item.className.trim()} "${(item.textContent ?? '').trim().slice(0, 14)}"`;
+      if (box.left < row.left - 0.5 || box.right > row.right + 0.5) problems.push(`${name} sticks out of the row: ${box.left}..${box.right} in ${row.left}..${row.right}`);
+      for (const inner of item.querySelectorAll(':scope > span, :scope > svg, :scope > select, :scope > button')) {
+        const b = inner.getBoundingClientRect();
+        if (b.width === 0) continue;
+        if (b.top < box.top - 0.5 || b.bottom > box.bottom + 0.5 || b.left < box.left - 0.5 || b.right > box.right + 0.5) {
+          problems.push(`${name}: its ${inner.tagName.toLowerCase()} is outside its frame (${Math.round(b.width)}x${Math.round(b.height)} in ${Math.round(box.width)}x${Math.round(box.height)})`);
+        }
+      }
+    }
+    return {
+      // 纸面有没有宽到要横着滚动
+      sideways: scroll.scrollWidth > scroll.clientWidth,
+      // 编辑区里能放纸的宽度
+      room: scroll.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+      paper: paper.width,
+      // 纸的左、右留白
+      margins: [title.left - paper.left, paper.right - title.right],
+      // 正文那一栏的宽度（标题、标题下面那一行、正文都是这么宽）
+      text: title.width,
+      body: document.querySelector('.page-body .jp-doc')!.getBoundingClientRect().width,
+      // 日期有没有显示不全
+      dateCut: date.scrollWidth > date.clientWidth,
+      problems,
+    };
+  });
+}
+
+for (const language of ['zh', 'en'] as const) {
+  test(`纸面放大、编辑区又不宽（${language}）：留白先让出来，正文栏不会被挤没；标题下面那一行里，日期和别的字都在各自的框里`, async () => {
+    r = await launch({ language });
+    await createFile(r);
+    const { page } = r;
+    await writeArticle(r, '放大', '放大以后这一段字照样一行能排下好几个', TEXT[language].category);
+    await addTag(r, 'reading');
+    const errors = await watchErrors(page);
+
+    /** 纸的留白平时这么宽；正文栏保底这么宽。两个数都随显示比例放大。 */
+    const MARGIN = 64;
+    const TEXT_MIN = 204;
+    /** 留白最少剩这么多，不随显示比例变。 */
+    const MARGIN_MIN = 16;
+    // 三种情形各遇到了几次：留白没动、留白让了一部分（正文栏正好保底）、留白让到头了
+    const seen = { untouched: 0, partly: 0, minimum: 0 };
+
+    // 窗口最小时编辑区最窄；默认大小的窗口里宽一些
+    for (const windowWidth of [WINDOW_MIN_WIDTH, 1040]) {
+      await setWindowWidth(r, windowWidth);
+      for (const zoom of ZOOMS) {
+        await setZoom(page, zoom);
+        const z = zoom / 100;
+        const at = await paperShape(page);
+        const where = `${windowWidth} @ ${zoom}%`;
+
+        // 纸不比编辑区宽，不用横着滚动；左右留白一样宽
+        expect(at.sideways, where).toBe(false);
+        expect(at.paper, where).toBeLessThanOrEqual(at.room + 0.5);
+        expect(Math.abs(at.margins[0] - at.margins[1]), where).toBeLessThan(1);
+        const margin = at.margins[0];
+        // 留白不超过平时的宽度，也不少于最少的那一点
+        expect(margin, where).toBeLessThanOrEqual(MARGIN * z + 0.5);
+        expect(margin, where).toBeGreaterThanOrEqual(MARGIN_MIN - 0.5);
+        // 正文栏：只要留白还没让到头，就不窄于保底的宽度
+        if (margin > MARGIN_MIN + 0.5) expect(at.text, where).toBeGreaterThanOrEqual(TEXT_MIN * z - 1);
+        // 留白是因为正文栏不够宽才让的：让了，就说明正文栏正好是保底的宽度
+        if (margin < MARGIN * z - 0.5 && margin > MARGIN_MIN + 0.5) expect(Math.abs(at.text - TEXT_MIN * z), where).toBeLessThan(1);
+        if (margin >= MARGIN * z - 0.5) seen.untouched++;
+        else if (margin > MARGIN_MIN + 0.5) seen.partly++;
+        else seen.minimum++;
+        // 标题下面那一行、正文，都和正文栏一样宽
+        expect(Math.abs(at.body - at.text), where).toBeLessThan(1);
+
+        // 标题下面那一行：每一样都在这一行里，里面的字都在各自的框里；日期显示得全
+        expect(at.problems, where).toEqual([]);
+        expect(at.dateCut, where).toBe(false);
+      }
+    }
+    // 三种情形都测到了
+    expect(seen.untouched).toBeGreaterThan(0);
+    expect(seen.partly).toBeGreaterThan(0);
+    expect(seen.minimum).toBeGreaterThan(0);
+
+    // 不放大的时候，纸的样子和原来一样：编辑区最窄时留白还是 64，正文栏 204
+    await setWindowWidth(r, WINDOW_MIN_WIDTH);
+    await setZoom(page, 100);
+    let now = await paperShape(page);
+    expect(now.margins).toEqual([MARGIN, MARGIN]);
+    expect(now.text).toBe(TEXT_MIN);
+
+    // 名字特别长的类别、标签（最长都是 60 个字）：缩短成一行，末尾省略号，不折行、不出框；放到最大也一样
+    const long = (language === 'zh' ? '很长很长的名字' : 'A very long name ').repeat(9).slice(0, 60).trim();
+    await addTag(r, long);
+    await page.getByTestId('meta-category').selectOption({ label: TEXT[language].newCategory });
+    await answerPrompt(r, long);
+    await expect(page.getByTestId('meta-category').locator('option:checked')).toHaveText(long);
+    const chip = page.getByTestId('meta-tag').filter({ hasText: long });
+    for (const zoom of [100, 300]) {
+      await setZoom(page, zoom);
+      now = await paperShape(page);
+      expect(now.problems, `${zoom}%`).toEqual([]);
+      expect(now.sideways, `${zoom}%`).toBe(false);
+      // 长标签占满一行，名字截短了
+      expect(await chip.evaluate((el) => el.getBoundingClientRect().height)).toBe(24);
+      expect(await chip.locator('.tag-chip-name').evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    }
+    // 截短了的标签，后面的“去掉”照样点得到
+    await chip.locator('button').click();
+    await expect(chip).toHaveCount(0);
+    await expect(page.getByTestId('meta-tag')).toHaveCount(1);
 
     expect(await errors()).toEqual([]);
   });

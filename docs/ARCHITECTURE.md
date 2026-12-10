@@ -233,6 +233,14 @@ These were all learned the hard way; please keep them when changing the interfac
   scroll the page sideways, so the horizontal scroll position from before it opened is put back first. And the area is watched by its border box,
   not its content box: a popover that sticks out makes a scroll bar appear and disappear again once it has been moved,
   which would count as a change of size caused by the observer itself (Chromium reports that as a “ResizeObserver loop” error).
+  Zooming the page must not squeeze its text column away either. The page is scaled with CSS `zoom`, which would scale the paper’s side margins too:
+  at 300% in a narrow editor the margins alone were wider than the page, leaving a text column of zero width
+  (no visible title, one character per line, and the date under the title wrapping out of its pill).
+  So the margins give way first (`.page` in `app.css`): they keep their usual 64 px, scaled, only while the text column still gets at least 204 px, scaled
+  (what it has at 100% in the narrowest editor, so nothing changes without zoom), and shrink to no less than 16 px on screen before the text column narrows.
+  In that formula percentages are the room the editor has for the page and don’t scale with the zoom, while `px` do.
+  The row under the title cancels the zoom and stays at interface size; each of its items (category, entry date, each tag) is a single line
+  that moves to the next row as a whole and, if even a whole row is too little for a long name, is shortened with an ellipsis.
 
 ## 7. Interface language
 
@@ -332,6 +340,8 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   `narrow.e2e.ts` covers what happens when a column gets narrow: it measures in the running app how much room the full controls need, then checks just above and just below that point
   (in both languages) that nothing in the list header is ever clipped, that long category names wrap and then end in an ellipsis,
   and that the find bar and every popover stay inside the narrowest editor, at any zoom, without the page reporting an error.
+  It also steps through every zoom level in a narrow and in a default-sized window: the page never needs sideways scrolling, its margins give way before the text column does,
+  and everything in the row under the title, the date in particular, stays inside its own frame.
   `guards.e2e.ts` specifically verifies that “what mustn’t happen really doesn’t”: the page behind a dialog can’t be reached, read-only entries can’t be changed, undo doesn’t leak elsewhere, keys during IME candidate selection aren’t stolen, sync failures are never reported as saved, the page can’t be used until a discard has finished, and so on.
   `launch()` assumes by default that this “computer” has already chosen Chinese (it writes a `config.json` containing only `language` beforehand), and the other tests are written against the Chinese interface;
   `launch({ language: null })` is a first launch with no language chosen yet, which `language.e2e.ts` uses to test the language picker.

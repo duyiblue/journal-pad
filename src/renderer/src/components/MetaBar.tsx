@@ -74,7 +74,7 @@ function TagPicker({ meta, disabled }: { meta: ArticleMeta; disabled: boolean })
       {assigned.map((tag) => (
         <span className="tag-chip" key={tag.id} data-testid="meta-tag">
           <Hash size={12} />
-          {tag.name}
+          <span className="tag-chip-name">{tag.name}</span>
           {!disabled && (
             <button onClick={() => toggle(tag.id)} title={t.meta.removeTag}>
               <X size={12} />
