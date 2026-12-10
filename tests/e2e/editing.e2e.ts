@@ -72,6 +72,33 @@ test('没有选区时设置格式，对接下来输入的文字生效', async ()
   await expect(doc(r).locator('p[style*="text-align: center"]')).toHaveCount(0);
   await expect(doc(r).locator('p').nth(1)).toHaveText('居中的斜体清除之后');
   await expect(doc(r).locator('p').nth(1)).toHaveAttribute('style', /text-align: justify/);
+
+  // 字号改回“默认”之后打的字：就是没有格式的字，外面不套一层什么都没设的 <span>。
+  await page.keyboard.press('Enter');
+  await page.getByTestId('tb-size').click();
+  await page.getByTestId('size-menu').locator('[data-size="18"]').first().click();
+  await page.keyboard.type('大字');
+  await page.keyboard.press('Enter');
+  await page.getByTestId('tb-size').click();
+  await page.getByTestId('size-menu').locator('.menu-item', { hasText: '默认' }).click();
+  await page.keyboard.type('默认大小');
+  await expect(doc(r).locator('p').nth(2).locator('span[style*="font-size: 18pt"]')).toHaveText('大字');
+  await expect(doc(r).locator('p').nth(3)).toHaveText('默认大小');
+  await expect(doc(r).locator('p').nth(3).locator('span')).toHaveCount(0);
+
+  // 光标在加粗的字中间：先按斜体、再取消加粗，刚按的斜体不丢——接着打的字是斜体，不加粗。
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowUp' : 'Control+Home');
+  for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight'); // “前面粗|体后面”
+  await expect(page.getByTestId('tb-bold')).toHaveClass(/on/);
+  await page.keyboard.press(`${MOD}+i`);
+  await page.keyboard.press(`${MOD}+b`);
+  await expect(page.getByTestId('tb-italic')).toHaveClass(/on/);
+  await expect(page.getByTestId('tb-bold')).not.toHaveClass(/on/);
+  await page.keyboard.type('新');
+  const first = doc(r).locator('p').first();
+  await expect(first).toHaveText('前面粗新体后面');
+  await expect(first.locator('em')).toHaveText('新');
+  await expect(first.locator('strong')).toHaveText(['粗', '体']);
 });
 
 test('段落格式：新建文章两端对齐、单倍行距、无缩进、段前段后为 0；对齐按什么就是什么，复制、粘贴都带着', async () => {

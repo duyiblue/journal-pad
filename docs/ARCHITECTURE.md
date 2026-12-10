@@ -242,6 +242,19 @@ These were all learned the hard way; please keep them when changing the interfac
   The row under the title cancels the zoom and stays at interface size; each of its items (category, entry date, each tag) is a single line
   that moves to the next row as a whole and, if even a whole row is too little for a long name, is shortened with an ellipsis.
 
+- **With no selection, formatting changes only what is typed next; a formatting command that changes nothing leaves no trace.**
+  Bold / italic / underline / strikethrough and font / size at the cursor only change the format of the text typed next
+  (ProseMirror’s stored marks, which is also what the toolbar shows): the document isn’t touched, so there is no undo step and nothing to sync.
+  Clear Formatting at the cursor empties that format and puts the paragraph back to the default alignment; only the latter can change the document.
+  With a selection, a command that wouldn’t change anything (the alignment the paragraphs already have, “default” size on text that has no size)
+  adds no step either; otherwise the next Undo would appear to do nothing.
+  Three of TipTap’s own commands don’t keep to this, and `editor/extensions.ts` replaces them; the toolbar, the menu and the editor’s own shortcuts (⌘B…) all end up there.
+  `unsetMark` at a cursor inside text that has the mark puts an empty step into the transaction, which also drops whatever else was waiting to be typed
+  (an italic just switched on, a size just chosen): `CursorMarks`. `setTextAlign` rewrites every paragraph even when its alignment stays the same:
+  `AlignExtension`, which also carries the waiting format across the change, as Word does. `setMark` on `textStyle` looks at the neighbouring text
+  for the other attribute, and leaves marks with nothing in them when a value is set back to default: `setFont`.
+  A `textStyle` mark always carries a font or a size. `setFont` removes the mark when both are back to default, and a pasted `<span>` counts
+  only if it really has a font family or an absolute font size (not when it has only a color, say).
 - **The format painter is a mode, and it never paints something the user didn’t select with it.** The rules for what is picked up and what is painted
   are at the top of `editor/painter.ts`; they follow Word (text formatting always, the paragraph’s alignment only when whole paragraphs are involved,
   a click paints the word under the cursor), except that lists are not carried: here a list is document structure, not a paragraph property.
@@ -249,8 +262,7 @@ These were all learned the hard way; please keep them when changing the interfac
   so a brush kept there would come back in hand whenever an old entry was reopened. Kept in the controller, the brush just stays in hand across entries
   (that is how a format is carried from one entry to another) and is dropped when the session is replaced (`reset`).
   Painting is an ordinary edit: it goes through `canEdit`, is an undo step of its own, and when nothing would change, no transaction is dispatched at all
-  (no undo step, no sync, no “unsaved” marker). An attribute-less `textStyle` mark counts as “no difference”: such marks are invisible but do occur
-  (pasted content; text typed after setting the size back to “default” at the cursor).
+  (no undo step, no sync, no “unsaved” marker).
   The mouse gesture is a press in the body and its release. ProseMirror tracks the drag itself and settles the selection in its own `mouseup` listener
   on the document, so the painter waits on `window`, where the same event arrives afterwards and the selection is final.
   A press that turns into dragging the selected text away (`dragstart`) is not a stroke; a release that never arrives (the button was let go outside the window)

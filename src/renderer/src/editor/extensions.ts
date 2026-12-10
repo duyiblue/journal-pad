@@ -7,12 +7,12 @@
  * 新加的格式要不要跟着格式刷走，见 painter.ts（标记自动跟着走；段落上的属性要在那里写明）。
  */
 
-import { Extension, type CommandProps, type Extensions } from '@tiptap/core';
+import { commands as builtin, Extension, getMarkType, type Extensions } from '@tiptap/core';
 import TextAlign from '@tiptap/extension-text-align';
 import { TextStyle } from '@tiptap/extension-text-style';
 import { Placeholder } from '@tiptap/extensions';
-import { Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model';
-import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { Fragment, Slice, type Mark, type Node as PMNode, type TagParseRule } from '@tiptap/pm/model';
+import { Plugin, PluginKey, type Transaction } from '@tiptap/pm/state';
 import { Mapping } from '@tiptap/pm/transform';
 import StarterKit from '@tiptap/starter-kit';
 import { t } from '../../../shared/i18n';
@@ -24,9 +24,10 @@ import { painterPlugin, type PainterHost } from './painter';
 export const UNDO_DEPTH = 20000;
 
 // ---------------------------------------------------------------------------
-// 字号（单位：磅）
+// 字体、字号（标记 textStyle）
 // ---------------------------------------------------------------------------
 
+/** 字号，单位是磅。 */
 export function normalizePt(pt: number): number | null {
   if (!Number.isFinite(pt)) return null;
   const rounded = Math.round(pt * 2) / 2;
@@ -42,31 +43,6 @@ export function parseFontSizePt(value: string | null | undefined): number | null
   return normalizePt(m[2]!.toLowerCase() === 'px' ? n * 0.75 : n);
 }
 
-const FontSize = Extension.create({
-  name: 'jpFontSize',
-  addGlobalAttributes() {
-    return [
-      {
-        types: ['textStyle'],
-        attributes: {
-          fontSize: {
-            default: null,
-            parseHTML: (element: HTMLElement) => parseFontSizePt(element.style.fontSize),
-            renderHTML: (attributes: Record<string, unknown>) => {
-              const pt = typeof attributes.fontSize === 'number' ? normalizePt(attributes.fontSize) : null;
-              return pt === null ? {} : { style: `font-size: ${pt}pt` };
-            },
-          },
-        },
-      },
-    ];
-  },
-});
-
-// ---------------------------------------------------------------------------
-// 字体
-// ---------------------------------------------------------------------------
-
 /** 只允许字体名里出现的字符，避免把别的 CSS 夹带进行内样式。 */
 export function sanitizeFontFamily(value: string | null | undefined): string | null {
   if (!value) return null;
@@ -75,46 +51,99 @@ export function sanitizeFontFamily(value: string | null | undefined): string | n
   return /^[\p{L}\p{N}\s,'"._-]+$/u.test(v) ? v : null;
 }
 
-const FontFamily = Extension.create({
-  name: 'jpFontFamily',
-  addGlobalAttributes() {
-    return [
-      {
-        types: ['textStyle'],
-        attributes: {
-          fontFamily: {
-            default: null,
-            parseHTML: (element: HTMLElement) => sanitizeFontFamily(element.style.fontFamily),
-            renderHTML: (attributes: Record<string, unknown>) => {
-              const family = typeof attributes.fontFamily === 'string' ? sanitizeFontFamily(attributes.fontFamily) : null;
-              return family === null ? {} : { style: `font-family: ${family}` };
-            },
-          },
+/**
+ * 文字上的字体和字号。两项都没有值的 textStyle 不该存在：屏幕上看不出来，却让看上去一样的文字在文档里不一样。
+ * 它只可能从两处来，两处都堵上了：粘贴进来的内容（见下面的 parseHTML），和把字体、字号改回默认（见 setFont）。
+ */
+const FontStyle = TextStyle.extend({
+  addAttributes() {
+    return {
+      fontFamily: {
+        default: null,
+        parseHTML: (element: HTMLElement) => sanitizeFontFamily(element.style.fontFamily),
+        renderHTML: (attributes: Record<string, unknown>) => {
+          const family = typeof attributes.fontFamily === 'string' ? sanitizeFontFamily(attributes.fontFamily) : null;
+          return family === null ? {} : { style: `font-family: ${family}` };
         },
       },
-    ];
+      fontSize: {
+        default: null,
+        parseHTML: (element: HTMLElement) => parseFontSizePt(element.style.fontSize),
+        renderHTML: (attributes: Record<string, unknown>) => {
+          const pt = typeof attributes.fontSize === 'number' ? normalizePt(attributes.fontSize) : null;
+          return pt === null ? {} : { style: `font-size: ${pt}pt` };
+        },
+      },
+    };
+  },
+  parseHTML() {
+    // TipTap 自带的规则认所有带 style 的 <span>（并把外层 span 的样式并到里层）。这里多一个条件：要真的带着字体或字号——
+    // 只有颜色之类别的样式的 <span>（从网页、Word 粘贴来的常常是）不算。以后 textStyle 上多了别的项，这里要一起认。
+    const hasFont = ({ style }: HTMLElement): boolean => parseFontSizePt(style.fontSize) !== null || sanitizeFontFamily(style.fontFamily) !== null;
+    return (this.parent?.() ?? []).map((rule) => {
+      const span = rule as TagParseRule;
+      return { ...span, getAttrs: (element: HTMLElement) => (hasFont(element) ? (span.getAttrs?.(element) ?? null) : false) };
+    });
+  },
+});
+
+/**
+ * 改字体或字号（value 为 null 是改回默认），另一项不动。改完两项都没有值的，标记整个去掉。
+ * 有选区：改选中的每一截文字。没有选区：改的是“接下来在这里输入的文字”用什么格式（工具栏上显示的就是它），文档不动。
+ *
+ * 不用 TipTap 的 setMark：没有选区时，它在待用的格式里找不到 textStyle 就去看光标旁边的文字——刚改回默认的字号，
+ * 再选一个字体，又被旁边的字带了回来；有选区时改回默认，它是先给每一截文字加上一个什么都没设的标记、再另外清一遍。
+ */
+export function setFont(tr: Transaction, name: 'fontFamily' | 'fontSize', value: string | number | null): boolean {
+  const type = tr.doc.type.schema.marks.textStyle!;
+  /** 这组标记改完之后该带的 textStyle；null 是不该带。 */
+  const restyled = (marks: readonly Mark[]): Mark | null => {
+    const mark = type.create({ ...type.isInSet(marks)?.attrs, [name]: value });
+    return Object.values(mark.attrs).some((v) => v !== null) ? mark : null;
+  };
+  const { from, to, empty, $from } = tr.selection;
+  if (empty) {
+    const pending = tr.storedMarks ?? $from.marks();
+    const mark = restyled(pending);
+    tr.ensureMarks(mark ? mark.addToSet(pending) : type.removeFromSet(pending));
+    return true;
+  }
+  // 改标记不会挪动位置，所以可以一边看一边改；本来就是这样的那一截，不会留下步骤。
+  tr.doc.nodesBetween(from, to, (node, pos) => {
+    if (!node.isInline) return true;
+    const mark = restyled(node.marks);
+    const start = Math.max(pos, from);
+    const end = Math.min(pos + node.nodeSize, to);
+    if (mark) tr.addMark(start, end, mark);
+    else tr.removeMark(start, end, type);
+    return false;
+  });
+  return true;
+}
+
+/**
+ * 没有选区时取消一个标记（比如光标在加粗的字中间，再点一下加粗）：只是把它从“接下来输入用的格式”里拿掉，文档不动。
+ * TipTap 自带的 unsetMark 这时还会对光标所在的那一点做一次“移除”，往事务里放进一个什么都不改的步骤：
+ * 别的待用格式（刚点的斜体、刚选的字号）因此被清掉，撤销历史里也多出空的一步。
+ * 工具栏、菜单、快捷键（⌘B 等）开关标记，最后走的都是这个命令；排在 TipTap 自带的扩展后面，同名的命令以这里的为准。
+ */
+const CursorMarks = Extension.create({
+  name: 'jpCursorMarks',
+  addCommands() {
+    return {
+      unsetMark: (typeOrName, options) => (props) => {
+        const { tr, state, dispatch } = props;
+        if (!tr.selection.empty || options?.extendEmptyMarkRange) return builtin.unsetMark(typeOrName, options)(props);
+        if (dispatch) tr.removeStoredMark(getMarkType(typeOrName, state.schema));
+        return true;
+      },
+    };
   },
 });
 
 // ---------------------------------------------------------------------------
 // 对齐
 // ---------------------------------------------------------------------------
-
-type AlignCommand = (...args: never[]) => (props: CommandProps) => boolean;
-
-/**
- * 改对齐方式会改动段落节点，ProseMirror 因此会丢掉“接下来要输入的文字用什么格式”
- * （比如在空行上刚点了斜体、选了字号，还没开始打字）。Word 不会丢，这里也把它带过去。
- */
-function keepPendingMarks<C extends AlignCommand>(command: C): C {
-  const wrapped = (...args: Parameters<C>) => (props: CommandProps): boolean => {
-    const pending = props.tr.storedMarks;
-    const ok = command(...args)(props);
-    if (ok && pending && props.dispatch && props.tr.selection.empty) props.tr.setStoredMarks(pending);
-    return ok;
-  };
-  return wrapped as unknown as C;
-}
 
 /**
  * 段落刚生成、还没定下对齐方式时的临时值（编辑器里段落对齐方式的“缺省值”）：跟它前面那一段一样。
@@ -228,14 +257,28 @@ function alignPlugin(): Plugin {
 
 const AlignExtension = TextAlign.extend({
   addCommands() {
-    const base = this.parent?.();
-    if (!base) return {};
-    const out: Record<string, unknown> = { ...base };
-    for (const name of ['setTextAlign', 'unsetTextAlign', 'toggleTextAlign'] as const) {
-      const command = base[name] as AlignCommand | undefined;
-      if (command) out[name] = keepPendingMarks(command);
-    }
-    return out as typeof base;
+    return {
+      ...this.parent?.(),
+      /**
+       * 把选区碰到的每一段（没有选区就是光标所在的那一段）设成这种对齐方式。本来就是的不动：什么都没变时，不留下撤销的一步。
+       * 改段落会让 ProseMirror 丢掉“接下来要输入的文字用什么格式”（比如在空行上刚点了斜体、选了字号，还没开始打字）。
+       * Word 不会丢，这里也把它带过去。
+       */
+      setTextAlign:
+        (align) =>
+        ({ tr, dispatch }) => {
+          if (!isAlign(align)) return false;
+          if (!dispatch) return true;
+          const pending = tr.storedMarks;
+          tr.doc.nodesBetween(tr.selection.from, tr.selection.to, (node, pos) => {
+            if (node.type.name !== 'paragraph') return true;
+            if (node.attrs.textAlign !== align) tr.setNodeAttribute(pos, 'textAlign', align);
+            return false;
+          });
+          if (pending) tr.ensureMarks(pending);
+          return true;
+        },
+    };
   },
   addProseMirrorPlugins() {
     return [...(this.parent?.() ?? []), alignPlugin()];
@@ -299,9 +342,8 @@ export function createExtensions(painter?: PainterHost): Extensions {
       bulletList: { keepMarks: true },
       orderedList: { keepMarks: true },
     }),
-    TextStyle,
-    FontFamily,
-    FontSize,
+    FontStyle,
+    CursorMarks,
     AlignExtension.configure({
       types: ['paragraph'],
       alignments: [...ALIGNS],

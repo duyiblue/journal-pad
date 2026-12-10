@@ -398,6 +398,29 @@ export function typeText(controller: Controller, text: string): void {
   view.dispatch(view.state.tr.insertText(text));
 }
 
+/** 屏幕上（编辑器里）某段文字在文档里的位置。 */
+export function rangeOf(r: Rig, needle: string): { from: number; to: number } {
+  let found: { from: number; to: number } | null = null;
+  r.controller.editor.state.doc.descendants((node, pos) => {
+    if (!node.isTextblock) return true;
+    const at = node.textContent.indexOf(needle);
+    if (at >= 0 && !found) found = { from: pos + 1 + at, to: pos + 1 + at + needle.length };
+    return false;
+  });
+  if (!found) throw new Error(`屏幕上没有“${needle}”`);
+  return found;
+}
+
+/** 选中屏幕上的某段文字。 */
+export function select(r: Rig, needle: string): void {
+  r.controller.editor.commands.setTextSelection(rangeOf(r, needle));
+}
+
+/** 把光标放在某段文字的第 offset 个字符之后（0 就是它前面）。 */
+export function caretIn(r: Rig, needle: string, offset: number): void {
+  r.controller.editor.commands.setTextSelection(rangeOf(r, needle).from + offset);
+}
+
 export function paraDoc(...lines: string[]): DocJson {
   return {
     type: 'doc',

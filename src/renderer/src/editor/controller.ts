@@ -17,7 +17,7 @@ import { countText, DEFAULT_ALIGN, docToLines, EMPTY_DOC, isAlign, LEAF_PLACEHOL
 import type { ArticleMeta, Change, DocJson } from '../../../shared/types';
 import { t } from '../../../shared/i18n';
 import { api, errorCode, errorMessage, reportError } from '../api';
-import { createExtensions, normalizePt, sanitizeFontFamily } from './extensions';
+import { createExtensions, normalizePt, sanitizeFontFamily, setFont } from './extensions';
 import { clearFind, getFindState, replaceActive, replaceAll, selectActiveMatch, setFind, stepFind, stripFind } from './find';
 import { paintTransaction, pickFormat, type PaintFormat } from './painter';
 
@@ -704,26 +704,9 @@ export class EditorController {
   toggle(cmd: ToggleCommand): void {
     if (!this.canEdit) return;
     const chain = this.editor.chain().focus();
-    switch (cmd) {
-      case 'bold':
-        chain.toggleBold().run();
-        break;
-      case 'italic':
-        chain.toggleItalic().run();
-        break;
-      case 'underline':
-        chain.toggleUnderline().run();
-        break;
-      case 'strike':
-        chain.toggleStrike().run();
-        break;
-      case 'bulletList':
-        chain.toggleBulletList().run();
-        break;
-      case 'orderedList':
-        chain.toggleOrderedList().run();
-        break;
-    }
+    if (cmd === 'bulletList') chain.toggleBulletList().run();
+    else if (cmd === 'orderedList') chain.toggleOrderedList().run();
+    else chain.toggleMark(cmd).run(); // 其余四个就是标记的名字
   }
 
   indent(dir: 1 | -1): void {
@@ -734,7 +717,7 @@ export class EditorController {
     const chain = dir === 1 ? base.sinkListItem('listItem') : base.liftListItem('listItem');
     chain
       .command(({ tr }) => {
-        if (pending && tr.selection.empty) tr.setStoredMarks(pending);
+        if (pending) tr.ensureMarks(pending);
         return true;
       })
       .run();
@@ -750,18 +733,14 @@ export class EditorController {
   setFontFamily(value: string | null): void {
     if (!this.canEdit) return;
     const family = value === null ? null : sanitizeFontFamily(value);
-    const chain = this.editor.chain().focus().setMark('textStyle', { fontFamily: family });
-    if (family === null) chain.removeEmptyTextStyle();
-    chain.run();
+    this.editor.chain().focus().command(({ tr }) => setFont(tr, 'fontFamily', family)).run();
   }
 
   /** 设置字号（磅）；null 表示恢复默认。 */
   setFontSize(pt: number | null): void {
     if (!this.canEdit) return;
     const size = pt === null ? null : normalizePt(pt);
-    const chain = this.editor.chain().focus().setMark('textStyle', { fontSize: size });
-    if (size === null) chain.removeEmptyTextStyle();
-    chain.run();
+    this.editor.chain().focus().command(({ tr }) => setFont(tr, 'fontSize', size)).run();
   }
 
   clearFormat(): void {
@@ -773,7 +752,7 @@ export class EditorController {
       .setTextAlign(DEFAULT_ALIGN) // 段落回到默认对齐状态
       .command(({ tr }) => {
         // 没有选区时：接下来输入的文字也不带任何格式。
-        if (tr.selection.empty) tr.setStoredMarks([]);
+        if (tr.selection.empty) tr.ensureMarks([]);
         return true;
       })
       .run();

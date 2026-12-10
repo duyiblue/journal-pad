@@ -186,7 +186,7 @@ Marks:
 | type | Description | Attributes |
 | --- | --- | --- |
 | `bold` / `italic` / `underline` / `strike` | Bold / italic / underline / strikethrough | |
-| `textStyle` | Font and size | `fontFamily`: a CSS font-family value or `null`; `fontSize`: size in points (a number) or `null` |
+| `textStyle` | Font and size | `fontFamily`: a CSS font-family value or `null`; `fontSize`: size in points (a number) or `null`. The app never creates a `textStyle` in which both are `null` |
 
 Every paragraph states its alignment; there is no “not set” value. A new entry starts with one empty paragraph in the default alignment (`DEFAULT_ALIGN` in `src/shared/text.ts`, currently `"justify"`).
 Files written by earlier versions may have paragraphs with `"textAlign": null`, and an untouched new entry was a single empty paragraph with no `attrs` at all (`{"type":"paragraph"}`); both meant the default alignment, and readers treat them as the default alignment (currently `"justify"`). The app converts these two spellings once, where stored content is read (`explicitAlign` in `src/main/vault.ts`); nothing else knows about them. Such paragraphs are written out with an explicit value the next time the entry is changed and saved.

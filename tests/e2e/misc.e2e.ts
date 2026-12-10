@@ -39,7 +39,9 @@ test('从 Word / 网页粘贴：常见格式保留，不支持的内容只留文
     <table><tr><td>表格里的字</td></tr></table>
     <img src="https://example.com/tracker.png" onerror="window.__pwned = 1">
     <script>window.__pwned = 2</script>
-    <p style="font-size: 1.5em">相对字号会被忽略</p>`;
+    <p style="font-size: 1.5em">相对字号会被忽略</p>
+    <p><span style="color: red">只有颜色</span>和<span style="background: yellow; font-size: 1.2em">背景加相对字号</span></p>
+    <p><span style="font-family: KaiTi"><span style="color: blue"><span style="font-size: 14pt">套了三层</span></span></span></p>`;
   await doc(r).evaluate((el, markup) => {
     const data = new DataTransfer();
     data.setData('text/html', markup);
@@ -58,6 +60,12 @@ test('从 Word / 网页粘贴：常见格式保留，不支持的内容只留文
   await expect(doc(r)).toContainText('表格里的字');
   await expect(doc(r).locator('a, img, table, script')).toHaveCount(0);
   await expect(doc(r).locator('p', { hasText: '相对字号会被忽略' }).locator('span[style]')).toHaveCount(0);
+  // 只带颜色之类别的样式的 <span>：不算字体字号，粘贴进来就是没有格式的字（不留一个什么都没设的 <span>）
+  await expect(doc(r).locator('p', { hasText: '只有颜色' })).toHaveText('只有颜色和背景加相对字号');
+  await expect(doc(r).locator('p', { hasText: '只有颜色' }).locator('span')).toHaveCount(0);
+  await expect(doc(r).locator('span:not([style])')).toHaveCount(0);
+  // 套了几层的 <span>：外层的字体、里层的字号都留着
+  await expect(doc(r).locator('span[style*="font-family: KaiTi"][style*="font-size: 14pt"]')).toHaveText('套了三层');
   expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined();
 
   // 粘贴是一步可撤销的操作；保存后重新打开仍然一致

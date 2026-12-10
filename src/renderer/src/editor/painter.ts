@@ -37,20 +37,6 @@ function wholeParagraphs(selection: Selection): boolean {
   return $from.parentOffset === 0 && $to.parentOffset === $to.parent.content.size;
 }
 
-/**
- * 什么都没设的 textStyle 不算格式：它看不出来，却确实会出现在文档里（粘贴进来的内容；在光标处把字号改回“默认”之后打的字）。
- * 取格式时不带它；比较“是不是已经是这个格式”时也当它不存在——不然刷一段看上去一模一样的文字，也会多出一步什么都看不出的改动。
- */
-function meaningful(mark: Mark): boolean {
-  if (mark.type.name !== 'textStyle') return true;
-  return Object.values(mark.attrs).some((value) => value !== null && value !== undefined);
-}
-
-/** 一组标记是不是就是 marks 这个格式（marks 里已经没有空的 textStyle）。 */
-function looksLike(current: readonly Mark[], marks: readonly Mark[]): boolean {
-  return Mark.sameSet(current.filter(meaningful), marks);
-}
-
 /** from 到 to 之间第一段文字的标记；中间没有文字就是 null。 */
 function firstTextMarks(doc: PMNode, from: number, to: number): readonly Mark[] | null {
   let found: readonly Mark[] | null = null;
@@ -83,10 +69,7 @@ export function pickFormat(state: EditorState): PaintFormat {
   const { selection, doc } = state;
   const { from, to, empty, $from } = selection;
   const marks = empty ? (state.storedMarks ?? $from.marks()) : (firstTextMarks(doc, from, to) ?? $from.marks());
-  return {
-    marks: marks.filter(meaningful),
-    align: wholeParagraphs(selection) ? firstAlign(doc, from, to) : null,
-  };
+  return { marks, align: wholeParagraphs(selection) ? firstAlign(doc, from, to) : null };
 }
 
 /**
@@ -120,7 +103,7 @@ function setMarks(tr: Transaction, from: number, to: number, marks: readonly Mar
   const spans: { from: number; to: number }[] = [];
   tr.doc.nodesBetween(from, to, (node, pos) => {
     if (!node.isInline) return true;
-    if (!looksLike(node.marks, marks)) {
+    if (!Mark.sameSet(node.marks, marks)) {
       const span = { from: Math.max(pos, from), to: Math.min(pos + node.nodeSize, to) };
       const last = spans.at(-1);
       if (last && last.to === span.from) last.to = span.to;
@@ -156,7 +139,7 @@ export function paintTransaction(state: EditorState, format: PaintFormat): Trans
 
   // 没有刷到任何文字（空行、空白处）：接下来在这里输入的文字用这个格式。
   // 放在最后做：前面改段落的步骤会让“接下来用的格式”失效。
-  if (!range && !looksLike(tr.storedMarks ?? tr.selection.$from.marks(), format.marks)) tr.setStoredMarks(format.marks);
+  if (!range) tr.ensureMarks(format.marks);
 
   return tr.docChanged || tr.storedMarksSet ? tr : null;
 }

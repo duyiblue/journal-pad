@@ -8,7 +8,7 @@
 import { afterEach, expect, it } from 'vitest';
 import { DEFAULT_ALIGN } from '../../src/shared/text';
 import type { DocJson } from '../../src/shared/types';
-import { bootRenderer, typeText, type Rig } from './harness';
+import { bootRenderer, caretIn, rangeOf, select, typeText, type Rig } from './harness';
 
 let rig: Rig | undefined;
 afterEach(async () => {
@@ -40,28 +40,6 @@ function shape(node: DocJson): unknown[][] {
     return [[node.attrs?.textAlign, ...(node.content ?? []).map((child) => [child.type === 'text' ? child.text : '↵', marksOf(child)])]];
   }
   return (node.content ?? []).flatMap(shape);
-}
-
-/** 屏幕上（编辑器里）某段文字在文档里的位置。 */
-function rangeOf(r: Rig, needle: string): { from: number; to: number } {
-  let found: { from: number; to: number } | null = null;
-  r.controller.editor.state.doc.descendants((node, pos) => {
-    if (!node.isTextblock) return true;
-    const at = node.textContent.indexOf(needle);
-    if (at >= 0 && !found) found = { from: pos + 1 + at, to: pos + 1 + at + needle.length };
-    return false;
-  });
-  if (!found) throw new Error(`屏幕上没有“${needle}”`);
-  return found;
-}
-
-function select(r: Rig, needle: string): void {
-  r.controller.editor.commands.setTextSelection(rangeOf(r, needle));
-}
-
-/** 把光标放在某段文字的第 offset 个字符之后（0 就是它前面）。 */
-function caretIn(r: Rig, needle: string, offset: number): void {
-  r.controller.editor.commands.setTextSelection(rangeOf(r, needle).from + offset);
 }
 
 /** 拿着刷子用鼠标选中一段文字：按下、拖过去、松开。 */
@@ -279,7 +257,7 @@ it('没有选区时刷的是光标挨着的那个词；不挨着任何词（空�
   expect(main.reported).toEqual([]);
 });
 
-it('取格式：光标处取的是“接下来要打的字”的格式；什么都没设的 textStyle 不带走；硬换行不妨碍取和刷', async () => {
+it('取格式：光标处取的是“接下来要打的字”的格式；硬换行不妨碍取和刷', async () => {
   const r = (rig = await bootRenderer());
   const { main, actions, controller } = r;
   await actions.newArticle();
@@ -297,20 +275,15 @@ it('取格式：光标处取的是“接下来要打的字”的格式；什么�
   await main.settle();
   expect(stored()).toEqual([[J, ['甲乙', '斜 20'], ['丙丁', '']]]);
 
-  // 文档里有一个什么都没设的 textStyle（粘贴进来的内容里会有）：它不算格式
-  const { schema } = controller.editor;
-  const blank = schema.marks.textStyle!.create();
-  const view = controller.editor.view;
-  const cd = rangeOf(r, '丙丁');
-  view.dispatch(view.state.tr.addMark(cd.from, cd.to, blank).addMark(cd.from, cd.to, schema.marks.underline!.create()));
+  // 刷过的文字，标记正好是取下来的那一组：原来的斜体、字号都不留
+  select(r, '丙丁');
+  controller.toggle('underline');
   select(r, '丙');
   controller.copyFormat();
   select(r, '甲');
   controller.pasteFormat();
   await main.settle();
-  expect(JSON.stringify(main.vault.getDoc(a).content![0]!.content![0])).toBe(
-    JSON.stringify({ type: 'text', marks: [{ type: 'underline' }], text: '甲' }),
-  );
+  expect(main.vault.getDoc(a).content![0]!.content![0]).toEqual({ type: 'text', marks: [{ type: 'underline' }], text: '甲' });
 
   // 一段里有硬换行（Shift+回车）：选区盖过它也照样刷，换行本身留着
   controller.editor.commands.setTextSelection(rangeOf(r, '乙').to);
@@ -324,53 +297,6 @@ it('取格式：光标处取的是“接下来要打的字”的格式；什么�
   await main.settle();
   expect(rig.screen()).toBe('甲乙\n丙丁');
   expect((stored()[0] as [string, string][]).slice(1).every(([, marks]) => marks === '线')).toBe(true);
-  expect(main.reported).toEqual([]);
-});
-
-it('看不出差别的不算差别：文字上只多一个什么都没设的 textStyle 时，刷上“没有格式”不留下任何改动', async () => {
-  const r = (rig = await bootRenderer());
-  const { main, actions, controller } = r;
-  await actions.newArticle();
-  const a = r.current();
-  typeText(controller, '甲乙丙丁');
-  const { schema } = controller.editor;
-  const view = controller.editor.view;
-  const cd = rangeOf(r, '丙丁');
-  view.dispatch(view.state.tr.addMark(cd.from, cd.to, schema.marks.textStyle!.create()));
-  await main.settle();
-  expect(await actions.saveFile()).toBe(true);
-  await main.settle();
-  const saved = JSON.stringify(main.vault.getDoc(a));
-  expect(saved).toContain('textStyle');
-
-  select(r, '甲');
-  controller.copyFormat(); // 没有格式
-  select(r, '乙丙丁');
-  expect(controller.pasteFormat()).toBe('done');
-  caretIn(r, '丙丁', 1);
-  expect(controller.pasteFormat()).toBe('done'); // 光标挨着的词也是一样
-  await main.settle();
-  expect(JSON.stringify(main.vault.getDoc(a))).toBe(saved);
-  expect(main.vault.isDirty).toBe(false);
-  expect(controller.getSnapshot().canUndo).toBe(true);
-  controller.undo(); // 撤销的是最后一次真正的修改（加上那个空的 textStyle），不是什么“刷格式”
-  await main.settle();
-  expect(JSON.stringify(main.vault.getDoc(a))).not.toContain('textStyle');
-  controller.redo();
-
-  // 真有差别时照常刷：刷过的文字上只有样板的格式，那个空的 textStyle 顺带去掉了
-  select(r, '甲');
-  controller.toggle('bold');
-  controller.copyFormat();
-  select(r, '丙');
-  controller.pasteFormat();
-  await main.settle();
-  expect(main.vault.getDoc(a).content![0]!.content).toEqual([
-    { type: 'text', marks: [{ type: 'bold' }], text: '甲' },
-    { type: 'text', text: '乙' },
-    { type: 'text', marks: [{ type: 'bold' }], text: '丙' },
-    { type: 'text', marks: [{ type: 'textStyle', attrs: { fontFamily: null, fontSize: null } }], text: '丁' },
-  ]);
   expect(main.reported).toEqual([]);
 });
 
