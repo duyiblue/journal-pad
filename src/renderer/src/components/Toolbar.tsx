@@ -10,6 +10,7 @@ import {
   Italic,
   List,
   ListOrdered,
+  Paintbrush,
   Redo2,
   RemoveFormatting,
   Strikethrough,
@@ -40,8 +41,10 @@ const keepFocus = (e: React.MouseEvent): void => e.preventDefault();
 function TbButton(props: {
   title: string;
   active?: boolean;
+  /** 按钮亮着时是哪一种亮法（格式刷：刷一次就放下，还是一直拿着）。 */
+  mode?: string;
   disabled?: boolean;
-  onClick: () => void;
+  onClick: (e: React.MouseEvent) => void;
   children: React.ReactNode;
   testId?: string;
 }): React.JSX.Element {
@@ -53,6 +56,7 @@ function TbButton(props: {
       onMouseDown={keepFocus}
       onClick={props.onClick}
       data-testid={props.testId}
+      data-mode={props.mode}
       aria-pressed={props.active}
     >
       {props.children}
@@ -286,6 +290,22 @@ export function Toolbar(): React.JSX.Element {
       </TbButton>
       <TbButton title={tip(m.redo, mac ? '⇧⌘Z' : 'Ctrl+Y')} disabled={off || !snap.canRedo} onClick={() => controller.redo()} testId="tb-redo">
         <Redo2 size={16} />
+      </TbButton>
+      <TbButton
+        title={t.toolbar.painter}
+        active={snap.painter !== null}
+        mode={snap.painter ?? undefined}
+        // 刷子拿在手里时按钮一直点得动（哪怕屏幕上换成了一篇只读的文章）：总得能把它放下。
+        disabled={off && snap.painter === null}
+        onClick={(e) => {
+          // 单击：拿起（刷一次就放下）；已经拿着就放下。双击（连点的第二下）：一直拿着，直到按 Esc 或再点一次。
+          if (e.detail >= 2) controller.startPainter('sticky');
+          else if (controller.getSnapshot().painter !== null) controller.stopPainter();
+          else controller.startPainter('once');
+        }}
+        testId="tb-painter"
+      >
+        <Paintbrush size={16} />
       </TbButton>
       <span className="tb-sep" />
       <FontMenu value={snap.fontFamily} disabled={off} />

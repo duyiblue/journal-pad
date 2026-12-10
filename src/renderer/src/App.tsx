@@ -7,6 +7,7 @@ import { LanguagePicker } from './components/LanguagePicker';
 import { Toasts } from './components/Toasts';
 import { Welcome } from './components/Welcome';
 import { Workspace } from './components/Workspace';
+import { controller } from './editor/controller';
 import { fieldUndo, installFieldHistory } from './fieldHistory';
 import { useT } from './i18n';
 import { imeKey } from './ime';
@@ -65,6 +66,18 @@ function onKeyDown(e: KeyboardEvent): void {
   }
 }
 
+/**
+ * Esc：放下格式刷。登记在冒泡阶段的最外层——别处要用 Esc 的（浮层、查找条、搜索框）都在它前面把这个键接走了
+ *（它们用的是 stopPropagation），轮到这里的，是“没有别的东西要用”的 Esc。对话框的 Esc 和它登记在同一层，所以有对话框时这里不动。
+ * 不能拿 defaultPrevented 当“已经有人用了”：焦点在正文里时，编辑器对每一次 Esc 都会阻止默认行为。
+ */
+function onEscape(e: KeyboardEvent): void {
+  if (e.key !== 'Escape' || imeKey(e)) return;
+  const s = getState();
+  if (s.dialog || s.recovery || s.busy !== null) return;
+  if (controller.stopPainter()) e.preventDefault();
+}
+
 export function App(): React.JSX.Element {
   const t = useT();
   const phase = useStore((s) => s.phase);
@@ -87,7 +100,11 @@ export function App(): React.JSX.Element {
   useEffect(() => {
     installFieldHistory();
     window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keydown', onEscape);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('keydown', onEscape);
+    };
   }, []);
 
   // 这台电脑上第一次打开：先选界面语言。选之前别的都不显示（这期间要打开的文件、要显示的对话框都记着，选完再出来）。

@@ -200,7 +200,7 @@ test('回收站里的文章：菜单里的撤销、格式命令（以及它们�
   await expect(page.getByTestId('trash-banner')).toBeVisible();
   await expect(doc(r)).toHaveAttribute('contenteditable', 'false');
 
-  for (const cmd of ['undo', 'undo', 'redo', 'bold', 'italic', 'bulletList', 'orderedList', 'clearFormat']) await sendCommand(r, cmd);
+  for (const cmd of ['undo', 'undo', 'redo', 'bold', 'italic', 'bulletList', 'orderedList', 'pasteFormat', 'clearFormat']) await sendCommand(r, cmd);
   await doc(r).click();
   for (const key of [`${MOD}+z`, `${MOD}+b`, `${MOD}+Shift+8`, 'Control+z', 'Control+y']) await page.keyboard.press(key);
   await page.waitForTimeout(600);

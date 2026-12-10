@@ -97,14 +97,25 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
    (the `--lang` switch), so they change after reopening the app; the items macOS adds to menus on its own (those in item 7 above, and “Services”) and the system Open / Save panels
    follow the macOS system language; and the app name at the far left of the menu bar is always “日本” (the app bundle’s name, which is also what Finder and the Dock show).
    All of these could be done, but would mean touching the bundle’s localization resources or the system preferences (`AppleLanguages`); not done yet.
+9. **The format painter keeps to Word’s rules, with lists left out.** Text formatting is always carried; the paragraph’s alignment only when whole paragraphs are involved
+   (no selection, a whole paragraph selected, or a selection across paragraphs: the stand-in for Word’s “the selection includes the paragraph mark”); a click paints the word under the cursor.
+   Bullets and numbering are not carried: here a list is document structure, not a paragraph property.
+   A one-shot brush is used up by the first click, so triple-clicking a paragraph with it paints only the clicked word (plus the alignment, if that was picked up), as in Word;
+   drag across the paragraph instead, or double-click the brush to keep it in hand.
 
 ## 3. Not yet verified
 
 - **System shortcuts pressed on a real keyboard with the app in front** (⌘S, ⌘Z, ⌘W, ⌘Q…) have never been driven directly by automation.
   They’re verified by sending keystrokes through the debugging interface in end-to-end tests, triggering native menu items in the background, and hands-on walkthroughs of the packaged app.
+  The two format-painter shortcuts (⌥⌘C / ⌥⌘V) have had less than that. Unlike ⌘S they exist only as menu accelerators (the page does not handle them itself),
+  keystrokes sent through the debugging interface never reach menu accelerators, and the background automation used for the walkthroughs refuses both the two key combinations
+  and the two menu items (it takes anything called copy or paste for a clipboard operation). What is tested: the two menu items carry these accelerators,
+  the page lets the two combinations through instead of swallowing them, and the commands themselves, triggered the way the menu triggers them (`tests/e2e/painter.e2e.ts`).
+  On the packaged app (2026-12-10) the two menu items were seen in the Format menu, and the brush button and painting with a native mouse press were checked by hand.
+  Nobody has pressed the two shortcuts on a real keyboard yet.
 - **Built and tested only on macOS (arm64).** The Windows and Linux packaging configurations have never been run;
   the platform-specific branches in the code (shortcuts, menus, behavior when the last window closes) are written for those two platforms only from the documentation.
-- The project’s own randomized interleaving test (`tests/renderer/fuzz.test.ts`) covers: typing, title changes, switching, creating, deleting, restoring, changing the entry date,
+- The project’s own randomized interleaving test (`tests/renderer/fuzz.test.ts`) covers: typing, changing formatting, the format painter, title changes, switching, creating, deleting, restoring, changing the entry date,
   undo / redo, saving (with fast and slow writes), and, in the chaos rhythm, rejected syncs, failed saves, discards, permanent deletion, emptying the Trash, restoring versions, and find and replace.
   Adding / deleting / renaming categories and tags, Save As, changing the password and closing the file aren’t included (each has dedicated tests).
   The extended versions written during the reviews add those too, plus reloading the interface, recovering from the journal after a crash, doing other things while a native confirmation is open, and failed writes;

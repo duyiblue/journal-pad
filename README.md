@@ -10,7 +10,7 @@ The Chinese name 日本 is taken from 日记本 (“diary”), the English name 
 
 ![Main window: categories, tags and entry dates on the left, the entry list in the middle, the editor on the right](docs/images/main.png)
 
-- **Write like in Word**: fonts, font sizes, bold, italic, underline, strikethrough, bulleted and numbered lists, alignment; word count; undo / redo covers every change, formatting included, and each entry keeps its own complete undo history.
+- **Write like in Word**: fonts, font sizes, bold, italic, underline, strikethrough, bulleted and numbered lists, alignment, a format painter; word count; undo / redo covers every change, formatting included, and each entry keeps its own complete undo history.
 - **Organized by entries**: each entry has a title, **exactly one category** and any number of **tags**. You create the categories and tags yourself.
 - **Three kinds of time**: when an entry was created, every time it was modified (recorded automatically), and an **entry date** you can change yourself, meaning “which day this entry is about”. When catching up on a diary for past days, just set the entry date to that day. The list is sorted by entry date by default.
 - **Search**: exact matching across the titles and text of all entries; find and replace within an entry; filter by category, tag and entry date, with filters that combine.
@@ -105,6 +105,17 @@ To keep files from growing forever, old versions are thinned out automatically: 
 
 ![Search: the list marks the matching entries and match counts; opening one highlights the matches in the text](docs/images/search.png)
 
+### Format painter
+
+The brush in the toolbar copies the look of one piece of text onto another. Put the cursor in the text to copy from (or select it), click the brush, then drag over the text you want to change; the brush is put down again after one use. **Double-click** the brush to keep it in hand and paint several places in a row; press Esc or click the brush again to put it down. While the brush is in hand, the pointer over the text shows a small brush. A format can be carried from one entry to another: pick it up in one, open the other, paint.
+
+- **What is copied.** The text formatting: font, size, bold, italic, underline, strikethrough. The paragraph’s alignment comes along only when whole paragraphs are involved: with the cursor simply resting in a paragraph, a whole paragraph selected, or a selection reaching across paragraphs. Selecting just a few words of a paragraph copies the text formatting alone. The same rule decides where the alignment is applied: painting a few words never changes how their paragraph is aligned.
+- **Painted text looks exactly like the source.** Formatting the source doesn’t have is removed, not kept. If the selected source is formatted unevenly, its first character counts.
+- **Clicking instead of dragging** paints the word under the pointer (the word a double-click would select). On an empty line there is nothing to paint, so the line takes the alignment and whatever you type there next takes the text formatting.
+- **Lists aren’t copied**: bullets and numbering are part of the document’s structure, not of its formatting.
+- **From the keyboard**: Format › Copy Formatting and Paste Formatting (⌥⌘C / ⌥⌘V, or Ctrl+Alt+C / Ctrl+Alt+V) work on the same copied format: copy once, paste as many times as you like.
+- Each stroke of the brush is one step of Undo.
+
 ### Keyboard shortcuts
 
 | Action | macOS | Windows / Linux |
@@ -114,6 +125,7 @@ To keep files from growing forever, old versions are thinned out automatically: 
 | Bold / Italic / Underline | ⌘B / ⌘I / ⌘U | Ctrl+B / Ctrl+I / Ctrl+U |
 | Bulleted / Numbered list | ⇧⌘8 / ⇧⌘7 | Ctrl+Shift+8 / Ctrl+Shift+7 |
 | Indent / Outdent in a list | Tab / ⇧Tab | Same |
+| Copy / Paste formatting | ⌥⌘C / ⌥⌘V | Ctrl+Alt+C / Ctrl+Alt+V |
 | New entry | ⌘N | Ctrl+N |
 | Find in entry / Search all entries | ⌘F / ⇧⌘F | Ctrl+F / Ctrl+Shift+F |
 | New file / Open file / Close file | ⇧⌘N / ⌘O / ⌘W | Ctrl+Shift+N / Ctrl+O / Ctrl+W |

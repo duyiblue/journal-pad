@@ -102,6 +102,8 @@ export const en: Messages = {
     strike: 'Strikethrough',
     bulletList: 'Bulleted List',
     orderedList: 'Numbered List',
+    copyFormat: 'Copy Formatting',
+    pasteFormat: 'Paste Formatting',
     clearFormat: 'Clear Formatting',
     view: 'View',
     zoomIn: 'Zoom In',
@@ -373,6 +375,7 @@ export const en: Messages = {
     syncFailed: (reason) =>
       `Your latest changes couldn’t be synced (${reason}). They’re still in this window, so please don’t close it yet.`,
     replaced: (n) => `Replaced ${matches(n)}. A single Undo reverts it.`,
+    noFormatCopied: 'There’s no formatting to paste yet: use Copy Formatting (or the Format Painter) on some formatted text first.',
   },
 
   ask: {
@@ -455,6 +458,7 @@ export const en: Messages = {
   },
 
   toolbar: {
+    painter: 'Format Painter (double-click to keep painting, Esc to stop)',
     outdent: 'Decrease Indent',
     indent: 'Increase Indent',
     alignLeft: 'Align Left',
@@ -715,12 +719,20 @@ export const en: Messages = {
         ],
       },
       {
+        heading: 'Format Painter',
+        items: [
+          'Copies the look of one piece of text onto another: put the cursor in the text to copy from (or select it), click the brush in the toolbar, then drag over the text you want to change. **Double-click** the brush to paint several places in a row; press [[Esc]] or click the brush again to stop.',
+          'If you select only part of a paragraph, just the text formatting is copied (font, size, bold and so on). With the cursor simply resting in a paragraph, or a whole paragraph selected, the paragraph’s alignment is copied as well.',
+        ],
+      },
+      {
         heading: 'Keyboard Shortcuts',
         keys: [
           ['Undo / Redo', `[[${mod}Z]] / [[${mac ? '⇧⌘Z' : 'Ctrl+Y'}]]${mac ? ' (also [[Ctrl+Z]] / [[Ctrl+Y]])' : ''}`],
           ['Bold / Italic / Underline', `[[${mod}B]] / [[${mod}I]] / [[${mod}U]]`],
           ['Bulleted / Numbered List', `[[${mod}⇧8]] / [[${mod}⇧7]], or type [[-]] or [[1.]] and a space at the start of a line`],
           ['Indent / Outdent in a List', '[[Tab]] / [[⇧Tab]]'],
+          ['Copy / Paste Formatting', mac ? '[[⌥⌘C]] / [[⌥⌘V]]' : '[[Ctrl+Alt+C]] / [[Ctrl+Alt+V]]'],
           ['New Entry', `[[${mod}N]]`],
           ['Save / Save As', `[[${mod}S]] / [[${mod}⇧S]]`],
         ],

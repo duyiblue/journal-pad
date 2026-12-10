@@ -150,6 +150,9 @@ export function buildMenu(config: AppConfig): void {
       { label: m.bulletList, accelerator: 'CmdOrCtrl+Shift+8', click: command('bulletList') },
       { label: m.orderedList, accelerator: 'CmdOrCtrl+Shift+7', click: command('orderedList') },
       { type: 'separator' },
+      // 和工具栏上的格式刷取、刷的是同一份格式（macOS 上是 ⌥⌘C / ⌥⌘V，其他系统 Ctrl+Alt+C / Ctrl+Alt+V）。
+      { label: m.copyFormat, accelerator: 'CmdOrCtrl+Alt+C', click: command('copyFormat') },
+      { label: m.pasteFormat, accelerator: 'CmdOrCtrl+Alt+V', click: command('pasteFormat') },
       { label: m.clearFormat, accelerator: 'CmdOrCtrl+\\', click: command('clearFormat') },
     ],
   });

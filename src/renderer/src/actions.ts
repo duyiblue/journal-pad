@@ -1131,6 +1131,13 @@ export async function runCommand(cmd: Command): Promise<void> {
     case 'orderedList':
       if (s.currentId && !inNativeField()) controller.toggle(cmd as ToggleCommand);
       break;
+    case 'copyFormat':
+      if (s.currentId && !inNativeField()) controller.copyFormat();
+      break;
+    case 'pasteFormat':
+      // 还没取过格式就粘贴：什么都不会发生，说一声，免得像是坏了。（只读的文章本来就改不了，不用说。）
+      if (s.currentId && !inNativeField() && controller.pasteFormat() === 'nothing') toast(t().actions.noFormatCopied);
+      break;
     case 'clearFormat':
       if (s.currentId && !inNativeField()) controller.clearFormat();
       break;

@@ -126,6 +126,8 @@ export type Command =
   | 'strike'
   | 'bulletList'
   | 'orderedList'
+  | 'copyFormat'
+  | 'pasteFormat'
   | 'clearFormat'
   | 'zoomIn'
   | 'zoomOut'

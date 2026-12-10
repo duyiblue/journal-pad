@@ -19,9 +19,12 @@ import { t } from '../../../shared/i18n';
 import { api, errorCode, errorMessage, reportError } from '../api';
 import { createExtensions, normalizePt, sanitizeFontFamily } from './extensions';
 import { clearFind, getFindState, replaceActive, replaceAll, selectActiveMatch, setFind, stepFind, stripFind } from './find';
+import { paintTransaction, pickFormat, type PaintFormat } from './painter';
 
 export type { Align };
 export type ToggleCommand = 'bold' | 'italic' | 'underline' | 'strike' | 'bulletList' | 'orderedList';
+/** 格式刷怎么拿着：once 刷一次就放下；sticky 一直拿着，直到按 Esc 或者再点一次按钮。 */
+export type PainterMode = 'once' | 'sticky';
 
 export interface EditorSnapshot {
   articleId: string | null;
@@ -39,6 +42,8 @@ export interface EditorSnapshot {
   /** null = 默认字体；'mixed' = 选区内不一致。 */
   fontFamily: string | null | 'mixed';
   fontSize: number | null | 'mixed';
+  /** 格式刷是不是正拿在手里（以及怎么拿着）；没拿着是 null。 */
+  painter: PainterMode | null;
   canUndo: boolean;
   canRedo: boolean;
   /** 这篇文章有修改没能交给主进程（同步失败）：内容目前只在这个窗口里。 */
@@ -200,6 +205,16 @@ export class EditorController {
   /** 每次整体重置加一：重置之前发出去的同步，结果回来时已经不作数。 */
   private epoch = 0;
 
+  /**
+   * 格式刷取下来的那份格式（“复制格式”取的也是它）。它只在内存里，不属于哪一篇文章：可以从一篇刷到另一篇。
+   * 文件关闭、还原、恢复之后作废（见 reset）。
+   */
+  private picked: PaintFormat | null = null;
+  /** 格式刷是不是正拿在手里。 */
+  private brush: PainterMode | null = null;
+  /** 拿着刷子在正文里按下鼠标时，屏幕上是哪一篇：松开时得还是这一篇才刷。没有按着时是 null。 */
+  private pressedIn: string | null = null;
+
   private readonly listeners = new Set<() => void>();
   private snapshot: EditorSnapshot;
   private emitScheduled = false;
@@ -214,7 +229,7 @@ export class EditorController {
     this.host.className = 'jp-editor-host';
     this.editor = new Editor({
       element: this.host,
-      extensions: createExtensions(),
+      extensions: createExtensions({ press: () => this.painterPress(), release: () => this.painterRelease() }),
       content: EMPTY_DOC,
       editable: false,
       injectCSS: false,
@@ -351,6 +366,7 @@ export class EditorController {
       align,
       fontFamily,
       fontSize,
+      painter: this.brush,
       canUndo: undoDepth(state) > 0,
       canRedo: redoDepth(state) > 0,
       syncFailed: this.currentId !== null && this.unsynced.has(this.currentId),
@@ -620,6 +636,10 @@ export class EditorController {
     this.currentId = null;
     this.degraded = false;
     this.titleNow = '';
+    // 格式刷也放下：它取的格式来自一份已经作废的内容。
+    this.picked = null;
+    this.brush = null;
+    this.pressedIn = null;
     this.swap(this.emptyState(), false);
   }
 
@@ -757,6 +777,80 @@ export class EditorController {
         return true;
       })
       .run();
+  }
+
+  // ---- 格式刷 --------------------------------------------------------------
+  //
+  // 两种用法共用同一份取下来的格式（规则见 painter.ts）：
+  //   - 工具栏上的刷子：点一下拿起（同时取下光标处或选区的格式），在正文里用鼠标选中哪里就刷到哪里，
+  //     刷一次就放下；双击则一直拿着，直到按 Esc 或再点一次按钮。
+  //   - 菜单 / 快捷键的“复制格式”“粘贴格式”：取一次，可以粘贴很多次。
+
+  /** 取下光标处（或选区）的格式。只是看、不改内容，所以只读的文章也可以取。返回取到了没有。 */
+  copyFormat(): boolean {
+    if (this.currentId === null) return false;
+    this.picked = pickFormat(this.editor.state);
+    return true;
+  }
+
+  /**
+   * 把取下来的格式刷到选区上（没有选区就是光标挨着的那个词）。
+   * 返回 readonly：这篇文章现在不能改；nothing：还没有取过格式；done：刷了（本来就是这个格式的话，什么都不会变）。
+   */
+  pasteFormat(): 'done' | 'readonly' | 'nothing' {
+    if (!this.canEdit) return 'readonly';
+    if (!this.picked) return 'nothing';
+    this.paint(this.picked);
+    this.editor.commands.focus();
+    return 'done';
+  }
+
+  /** 把一份格式刷到当前选区上，独立成一步撤销。什么都不会变的话，不留下任何痕迹（不占撤销的一步，也不算改动）。 */
+  private paint(format: PaintFormat): void {
+    const view = this.editor.view;
+    const tr = paintTransaction(view.state, format);
+    if (!tr) return;
+    view.dispatch(closeHistory(tr));
+    if (tr.docChanged) this.closeUndoGroup(); // 接下来的输入另起一步
+  }
+
+  /** 拿起格式刷：取下光标处（或选区）的格式；之后在正文里用鼠标选中哪里，就把格式刷到哪里。 */
+  startPainter(mode: PainterMode): void {
+    if (!this.canEdit) return;
+    this.picked = pickFormat(this.editor.state);
+    this.brush = mode;
+    this.pressedIn = null;
+    this.editor.commands.focus();
+    this.emitNow();
+  }
+
+  /** 放下格式刷（取下来的格式还留着，“粘贴格式”照样能用）。返回原来是不是拿着。 */
+  stopPainter(): boolean {
+    if (this.brush === null) return false;
+    this.brush = null;
+    this.pressedIn = null;
+    this.emitNow();
+    return true;
+  }
+
+  /**
+   * 鼠标在正文里按下了（由 painter.ts 的插件调用）。返回 true 表示刷子正拿在手里、这篇文章也能改：等这一下松开就刷。
+   * 只读的文章刷不了：在它上面点来点去不算用掉刷子。
+   */
+  painterPress(): boolean {
+    this.pressedIn = this.brush !== null && this.canEdit ? this.currentId : null;
+    return this.pressedIn !== null;
+  }
+
+  /** 那一下松开了：这时的选区（或光标）就是要刷的地方。 */
+  painterRelease(): void {
+    const pressedIn = this.pressedIn;
+    this.pressedIn = null;
+    // 按下之后屏幕上换了一篇（切换文章的内容正好这时候到），或者这一篇变得不能改了（正在被删除）：
+    // 现在的选区不是用刷子选出来的，这一下不算，刷子还拿着。
+    if (this.brush === null || !this.picked || pressedIn === null || pressedIn !== this.currentId || !this.canEdit) return;
+    this.paint(this.picked);
+    if (this.brush === 'once') this.stopPainter();
   }
 
   /**

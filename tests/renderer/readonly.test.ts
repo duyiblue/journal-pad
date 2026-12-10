@@ -13,7 +13,7 @@ afterEach(async () => {
   rig = undefined;
 });
 
-const EDITING: Command[] = ['undo', 'redo', 'bold', 'italic', 'underline', 'strike', 'bulletList', 'orderedList', 'clearFormat'];
+const EDITING: Command[] = ['undo', 'redo', 'bold', 'italic', 'underline', 'strike', 'bulletList', 'orderedList', 'pasteFormat', 'clearFormat'];
 
 it('回收站里的文章：撤销、格式等菜单命令一概不起作用', async () => {
   rig = await bootRenderer();
@@ -23,6 +23,10 @@ it('回收站里的文章：撤销、格式等菜单命令一概不起作用', a
   typeText(controller, '第一句。');
   controller.closeUndoGroup();
   typeText(controller, '第二句。');
+  // 手里有一份取下来的格式（加粗），格式刷也一直拿着：进了回收站之后，哪条路都刷不上去
+  controller.toggle('bold');
+  controller.startPainter('sticky');
+  controller.toggle('bold');
   await main.settle();
   await actions.trashArticle(a);
   await actions.openFromList(a); // 到回收站里看它
@@ -38,6 +42,12 @@ it('回收站里的文章：撤销、格式等菜单命令一概不起作用', a
   controller.setFontSize(20);
   controller.setFontFamily('serif');
   controller.clearFormat();
+  controller.editor.commands.selectAll();
+  expect(controller.pasteFormat()).toBe('readonly');
+  expect(controller.painterPress()).toBe(false);
+  controller.painterRelease();
+  controller.startPainter('once');
+  expect(controller.getSnapshot().painter).toBe('sticky'); // 只读时拿不起新的刷子；原来拿着的那把还在，等回到能改的文章再用
   expect(controller.replaceContent(paraDoc('换成别的'))).toBe(false);
   controller.find('第一句', {});
   expect(controller.replaceOne('改掉')).toBe(false);

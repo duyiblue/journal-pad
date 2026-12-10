@@ -1,5 +1,5 @@
 /**
- * 随机交错测试：把打字、改标题、切换、新建、删除、还原、撤销、保存……按随机的顺序和间隔混在一起，
+ * 随机交错测试：把打字、改格式、用格式刷、改标题、切换、新建、删除、还原、撤销、保存……按随机的顺序和间隔混在一起，
  * 线路延迟和写盘耗时（保存要多久才写完）也各不相同，然后检查“无论怎么交错都必须成立”的几条：
  *
  *   每一步之后  界面上的“当前文章”和编辑器显示的是同一篇
@@ -20,6 +20,7 @@
  * FUZZ_STEPS（每个种子多少步，默认 50）、FUZZ_ONLY（只跑这一个种子，并打印全过程）。
  */
 
+import { TextSelection } from '@tiptap/pm/state';
 import { expect, it, vi } from 'vitest';
 
 // “写 .jp 文件”这一步可以放慢，制造“保存还在写盘”的空当：打字、切换、删除、放弃修改都可能落在里面。
@@ -269,6 +270,48 @@ async function run(seed: number, mode: Mode, steps: number): Promise<{ problems:
       } else if (r < 0.89) {
         trace.push('blur');
         void controller.flush();
+      } else if (r < 0.93) {
+        // 格式：随手改一处的格式，或者用格式刷（工具栏上的刷子 / “复制格式、粘贴格式”）把一处的格式刷到另一处。
+        // 做完把光标放回原处：改格式不挪动位置，之后打的字还是落在原来的地方。
+        if (cur && controller.editor.isEditable && mayType) {
+          const view = controller.editor.view;
+          const { anchor, head } = view.state.selection;
+          const size = view.state.doc.content.size;
+          const selectSome = (): void => {
+            const a = Math.floor(rnd() * (size + 1));
+            const b = rnd() < 0.3 ? a : Math.floor(rnd() * (size + 1));
+            const doc = view.state.doc;
+            view.dispatch(view.state.tr.setSelection(TextSelection.between(doc.resolve(Math.min(a, b)), doc.resolve(Math.max(a, b)))));
+          };
+          const how = rnd();
+          selectSome();
+          if (how < 0.35) {
+            const what = pick(['bold', 'italic', 'underline', 'size', 'center', 'left'] as const);
+            trace.push(`format ${what} -> ${cur}`);
+            if (what === 'size') controller.setFontSize(pick([9, 14, 22, null]));
+            else if (what === 'center' || what === 'left') controller.setAlign(what);
+            else controller.toggle(what);
+          } else if (how < 0.65) {
+            trace.push(`copy-paste-format -> ${cur}`);
+            controller.copyFormat();
+            selectSome();
+            controller.pasteFormat();
+          } else {
+            const mode = pick(['once', 'sticky'] as const);
+            trace.push(`painter ${mode} -> ${cur}`);
+            controller.startPainter(mode);
+            controller.painterPress();
+            // 按着鼠标的这一小会儿里，别的事（切换文章的内容到了）可能正好发生
+            const hold = pick([-1, -1, 0, 2]);
+            if (hold >= 0) await sleep(hold);
+            if (controller.articleId === cur && view.state.doc.content.size === size) selectSome();
+            controller.painterRelease();
+            if (rnd() < 0.7) controller.stopPainter();
+          }
+          if (controller.articleId === cur && view.state.doc.content.size === size) {
+            view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, anchor, head)));
+          }
+        }
       } else {
         const ms = pick([1, 2, 5, 20, 400]);
         trace.push(`wait ${ms}`);

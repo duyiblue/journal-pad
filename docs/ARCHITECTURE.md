@@ -242,6 +242,28 @@ These were all learned the hard way; please keep them when changing the interfac
   The row under the title cancels the zoom and stays at interface size; each of its items (category, entry date, each tag) is a single line
   that moves to the next row as a whole and, if even a whole row is too little for a long name, is shortened with an ellipsis.
 
+- **The format painter is a mode, and it never paints something the user didn’t select with it.** The rules for what is picked up and what is painted
+  are at the top of `editor/painter.ts`; they follow Word (text formatting always, the paragraph’s alignment only when whole paragraphs are involved,
+  a click paints the word under the cursor), except that lists are not carried: here a list is document structure, not a paragraph property.
+  The picked-up format and “the brush is in hand” live in `EditorController`, not in the editor state: editor states are stashed per entry,
+  so a brush kept there would come back in hand whenever an old entry was reopened. Kept in the controller, the brush just stays in hand across entries
+  (that is how a format is carried from one entry to another) and is dropped when the session is replaced (`reset`).
+  Painting is an ordinary edit: it goes through `canEdit`, is an undo step of its own, and when nothing would change, no transaction is dispatched at all
+  (no undo step, no sync, no “unsaved” marker). An attribute-less `textStyle` mark counts as “no difference”: such marks are invisible but do occur
+  (pasted content; text typed after setting the size back to “default” at the cursor).
+  The mouse gesture is a press in the body and its release. ProseMirror tracks the drag itself and settles the selection in its own `mouseup` listener
+  on the document, so the painter waits on `window`, where the same event arrives afterwards and the selection is final.
+  A press that turns into dragging the selected text away (`dragstart`) is not a stroke; a release that never arrives (the button was let go outside the window)
+  is settled by the next mouse move without a button, exactly as ProseMirror ends the drag. The entry on screen at the release must be the one that was on screen
+  at the press (a switch of entries can land in between): otherwise the selection wasn’t made with the brush, and nothing is painted.
+  A click without a selection paints the word the cursor touches, found the same way ProseMirror finds the word for a double-click (`Intl.Segmenter`):
+  a one-shot brush is put down by the first click of a double-click, and this way it has already painted the word that the second click selects.
+  Esc puts the brush down from anywhere: the listener sits on `window` in the bubble phase, behind everything else that uses Esc
+  (popovers, the find bar and the search box stop propagation; with a dialog open it stands aside). It can’t treat `defaultPrevented` as “already used”:
+  ProseMirror prevents the default of every Esc typed in the body.
+  The toolbar button stays enabled while the brush is in hand, even over a read-only entry, so that it can always be put down;
+  there the pointer isn’t a brush and a press isn’t a stroke, so a one-shot brush isn’t used up on text it can’t paint.
+
 ## 7. Interface language
 
 The interface has Chinese and English text, both compiled into the program (the main process and the interface each carry a copy): installing it gets both, and switching languages needs no download or reinstall.
@@ -329,8 +351,9 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
 - `npm run test:renderer`: interface-logic tests. The real `actions` / `store` / `EditorController` (with a headless TipTap)
   are wired to a “fake main process” (`tests/renderer/harness.ts`; inside it is a real `FileSession`), with the order and latency of messages controlled by the test,
   which can hold back a particular reply (`gateReply`) and release it later. Race conditions can only be reproduced reliably at this level: typing while switching, A → B → A round trips,
-  editing during a save, sync failures, read-only protection, find and replace, and so on. `save-race.test.ts` holds back (or fails) the “write the .jp file” step
-  to test what happens when other operations arrive while a save is still being written (there’s also a unit test of the same name that tests the session layer). `fuzz.test.ts` is a randomized interleaving test: it mixes typing, title changes, switching, creating, deleting,
+  editing during a save, sync failures, read-only protection, find and replace, and so on. `painter.test.ts` covers the format painter’s rules
+  (what is picked up, where it is painted, when the alignment comes along) and its state (one-shot and kept in hand, across entries, read-only entries, undo). `save-race.test.ts` holds back (or fails) the “write the .jp file” step
+  to test what happens when other operations arrive while a save is still being written (there’s also a unit test of the same name that tests the session layer). `fuzz.test.ts` is a randomized interleaving test: it mixes typing, formatting, the format painter, title changes, switching, creating, deleting,
   undo and saving in random order and at random intervals (with varying wire latency and write times), checks invariants that should always hold, such as “the content of each entry in the main process is exactly how it last looked on screen”,
   and finally saves and reads everything back from disk to compare. Three rhythms: `any` (typing may happen at any moment), `human` (at the pace of human hands),
   and `chaos` (adding rejected syncs, failed saves, discards, permanent deletion, emptying the Trash, restoring versions, and find and replace).
@@ -340,6 +363,8 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   `narrow.e2e.ts` covers what happens when a column gets narrow: it measures in the running app how much room the full controls need, then checks just above and just below that point
   (in both languages) that nothing in the list header is ever clipped, that long category names wrap and then end in an ellipsis,
   and that the find bar and every popover stay inside the narrowest editor, at any zoom, without the page reporting an error.
+  `painter.e2e.ts` uses the format painter with the real mouse: click the brush and drag over text, click a word, double-click to keep it in hand, Esc,
+  the menu’s Copy / Paste Formatting, painting from one entry into another, and a read-only entry that can’t be painted.
   It also steps through every zoom level in a narrow and in a default-sized window: the page never needs sideways scrolling, its margins give way before the text column does,
   and everything in the row under the title, the date in particular, stays inside its own frame.
   `guards.e2e.ts` specifically verifies that “what mustn’t happen really doesn’t”: the page behind a dialog can’t be reached, read-only entries can’t be changed, undo doesn’t leak elsewhere, keys during IME candidate selection aren’t stolen, sync failures are never reported as saved, the page can’t be used until a discard has finished, and so on.
@@ -354,7 +379,8 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
 - **Another language**: write a copy in `src/shared/i18n/` modeled on `en.ts`; add it to `Lang`, `LANGS`, `LANGUAGE_NAMES`, `HTML_LANG` and `CATALOGS` in `index.ts`,
   and teach `guessLang` to recognize it; add it to `chromiumLocale` in `main/app/language.ts`; add the matching language pack to `electronLanguages` in `electron-builder.yml`.
   The language picker, the menu and the switch on the welcome page are all listed from `LANGS` and need no changes.
-- **New formats or nodes (color, headings, tables, images)**: add the extension in `src/renderer/src/editor/extensions.ts`; the plain-text extraction in `src/shared/text.ts` must recognize the new node; update `docs/FILE_FORMAT.md`. If older versions of the app would lose information when opening such a file, bump `PAYLOAD_VERSION`.
+- **New formats or nodes (color, headings, tables, images)**: add the extension in `src/renderer/src/editor/extensions.ts`; the plain-text extraction in `src/shared/text.ts` must recognize the new node; update `docs/FILE_FORMAT.md`.
+  The format painter carries every mark automatically; a new paragraph attribute (indentation, spacing) has to be added to it by hand (`PaintFormat` in `editor/painter.ts`). If older versions of the app would lose information when opening such a file, bump `PAYLOAD_VERSION`.
 - **Binary content such as images**: the content-block area is already “arbitrary bytes + references”, so binary blocks can go there directly, with a reference added to the index.
 - **File-level settings**: the index reserves `settings`.
 - **New IPC calls**: add a line to `InvokeApi` in `src/shared/api.ts`, then implement it in `src/main/app/ipc.ts`; the types force both sides to agree.

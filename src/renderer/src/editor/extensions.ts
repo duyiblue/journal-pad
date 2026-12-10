@@ -4,6 +4,7 @@
  * 节点：段落、项目符号列表、编号列表、列表项、硬换行、文本。
  * 标记：加粗、斜体、下划线、删除线、textStyle（字体、字号）。段落可设对齐方式。
  * 以后要支持表格、图片时，在这里加扩展即可，旧文件不受影响。
+ * 新加的格式要不要跟着格式刷走，见 painter.ts（标记自动跟着走；段落上的属性要在那里写明）。
  */
 
 import { Extension, type CommandProps, type Extensions } from '@tiptap/core';
@@ -17,6 +18,7 @@ import StarterKit from '@tiptap/starter-kit';
 import { t } from '../../../shared/i18n';
 import { ALIGNS, DEFAULT_ALIGN, isAlign, type Align } from '../../../shared/text';
 import { findPlugin } from './find';
+import { painterPlugin, type PainterHost } from './painter';
 
 /** 撤销历史的深度：尽可能多地保留每一步。 */
 export const UNDO_DEPTH = 20000;
@@ -269,7 +271,20 @@ const Find = Extension.create({
   },
 });
 
-export function createExtensions(): Extensions {
+/** 格式刷在正文里的鼠标手势（见 painter.ts）。 */
+function Painter(host: PainterHost): Extension {
+  return Extension.create({
+    name: 'jpPainter',
+    addProseMirrorPlugins() {
+      return [painterPlugin(host)];
+    },
+  });
+}
+
+/**
+ * painter：正文编辑器把格式刷接在这里。只用来显示内容的编辑器（历史版本的预览）不传：文档模型完全一样，只是没有刷子。
+ */
+export function createExtensions(painter?: PainterHost): Extensions {
   return [
     StarterKit.configure({
       blockquote: false,
@@ -296,5 +311,6 @@ export function createExtensions(): Extensions {
     Placeholder.configure({ placeholder: () => t().editor.placeholder, showOnlyWhenEditable: true }),
     ExtraKeys,
     Find,
+    ...(painter ? [Painter(painter)] : []),
   ];
 }

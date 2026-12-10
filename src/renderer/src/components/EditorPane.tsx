@@ -130,7 +130,8 @@ export function EditorPane(): React.JSX.Element {
               />
               <MetaBar meta={meta} disabled={readOnly} />
               <div className="page-rule" />
-              <div className="page-body" ref={hostRef} />
+              {/* data-painter：格式刷拿在手里时，正文上的鼠标指针换成刷子（样式表里） */}
+              <div className="page-body" ref={hostRef} data-painter={snap.painter ?? undefined} />
               <div
                 className="page-fill"
                 onMouseDown={(e) => {
