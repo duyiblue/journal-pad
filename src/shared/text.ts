@@ -53,7 +53,23 @@ export function isDocEmpty(doc: DocJson | null | undefined): boolean {
   return docToLines(doc).every((line) => line.trim() === '');
 }
 
-export const EMPTY_DOC: DocJson = { type: 'doc', content: [{ type: 'paragraph' }] };
+// ---------------------------------------------------------------------------
+// 段落的对齐方式
+// ---------------------------------------------------------------------------
+
+/** 段落的对齐方式。每一段都明确是这四种之一，没有“默认”这种状态。 */
+export type Align = 'left' | 'center' | 'right' | 'justify';
+export const ALIGNS: readonly Align[] = ['left', 'center', 'right', 'justify'];
+
+/** 默认对齐状态：新建的文档，第一段就用它。以后要换默认，只改这里。 */
+export const DEFAULT_ALIGN: Align = 'justify';
+
+export function isAlign(value: unknown): value is Align {
+  return typeof value === 'string' && (ALIGNS as readonly string[]).includes(value);
+}
+
+/** 新建文章的正文：一个空段落，用默认对齐状态。 */
+export const EMPTY_DOC: DocJson = { type: 'doc', content: [{ type: 'paragraph', attrs: { textAlign: DEFAULT_ALIGN } }] };
 
 // ---------------------------------------------------------------------------
 // 字数统计

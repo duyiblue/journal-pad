@@ -1829,13 +1829,12 @@ body.resizing * {
   font-family: var(--doc-font);
   font-size: var(--doc-size, 12pt);
   /*
-   * 默认段落格式照 Word 的“两端对齐、无缩进、段前段后 0 磅、单倍行距”。
+   * 段落格式照 Word 的“无缩进、段前段后 0 磅、单倍行距”。
    * Word 的单倍行距随字体而变（它的默认字体下是字号的 1.22 倍）；这里固定成 1.25 倍，
    * 免得中文、西文字体自带的行高不同（苹方 1.4 倍，西文系统字体 1.175 倍）让各行高低不齐。
-   * 没单独设过对齐方式的段落（textAlign 为 null）按这里的两端对齐，见 controller.ts 的 DEFAULT_ALIGN。
+   * 对齐方式不在这里定：每一段都明确写着自己的对齐方式（新文档用 shared/text.ts 的 DEFAULT_ALIGN）。
    */
   line-height: 1.25;
-  text-align: justify;
   color: var(--text-doc);
   caret-color: var(--accent);
   tab-size: 2em;

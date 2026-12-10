@@ -323,7 +323,7 @@ export function Toolbar(): React.JSX.Element {
           title={t.toolbar[a.title]}
           active={snap.align === a.value}
           disabled={off}
-          onClick={() => controller.setAlign(snap.align === a.value ? null : a.value)}
+          onClick={() => controller.setAlign(a.value)}
           testId={`tb-align-${a.value}`}
         >
           {a.icon}

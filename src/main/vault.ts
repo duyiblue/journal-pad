@@ -14,7 +14,7 @@
 import { randomBytes } from 'node:crypto';
 import { JournalPadError } from '../shared/errors';
 import { catalog, LANGS, t, type NameKind } from '../shared/i18n';
-import { countText, docToText, EMPTY_DOC, makeExcerpt } from '../shared/text';
+import { countText, DEFAULT_ALIGN, docToText, EMPTY_DOC, makeExcerpt } from '../shared/text';
 import { isValidStamp, toLocalStamp } from '../shared/time';
 import type {
   ArticleHistory,
@@ -43,8 +43,24 @@ import { thinVersions } from './storage/retention';
 // ---------------------------------------------------------------------------
 
 /**
+ * 早先版本存下的正文里，段落可以“没设过对齐方式”，意思是按默认对齐。写法只有两种：
+ * 编辑器写出来的 "textAlign":null，和新建后没动过的文章里那个不带 attrs 的空段落。
+ * 现在每一段都明确写着对齐方式，所以正文一进来（从文件里读出来、从恢复日志里取出来）就在这里换成默认对齐状态，
+ * 别处都不用知道有过这种写法。文件里那一份不动，这篇文章下次改动并保存时才写成新的样子。
+ *
+ * 直接在 JSON 字符串上换：这两种写法都带引号，而正文文字里的引号是转义过的，不会撞上。
+ * 换完的字符串和编辑器对同一篇正文给出的一模一样，所以照常按字符串比较“正文变没变”。
+ */
+function explicitAlign(json: string): string {
+  return json
+    .replaceAll('"textAlign":null', `"textAlign":"${DEFAULT_ALIGN}"`)
+    .replaceAll('{"type":"paragraph"}', `{"type":"paragraph","attrs":{"textAlign":"${DEFAULT_ALIGN}"}}`);
+}
+
+/**
  * 一篇文章某一时刻的正文（文档 JSON）。逻辑上不可变；
  * 内部同时可以持有“JSON 字符串”和“压缩后的字节”两种形态，按需互相转换。
+ * 不管哪种形态，取出来的 JSON 里每一段都明确写着对齐方式（见上面的 explicitAlign）。
  */
 export class Content {
   private jsonStr: string | undefined;
@@ -58,7 +74,7 @@ export class Content {
   }
 
   static fromJson(json: string): Content {
-    return new Content(json, undefined, 0);
+    return new Content(explicitAlign(json), undefined, 0);
   }
 
   static fromPacked(buf: Buffer, codec: number): Content {
@@ -66,7 +82,7 @@ export class Content {
   }
 
   get json(): string {
-    return this.jsonStr ?? unpackJson(this.packedBuf!, this.packedCodec);
+    return this.jsonStr ?? explicitAlign(unpackJson(this.packedBuf!, this.packedCodec));
   }
 
   pack(): { buf: Buffer; codec: number } {

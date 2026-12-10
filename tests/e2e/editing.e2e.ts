@@ -65,15 +65,16 @@ test('没有选区时设置格式，对接下来输入的文字生效', async ()
   await expect(centered.locator('em')).toHaveText('居中的斜体');
   await expect(centered.locator('span[style*="font-size: 18pt"]')).toHaveText('居中的斜体');
 
-  // 光标处“清除格式”：接下来输入的文字不带格式，段落也回到默认对齐。
+  // 光标处“清除格式”：接下来输入的文字不带格式，段落回到默认对齐状态。
   await page.getByTestId('tb-clear').click();
   await page.keyboard.type('清除之后');
   await expect(doc(r).locator('em')).toHaveText('居中的斜体');
-  await expect(doc(r).locator('p[style*="text-align"]')).toHaveCount(0);
+  await expect(doc(r).locator('p[style*="text-align: center"]')).toHaveCount(0);
   await expect(doc(r).locator('p').nth(1)).toHaveText('居中的斜体清除之后');
+  await expect(doc(r).locator('p').nth(1)).toHaveAttribute('style', /text-align: justify/);
 });
 
-test('正文默认的段落格式：两端对齐、单倍行距、无缩进、段前段后为 0；左对齐另外记在段落上', async () => {
+test('段落格式：新建文章两端对齐、单倍行距、无缩进、段前段后为 0；对齐按什么就是什么，复制、粘贴都带着', async () => {
   const { page } = r;
   await writeArticle(r, '段落格式', '第一段');
   await page.keyboard.press('Enter');
@@ -96,7 +97,8 @@ test('正文默认的段落格式：两端对齐、单倍行距、无缩进、�
   expect(first.lineHeight).toBeCloseTo(1.25, 3);
   expect(first.gap).toBeCloseTo(0, 1);
 
-  // 默认就是两端对齐，工具栏上亮的是它；左对齐要单独记在段落上
+  // 每一段都明确写着对齐方式：新建文章是默认对齐状态（两端对齐），工具栏上亮的是它
+  await expect(paras.first()).toHaveAttribute('style', /text-align: justify/);
   await expect(page.getByTestId('tb-align-justify')).toHaveClass(/on/);
   await page.getByTestId('tb-align-left').click();
   await expect(page.getByTestId('tb-align-left')).toHaveClass(/on/);
@@ -110,13 +112,97 @@ test('正文默认的段落格式：两端对齐、单倍行距、无缩进、�
   await openFile(r, r.file());
   await expect(paras.nth(1)).toHaveCSS('text-align', 'left');
 
-  // 选回两端对齐就是回到默认：段落上不再带对齐方式
+  // 复制出去的内容带着每一段的对齐方式，两端对齐的也带着
+  await doc(r).click();
+  await page.keyboard.press(`${MOD}+a`);
+  const html = await doc(r).evaluate((el) => {
+    const data = new DataTransfer();
+    el.dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true }));
+    return data.getData('text/html');
+  });
+  expect(html).toMatch(/<p[^>]*text-align: justify[^>]*>第一段</);
+  expect(html).toMatch(/<p[^>]*text-align: left[^>]*>第二段</);
+
+  // 粘到一个左对齐的空行上：各段还是各自的对齐方式
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End');
+  await page.waitForTimeout(300); // 等光标位置同步过去
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('tb-align-left')).toHaveClass(/on/);
+  await expect(paras).toHaveCount(3);
+  await doc(r).evaluate((el, markup) => {
+    const data = new DataTransfer();
+    data.setData('text/html', markup);
+    data.setData('text/plain', '第一段\n第二段');
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  }, html);
+  await expect(paras).toHaveText(['第一段', '第二段', '第一段', '第二段']);
+  expect(await paras.evaluateAll((ps) => ps.map((p) => getComputedStyle(p).textAlign))).toEqual(['justify', 'left', 'justify', 'left']);
+
+  // 按什么就是什么：再按一次两端对齐，还是两端对齐
   await paras.nth(1).click();
   await expect(page.getByTestId('tb-align-left')).toHaveClass(/on/);
   await page.getByTestId('tb-align-justify').click();
-  await expect(doc(r).locator('p[style*="text-align"]')).toHaveCount(0);
-  await expect(paras.nth(1)).toHaveCSS('text-align', 'justify');
+  await page.getByTestId('tb-align-justify').click();
+  await expect(paras.nth(1)).toHaveAttribute('style', /text-align: justify/);
   await expect(page.getByTestId('tb-align-justify')).toHaveClass(/on/);
+});
+
+test('另起一段（回车、粘贴几行、拖进来）沿用上一段的对齐方式；新开一篇用默认对齐状态', async () => {
+  const { page } = r;
+  const paras = doc(r).locator('p');
+  const aligns = () => paras.evaluateAll((ps) => ps.map((p) => getComputedStyle(p).textAlign));
+
+  await writeArticle(r, '对齐', '第一段');
+  await page.getByTestId('tb-align-center').click();
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('第二段');
+  await expect(page.getByTestId('tb-align-center')).toHaveClass(/on/);
+  await page.keyboard.press('Enter');
+  await page.getByTestId('tb-align-left').click();
+  await page.keyboard.type('第三段');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('第四段');
+  await expect(paras).toHaveText(['第一段', '第二段', '第三段', '第四段']);
+  expect(await aligns()).toEqual(['center', 'center', 'left', 'left']);
+
+  // 在左对齐那段中间粘贴几行：新出来的几段、原来那段的后半截都还是左对齐
+  await page.keyboard.press('ArrowLeft');
+  await page.waitForTimeout(700); // 等光标位置同步过去；粘贴也和前面打的字分成两步撤销
+  await doc(r).evaluate((el) => {
+    const data = new DataTransfer();
+    data.setData('text/plain', '一\n二\n三');
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await expect(paras).toHaveText(['第一段', '第二段', '第三段', '第四一', '二', '三段']);
+  expect(await aligns()).toEqual(['center', 'center', 'left', 'left', 'left', 'left']);
+  // 撤销一次就回到粘贴之前
+  await page.keyboard.press(`${MOD}+z`);
+  await expect(paras).toHaveText(['第一段', '第二段', '第三段', '第四段']);
+  expect(await aligns()).toEqual(['center', 'center', 'left', 'left']);
+
+  // 从别处拖进来两行，放在居中的第一段上（光标还在左对齐的第四段里）：跟着放下的那一段，也是居中
+  const box = (await paras.first().boundingBox())!;
+  await doc(r).evaluate(
+    (el, at) => {
+      const data = new DataTransfer();
+      data.setData('text/plain', '甲\n乙');
+      el.dispatchEvent(new DragEvent('drop', { dataTransfer: data, clientX: at.x, clientY: at.y, bubbles: true, cancelable: true }));
+    },
+    { x: box.x + box.width / 2, y: box.y + box.height / 2 },
+  );
+  await expect(paras).toHaveCount(5);
+  await expect(paras.first()).toContainText('甲');
+  await expect(paras.nth(1)).toContainText('乙');
+  expect(await aligns()).toEqual(['center', 'center', 'center', 'left', 'left']);
+
+  // 新开一篇：第一段是默认对齐状态（两端对齐），另起一段也跟着
+  await writeArticle(r, '新的一篇', '默认');
+  await expect(page.getByTestId('tb-align-justify')).toHaveClass(/on/);
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('还是默认');
+  await expect(paras).toHaveText(['默认', '还是默认']);
+  expect(await aligns()).toEqual(['justify', 'justify']);
+  await expect(doc(r).locator('p[style*="text-align: justify"]')).toHaveCount(2);
 });
 
 test('字体与字号', async () => {

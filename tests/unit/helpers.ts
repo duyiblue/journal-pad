@@ -3,13 +3,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { SessionEnv } from '../../src/main/fileSession';
 import type { KdfParams } from '../../src/main/storage/container';
+import { DEFAULT_ALIGN } from '../../src/shared/text';
 import type { DocJson } from '../../src/shared/types';
 
 /** 测试里用很低的 KDF 强度，否则每次派生密钥都要半秒。 */
 export const FAST_KDF: KdfParams = { logN: 10, r: 8, p: 1 };
 
+/** 一段文字（和编辑器存下来的一样，写明默认对齐状态）。 */
 export function para(text: string): DocJson {
-  return text ? { type: 'paragraph', content: [{ type: 'text', text }] } : { type: 'paragraph' };
+  const attrs = { textAlign: DEFAULT_ALIGN };
+  return text ? { type: 'paragraph', attrs, content: [{ type: 'text', text }] } : { type: 'paragraph', attrs };
 }
 
 export function doc(...paragraphs: string[]): DocJson {

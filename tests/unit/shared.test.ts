@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { searchVault } from '../../src/main/search';
 import { Vault } from '../../src/main/vault';
 import { compileQuery, countMatches, findAll, makeSnippet } from '../../src/shared/search';
-import { countText, docToLines, docToText, isDocEmpty, makeExcerpt } from '../../src/shared/text';
+import { countText, DEFAULT_ALIGN, docToLines, docToText, EMPTY_DOC, isDocEmpty, makeExcerpt } from '../../src/shared/text';
 import {
   formatStampCompact,
   formatStampDate,
@@ -91,6 +91,12 @@ describe('文档 → 纯文本', () => {
   it('摘要压缩空白并截断', () => {
     expect(makeExcerpt('  第一行\n\n  第二行   尾巴 ')).toBe('第一行 第二行 尾巴');
     expect(makeExcerpt('字'.repeat(500), 10)).toBe('字'.repeat(10));
+  });
+});
+
+describe('段落的对齐方式', () => {
+  it('新建文档的第一段用默认对齐状态', () => {
+    expect(EMPTY_DOC.content).toEqual([{ type: 'paragraph', attrs: { textAlign: DEFAULT_ALIGN } }]);
   });
 });
 

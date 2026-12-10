@@ -48,7 +48,7 @@ test('界面巡览', async () => {
   await page.keyboard.type('人不是活一辈子，而是活那么几个瞬间。');
   await page.keyboard.press('Enter');
   await page.getByTestId('tb-italic').click();
-  await page.getByTestId('tb-align-center').click();
+  await page.getByTestId('tb-align-justify').click();
   await page.keyboard.type('明天要做的事：');
   await page.keyboard.press('Enter');
   await page.getByTestId('tb-ordered').click();
@@ -128,7 +128,7 @@ test('界面巡览（英文界面）', async () => {
   await page.keyboard.type('We don’t live a whole life so much as a handful of moments.');
   await page.keyboard.press('Enter');
   await page.getByTestId('tb-italic').click();
-  await page.getByTestId('tb-align-center').click();
+  await page.getByTestId('tb-align-justify').click();
   await page.keyboard.type('Things to do tomorrow:');
   await page.keyboard.press('Enter');
   await page.getByTestId('tb-ordered').click();

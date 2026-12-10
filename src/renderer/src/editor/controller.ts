@@ -13,17 +13,14 @@ import type { Node as PMNode, Schema } from '@tiptap/pm/model';
 import { EditorState, type Transaction } from '@tiptap/pm/state';
 import { type Mappable, Step, StepMap, StepResult } from '@tiptap/pm/transform';
 import type { SearchOptions } from '../../../shared/search';
-import { countText, docToLines, EMPTY_DOC, LEAF_PLACEHOLDER } from '../../../shared/text';
+import { countText, DEFAULT_ALIGN, docToLines, EMPTY_DOC, isAlign, LEAF_PLACEHOLDER, type Align } from '../../../shared/text';
 import type { ArticleMeta, Change, DocJson } from '../../../shared/types';
 import { t } from '../../../shared/i18n';
 import { api, errorCode, errorMessage, reportError } from '../api';
 import { createExtensions, normalizePt, sanitizeFontFamily } from './extensions';
 import { clearFind, getFindState, replaceActive, replaceAll, selectActiveMatch, setFind, stepFind, stripFind } from './find';
 
-export type Align = 'left' | 'center' | 'right' | 'justify';
-const ALIGN_VALUES: readonly Align[] = ['left', 'center', 'right', 'justify'];
-/** 段落没单独设过对齐方式（textAlign 为 null）时的对齐方式。和 app.css 里 .jp-doc 的 text-align 一致。 */
-export const DEFAULT_ALIGN: Align = 'justify';
+export type { Align };
 export type ToggleCommand = 'bold' | 'italic' | 'underline' | 'strike' | 'bulletList' | 'orderedList';
 
 export interface EditorSnapshot {
@@ -62,17 +59,13 @@ const SYNC_DELAY_MS = 350;
 const SYNC_MAX_WAIT_MS = 1200;
 const STASH_LIMIT = 120;
 
-/**
- * 选区里的段落实际是什么对齐方式（工具栏上亮哪个按钮）：没单独设过的按默认算，
- * 所以 null 和 "justify" 是一回事（"justify" 可能来自 ⇧⌘J 或粘贴）。各段不一样时为 null。
- */
+/** 选区里的段落是什么对齐方式（工具栏上亮哪个按钮）；各段不一样时为 null。 */
 function selectionAlign(state: EditorState): Align | null {
   const { from, to } = state.selection;
   const seen = new Set<Align>();
   state.doc.nodesBetween(from, to, (node) => {
     if (node.type.name !== 'paragraph') return true;
-    const value = node.attrs.textAlign as Align;
-    seen.add(ALIGN_VALUES.includes(value) ? value : DEFAULT_ALIGN);
+    if (isAlign(node.attrs.textAlign)) seen.add(node.attrs.textAlign);
     return false;
   });
   return seen.size === 1 ? [...seen][0]! : null;
@@ -169,7 +162,7 @@ export function buildDoc(schema: Schema, json: DocJson): { node: PMNode; exact: 
   const lines = docToLines(json);
   const paragraphs = (lines.length ? lines : ['']).map((line) => {
     const text = line.split('\n').join(' ');
-    return schema.node('paragraph', null, text ? [schema.text(text)] : []);
+    return schema.node('paragraph', { textAlign: DEFAULT_ALIGN }, text ? [schema.text(text)] : []);
   });
   return { node: schema.node('doc', null, paragraphs), exact: false };
 }
@@ -727,12 +720,10 @@ export class EditorController {
       .run();
   }
 
-  /** 设置对齐方式。null 和默认的对齐方式（两端对齐）都是回到“没单独设过”，跟着默认走。 */
-  setAlign(align: Align | null): void {
+  /** 设置对齐方式：按的是哪种就是哪种（和 ⇧⌘L / ⇧⌘E / ⇧⌘R / ⇧⌘J 一样）。 */
+  setAlign(align: Align): void {
     if (!this.canEdit) return;
-    const chain = this.editor.chain().focus();
-    if (align === null || align === DEFAULT_ALIGN) chain.unsetTextAlign().run();
-    else chain.setTextAlign(align).run();
+    this.editor.chain().focus().setTextAlign(align).run();
   }
 
   /** 设置字体；null 表示恢复默认。 */
@@ -759,7 +750,7 @@ export class EditorController {
       .chain()
       .focus()
       .unsetAllMarks()
-      .unsetTextAlign()
+      .setTextAlign(DEFAULT_ALIGN) // 段落回到默认对齐状态
       .command(({ tr }) => {
         // 没有选区时：接下来输入的文字也不带任何格式。
         if (tr.selection.empty) tr.setStoredMarks([]);

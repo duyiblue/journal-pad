@@ -17,7 +17,7 @@ import { toErrorInfo, JournalPadError } from '../../src/shared/errors';
 // 主进程那一侧的“当前语言”：这里静态导入的这一份和 FileSession / Vault 用的是同一份；
 // 界面那一侧的在 bootRenderer 里随界面模块一起重新加载，是另一份——正像真实应用里两个进程各有一份。
 import { setLang as setMainLang, type Lang } from '../../src/shared/i18n';
-import { docToText } from '../../src/shared/text';
+import { DEFAULT_ALIGN, docToText } from '../../src/shared/text';
 import { DEFAULT_PREFS, type BootState, type Change, type DocJson, type RecoveryInfo } from '../../src/shared/types';
 import { makeTempEnv, type TempEnv } from '../unit/helpers';
 
@@ -395,7 +395,7 @@ export function paraDoc(...lines: string[]): DocJson {
   return {
     type: 'doc',
     content: (lines.length ? lines : ['']).map((t) =>
-      t ? { type: 'paragraph', content: [{ type: 'text', text: t }] } : { type: 'paragraph' },
+      t ? { type: 'paragraph', attrs: { textAlign: DEFAULT_ALIGN }, content: [{ type: 'text', text: t }] } : { type: 'paragraph', attrs: { textAlign: DEFAULT_ALIGN } },
     ),
   };
 }

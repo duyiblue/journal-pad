@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { decodePayload } from '../../src/main/storage/codec';
+import { decodePayload, encodePayload, packJson, unpackJson } from '../../src/main/storage/codec';
 import { DAY_MS, HOUR_MS, thinVersions } from '../../src/main/storage/retention';
 import { parseJournal, Vault } from '../../src/main/vault';
 import { JournalPadError } from '../../src/shared/errors';
-import { docToText } from '../../src/shared/text';
+import { DEFAULT_ALIGN, docToText, EMPTY_DOC } from '../../src/shared/text';
+import type { DocJson } from '../../src/shared/types';
 import { doc } from './helpers';
 
 const T0 = Date.UTC(2026, 11, 8, 12, 0, 0);
@@ -887,5 +888,98 @@ describe('Vault：崩溃恢复日志', () => {
     expect(full.session).toBe(v.sessionId);
     expect(full.seq).toBe(v.mutationCount);
     expect(full.path).toBe('/some/where/日记.jp');
+  });
+});
+
+describe('Vault：早先版本存下的段落对齐方式', () => {
+  /**
+   * 一个文件，里面唯一一篇文章的正文（连同它的历史版本）是给定的 JSON 字符串：
+   * 就像早先版本存的那样，不经过现在的写入。
+   */
+  function legacyFile(json: string): { v: Vault; id: string } {
+    const v = Vault.createEmpty(T0);
+    const diary = v.addCategory('日记', T0).id;
+    const a = v.createArticle({ categoryId: diary, title: '旧文章', doc: doc('占位') }, T0);
+    const prepared = v.prepareSave(T0 + 1, 'test');
+    const { index } = decodePayload(Buffer.concat(prepared.parts));
+    const packed = packJson(json);
+    const blob: [number, number, number] = [0, packed.buf.length, packed.codec];
+    index.articles = index.articles.map((e) => ({ ...e, blob, versions: e.versions.map((ver) => ({ ...ver, blob })) }));
+    return { v: Vault.fromPayload(Buffer.concat(encodePayload(index, [packed.buf]))), id: a.id };
+  }
+
+  /** 早先版本的编辑器写出来的正文：没设过对齐方式的段落是 "textAlign":null。align 换成现在的默认对齐，就是现在的写法。 */
+  const sample = (align: string | null): DocJson => ({
+    type: 'doc',
+    content: [
+      { type: 'paragraph', attrs: { textAlign: align }, content: [{ type: 'text', text: '旧的正文' }] },
+      { type: 'paragraph', attrs: { textAlign: align } },
+      { type: 'paragraph', attrs: { textAlign: 'center' }, content: [{ type: 'text', text: '居中的一段' }] },
+      {
+        type: 'bulletList',
+        content: [{ type: 'listItem', content: [{ type: 'paragraph', attrs: { textAlign: align }, content: [{ type: 'text', text: '一项' }] }] }],
+      },
+    ],
+  });
+  const legacy = JSON.stringify(sample(null));
+  const explicit = sample(DEFAULT_ALIGN);
+
+  it('读出来的正文里每一段都写明对齐方式；界面原样送回来不算有改动，改了再改回去也不算', () => {
+    const { v, id } = legacyFile(legacy);
+    expect(JSON.stringify(v.getDoc(id))).toBe(JSON.stringify(explicit)); // 和编辑器给出的一模一样，连字段顺序
+
+    v.updateArticle(id, { doc: explicit }, T0 + 10);
+    expect(v.isDirty).toBe(false);
+    expect(v.getMeta(id).editedAt).toBe(T0);
+
+    v.updateArticle(id, { doc: doc('改过了') }, T0 + 20);
+    expect(v.isDirty).toBe(true);
+    v.updateArticle(id, { doc: explicit }, T0 + 30);
+    expect(v.isDirty).toBe(false);
+  });
+
+  it('新建后没动过的文章（不带 attrs 的空段落）：读出来是默认对齐状态', () => {
+    const { v, id } = legacyFile('{"type":"doc","content":[{"type":"paragraph"}]}');
+    expect(JSON.stringify(v.getDoc(id))).toBe(JSON.stringify(EMPTY_DOC));
+  });
+
+  it('正文文字里正好有一模一样的字样：文字原样不动', () => {
+    const text = '他写的是 "textAlign":null，后面还有 {"type":"paragraph"} 和 \\"textAlign":null';
+    const { v, id } = legacyFile(
+      JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', attrs: { textAlign: null }, content: [{ type: 'text', text }] }] }),
+    );
+    expect(v.getDoc(id)).toEqual({
+      type: 'doc',
+      content: [{ type: 'paragraph', attrs: { textAlign: DEFAULT_ALIGN }, content: [{ type: 'text', text }] }],
+    });
+  });
+
+  it('文件里那一份不动；真的改了并保存，这篇文章才写成新的样子。留在文件里的旧历史版本，读出来也是补好的', () => {
+    const { v, id } = legacyFile(legacy);
+    v.updateArticle(id, { doc: { ...explicit, content: [...explicit.content!, ...doc('新加的一段').content!] } }, T0 + DAY_MS);
+    expect(v.isDirty).toBe(true);
+    const payload = save(v, T0 + DAY_MS + 1);
+    const { index, blobArea } = decodePayload(payload);
+    const stored = (ref: [number, number, number]): string => unpackJson(blobArea.subarray(ref[0], ref[0] + ref[1]), ref[2]);
+    const entry = index.articles.find((e) => e.id === id)!;
+    expect(stored(entry.blob)).toContain('新加的一段');
+    expect(stored(entry.blob)).not.toContain('"textAlign":null');
+    // 早先存下的那一版成了历史版本，没人动过：文件里还是原来的字节，读出来是补好的
+    expect(entry.versions.map((ver) => stored(ver.blob))).toContain(legacy);
+    const reloaded = Vault.fromPayload(payload);
+    const versions = reloaded.getHistory(id).versions.map((ver) => JSON.stringify(reloaded.getVersionDoc(id, ver.t).doc));
+    expect(versions).toContain(JSON.stringify(explicit));
+    expect(versions.join()).not.toContain('"textAlign":null');
+  });
+
+  it('恢复日志里早先版本留下的正文：取出来也是每一段都写明对齐方式', () => {
+    const { v, id } = legacyFile(legacy);
+    const base = save(v, T0 + 1);
+    v.updateArticle(id, { doc: doc('崩溃前改的') }, T0 + 10);
+    const raw = JSON.parse(JSON.stringify(v.exportJournal(T0 + 20))) as { articles: { id: string; doc?: string }[] };
+    raw.articles.find((x) => x.id === id)!.doc = legacy.replace('旧的正文', '崩溃前改的'); // 早先版本写的日志
+    const r = Vault.fromPayload(base);
+    r.applyJournal(parseJournal(raw), T0 + 30);
+    expect(r.getDoc(id)).toEqual(JSON.parse(JSON.stringify(explicit).replace('旧的正文', '崩溃前改的')));
   });
 });
