@@ -21,6 +21,9 @@ import { createExtensions, normalizePt, sanitizeFontFamily } from './extensions'
 import { clearFind, getFindState, replaceActive, replaceAll, selectActiveMatch, setFind, stepFind, stripFind } from './find';
 
 export type Align = 'left' | 'center' | 'right' | 'justify';
+const ALIGN_VALUES: readonly Align[] = ['left', 'center', 'right', 'justify'];
+/** 段落没单独设过对齐方式（textAlign 为 null）时的对齐方式。和 app.css 里 .jp-doc 的 text-align 一致。 */
+export const DEFAULT_ALIGN: Align = 'justify';
 export type ToggleCommand = 'bold' | 'italic' | 'underline' | 'strike' | 'bulletList' | 'orderedList';
 
 export interface EditorSnapshot {
@@ -58,6 +61,22 @@ export interface EditorSnapshot {
 const SYNC_DELAY_MS = 350;
 const SYNC_MAX_WAIT_MS = 1200;
 const STASH_LIMIT = 120;
+
+/**
+ * 选区里的段落实际是什么对齐方式（工具栏上亮哪个按钮）：没单独设过的按默认算，
+ * 所以 null 和 "justify" 是一回事（"justify" 可能来自 ⇧⌘J 或粘贴）。各段不一样时为 null。
+ */
+function selectionAlign(state: EditorState): Align | null {
+  const { from, to } = state.selection;
+  const seen = new Set<Align>();
+  state.doc.nodesBetween(from, to, (node) => {
+    if (node.type.name !== 'paragraph') return true;
+    const value = node.attrs.textAlign as Align;
+    seen.add(ALIGN_VALUES.includes(value) ? value : DEFAULT_ALIGN);
+    return false;
+  });
+  return seen.size === 1 ? [...seen][0]! : null;
+}
 
 /**
  * “标题从 prev 换成了 title”这件事，作为正文撤销历史里的一步。
@@ -322,10 +341,7 @@ export class EditorController {
       }
     }
 
-    let align: Align | null = null;
-    for (const a of ['left', 'center', 'right', 'justify'] as const) {
-      if (editor.isActive({ textAlign: a })) align = a;
-    }
+    const align = selectionAlign(state);
 
     const find = getFindState(state);
     return {
@@ -711,10 +727,11 @@ export class EditorController {
       .run();
   }
 
+  /** 设置对齐方式。null 和默认的对齐方式（两端对齐）都是回到“没单独设过”，跟着默认走。 */
   setAlign(align: Align | null): void {
     if (!this.canEdit) return;
     const chain = this.editor.chain().focus();
-    if (align === null || align === 'left') chain.unsetTextAlign().run();
+    if (align === null || align === DEFAULT_ALIGN) chain.unsetTextAlign().run();
     else chain.setTextAlign(align).run();
   }
 

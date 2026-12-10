@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { createFile, doc, launch, MOD, save, writeArticle, type Running } from './helpers';
+import { createFile, doc, launch, MOD, openFile, save, sendCommand, writeArticle, type Running } from './helpers';
 
 let r: Running;
 test.beforeEach(async () => {
@@ -71,6 +71,52 @@ test('没有选区时设置格式，对接下来输入的文字生效', async ()
   await expect(doc(r).locator('em')).toHaveText('居中的斜体');
   await expect(doc(r).locator('p[style*="text-align"]')).toHaveCount(0);
   await expect(doc(r).locator('p').nth(1)).toHaveText('居中的斜体清除之后');
+});
+
+test('正文默认的段落格式：两端对齐、单倍行距、无缩进、段前段后为 0；左对齐另外记在段落上', async () => {
+  const { page } = r;
+  await writeArticle(r, '段落格式', '第一段');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('第二段');
+
+  const paras = doc(r).locator('p');
+  const first = await paras.first().evaluate((p) => {
+    const s = getComputedStyle(p);
+    const next = p.nextElementSibling!;
+    return {
+      align: s.textAlign,
+      indent: s.textIndent,
+      margins: [s.marginTop, s.marginBottom],
+      lineHeight: parseFloat(s.lineHeight) / parseFloat(s.fontSize),
+      // 下一段紧挨着这一段，中间没有空白
+      gap: next.getBoundingClientRect().top - p.getBoundingClientRect().bottom,
+    };
+  });
+  expect(first).toMatchObject({ align: 'justify', indent: '0px', margins: ['0px', '0px'] });
+  expect(first.lineHeight).toBeCloseTo(1.25, 3);
+  expect(first.gap).toBeCloseTo(0, 1);
+
+  // 默认就是两端对齐，工具栏上亮的是它；左对齐要单独记在段落上
+  await expect(page.getByTestId('tb-align-justify')).toHaveClass(/on/);
+  await page.getByTestId('tb-align-left').click();
+  await expect(page.getByTestId('tb-align-left')).toHaveClass(/on/);
+  await expect(page.getByTestId('tb-align-justify')).not.toHaveClass(/on/);
+  await expect(paras.nth(1)).toHaveCSS('text-align', 'left');
+  await expect(paras.first()).toHaveCSS('text-align', 'justify');
+
+  // 保存、关掉再打开，还是左对齐
+  await save(r);
+  await sendCommand(r, 'closeFile');
+  await openFile(r, r.file());
+  await expect(paras.nth(1)).toHaveCSS('text-align', 'left');
+
+  // 选回两端对齐就是回到默认：段落上不再带对齐方式
+  await paras.nth(1).click();
+  await expect(page.getByTestId('tb-align-left')).toHaveClass(/on/);
+  await page.getByTestId('tb-align-justify').click();
+  await expect(doc(r).locator('p[style*="text-align"]')).toHaveCount(0);
+  await expect(paras.nth(1)).toHaveCSS('text-align', 'justify');
+  await expect(page.getByTestId('tb-align-justify')).toHaveClass(/on/);
 });
 
 test('字体与字号', async () => {

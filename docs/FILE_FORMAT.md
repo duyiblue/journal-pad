@@ -174,7 +174,7 @@ Nodes:
 | type | Description | Attributes |
 | --- | --- | --- |
 | `doc` | Root node; its children are blocks | |
-| `paragraph` | Paragraph | `textAlign`: `null` / `"center"` / `"right"` / `"justify"` |
+| `paragraph` | Paragraph | `textAlign`: `null` (not set: the default alignment, justified) / `"left"` / `"center"` / `"right"` / `"justify"` |
 | `bulletList` | Bulleted list; its children are `listItem` | |
 | `orderedList` | Numbered list; its children are `listItem` | `start` (starting number), `type` |
 | `listItem` | List item; its children are blocks (lists can nest) | |
