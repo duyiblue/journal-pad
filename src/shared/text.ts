@@ -5,10 +5,14 @@
 
 import type { DocJson } from './types';
 
-/** 行内叶子节点在纯文本里的占位符，保证“文本偏移”与“文档位置”一一对应。 */
+/**
+ * 行内叶子节点在纯文本里的占位符，保证“文本偏移”与“文档位置”一一对应。
+ * 引用（citation）就是这样一个节点：它显示的字（被引文章的标题、日期）不是这篇文章自己的文字，
+ * 所以不计入字数、检索不到，在摘要里只留下一个空当。
+ */
 export const LEAF_PLACEHOLDER = String.fromCharCode(0xfffc);
 
-const INLINE_TYPES = new Set(['text', 'hardBreak']);
+const INLINE_TYPES = new Set(['text', 'hardBreak', 'citation']);
 
 function isInline(node: DocJson): boolean {
   return INLINE_TYPES.has(node.type);
@@ -84,7 +88,8 @@ export interface TextStats {
   cjk: number;
 }
 
-function isSpace(cp: number): boolean {
+/** 空白：不算字数的字符（包括各种看不见的字符，以及行内对象的占位符）。 */
+export function isSpace(cp: number): boolean {
   return (
     cp <= 0x20 ||
     cp === 0x7f ||

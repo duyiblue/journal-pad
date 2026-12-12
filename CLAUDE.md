@@ -50,6 +50,9 @@ End-to-end tests run the build in `out/`: after changing `src/`, run `npm run bu
 - **Dialogs are modal**, with the background `inert`; before acting on an entry, check that it’s exactly the one on screen. These interface rules are in section 6 of `docs/ARCHITECTURE.md`.
 - **The three columns always fit in the window and the two splitters never cross**: every column keeps its minimum width, whatever the preferences hold and however the splitters are dragged or the window resized.
   The rule is `shownColumns` in `src/shared/layout.ts`, and the style sheet lays the page out with the same arithmetic (`.workspace` in `app.css`); change the two together (`tests/e2e/layout.e2e.ts` checks that they agree).
+- **Citing never changes the cited entry, and what a citation displays is never stored**: a citation node (`editor/citation.ts`) holds who is cited and how to show it;
+  the words on screen are looked up from the cited entry’s current title and date. Following one is a switch of entries through `actions.selectArticle`
+  and is not an edit: neither entry may become “unsaved” because of it.
 - **Only the user pressing Save writes the `.jp` file**. Unsaved changes go only into the recovery journal (application data folder, encrypted). Closing without saving = the file stays as it was when last saved.
 - **Files are always written through `writeFileAtomic`**, calling `prepareSave()` first and `commit()` only after the write succeeds.
 - **No plaintext content on disk, ever**: files, recovery journals and backups are all encrypted; `config.json` and the logs must not contain titles, text, tag names or passwords. Logs record only the error type and call stack, never `error.message`.

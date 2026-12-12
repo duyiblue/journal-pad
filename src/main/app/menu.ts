@@ -122,6 +122,10 @@ export function buildMenu(config: AppConfig): void {
       { label: m.pastePlain, role: 'pasteAndMatchStyle' },
       { label: m.selectAll, role: 'selectAll' },
       { type: 'separator' },
+      // 引用另一篇文章（或其中选中的一段话）：在那一篇里“复制为引用”，回到正在写的这一篇“粘贴引用”。
+      { label: m.copyCitation, accelerator: 'CmdOrCtrl+Shift+K', click: command('copyCitation') },
+      { label: m.pasteCitation, accelerator: 'CmdOrCtrl+K', click: command('pasteCitation') },
+      { type: 'separator' },
       { label: m.find, accelerator: 'CmdOrCtrl+F', click: command('find') },
       { label: m.searchAll, accelerator: 'CmdOrCtrl+Shift+F', click: command('searchAll') },
     ],
@@ -131,6 +135,8 @@ export function buildMenu(config: AppConfig): void {
     label: m.article,
     submenu: [
       { label: m.newArticle, accelerator: 'CmdOrCtrl+N', click: command('newArticle') },
+      // 点引用跳到原文之后，回到刚才那一处。
+      { label: m.citeBack, accelerator: 'CmdOrCtrl+[', click: command('citeBack') },
       { type: 'separator' },
       { label: m.history, click: command('showHistory') },
       { label: m.trash, click: command('trashArticle') },

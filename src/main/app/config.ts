@@ -8,7 +8,7 @@ import { mkdir } from 'node:fs/promises';
 import { basename, dirname, extname } from 'node:path';
 import { isLang, type Lang } from '../../shared/i18n';
 import { COLUMN_LIMITS } from '../../shared/layout';
-import { DEFAULT_PREFS, type Prefs, type RecentFile, type SortKey } from '../../shared/types';
+import { CITE_SHOWS, DEFAULT_PREFS, type CiteShow, type Prefs, type RecentFile, type SortKey } from '../../shared/types';
 import { writeFileAtomic } from '../storage/atomic';
 import { logError } from './log';
 
@@ -50,6 +50,8 @@ export function sanitizePrefs(raw: unknown, base: Prefs = DEFAULT_PREFS): Prefs 
     sidebarWidth: Math.round(clamp(r.sidebarWidth, COLUMN_LIMITS.sidebar.min, COLUMN_LIMITS.sidebar.max, base.sidebarWidth)),
     listWidth: Math.round(clamp(r.listWidth, COLUMN_LIMITS.list.min, COLUMN_LIMITS.list.max, base.listWidth)),
     showExcerpt: typeof r.showExcerpt === 'boolean' ? r.showExcerpt : base.showExcerpt,
+    citeShow: CITE_SHOWS.includes(r.citeShow as CiteShow) ? (r.citeShow as CiteShow) : base.citeShow,
+    citeParen: typeof r.citeParen === 'boolean' ? r.citeParen : base.citeParen,
   };
 }
 

@@ -214,3 +214,13 @@ describe('偏好里的栏宽', () => {
     expect(sanitizePrefs({})).toEqual(DEFAULT_PREFS);
   });
 });
+
+describe('偏好里引用的显示方式', () => {
+  it('读进来时只认那几种；不认识的用原来的值', () => {
+    expect(DEFAULT_PREFS).toMatchObject({ citeShow: 'date', citeParen: true });
+    expect(sanitizePrefs({ citeShow: 'both', citeParen: false })).toMatchObject({ citeShow: 'both', citeParen: false });
+    expect(sanitizePrefs({ citeShow: 'author', citeParen: 'yes' })).toMatchObject({ citeShow: 'date', citeParen: true });
+    const mine = { ...DEFAULT_PREFS, citeShow: 'title' as const, citeParen: false };
+    expect(sanitizePrefs({ citeShow: 42, citeParen: null }, mine)).toMatchObject({ citeShow: 'title', citeParen: false });
+  });
+});

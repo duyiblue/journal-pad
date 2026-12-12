@@ -14,7 +14,7 @@
 import { randomBytes } from 'node:crypto';
 import { JournalPadError } from '../shared/errors';
 import { catalog, LANGS, t, type NameKind } from '../shared/i18n';
-import { countText, DEFAULT_ALIGN, docToText, EMPTY_DOC, makeExcerpt } from '../shared/text';
+import { countText, DEFAULT_ALIGN, docToText, EMPTY_DOC, LEAF_PLACEHOLDER, makeExcerpt } from '../shared/text';
 import { isValidStamp, toLocalStamp } from '../shared/time';
 import type {
   ArticleHistory,
@@ -325,6 +325,14 @@ function sameArticle(a: ArticleState, b: ArticleState): boolean {
     sameTagSet(a.tagIds, b.tagIds) &&
     a.content.equals(b.content)
   );
+}
+
+/**
+ * 正文里有没有“东西”：有字，或者有引用这样的行内对象（它们在纯文本里只是一个占位符，不计入字数）。
+ * 只放了一处引用的新文章不是空白草稿：离开它的时候不能把它连同那处引用一起清掉。
+ */
+function hasInk(text: string, chars: number): boolean {
+  return chars > 0 || text.includes(LEAF_PLACEHOLDER);
 }
 
 function serializeDoc(doc: unknown): { json: string; text: string } {
@@ -644,7 +652,7 @@ export class Vault {
       content,
     });
     // 只有一上来就是空白的才算“空白草稿”；带着内容或标题建出来的，以后清空了也是一篇普通文章。
-    if (rec.title === '' && rec.chars === 0) this.drafts.add(id);
+    if (rec.title === '' && !hasInk(text, rec.chars)) this.drafts.add(id);
     this.mutationCount++;
     return this.toMeta(rec);
   }
@@ -671,7 +679,7 @@ export class Vault {
     if (next === cur) return this.toMeta(cur);
     // 有过内容（或标题）的新文章从此是一篇普通文章。之后即使又被清空，也不再当作可以悄悄清掉的草稿：
     // 界面那边它的撤销历史里还留着那些内容，用户可能回来找。
-    if (next.title !== '' || next.chars > 0) this.drafts.delete(id);
+    if (this.drafts.has(id) && (next.title !== '' || hasInk(contentText(next.content), next.chars))) this.drafts.delete(id);
     const rec = this.put({ ...next, editedAt: now });
     this.mutationCount++;
     return this.toMeta(rec);

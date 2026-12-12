@@ -487,10 +487,11 @@ const POPOVERS = [
   { button: 'meta-add-tag', menu: 'tag-menu' },
   { button: 'tb-font', menu: 'font-menu' },
   { button: 'tb-size', menu: 'size-menu' },
+  { button: 'tb-cite', menu: 'cite-menu' },
 ] as const;
 
 for (const language of ['zh', 'en'] as const) {
-  test(`编辑区最窄的时候（${language}）：固有时间、标签、字体、字号的浮层整个在编辑区里面，展开它们纸面不会横着滚动；纸面放大缩小了也一样`, async () => {
+  test(`编辑区最窄的时候（${language}）：固有时间、标签、字体、字号、引用的浮层整个在编辑区里面，展开它们纸面不会横着滚动；纸面放大缩小了也一样`, async () => {
     r = await launch({ language });
     await createFile(r);
     const { page } = r;
@@ -519,7 +520,7 @@ for (const language of ['zh', 'en'] as const) {
       await expect(page.getByTestId(which.menu)).toHaveCount(0);
     };
 
-    // 纸面原大小、放到最大、缩到最小：四个浮层都整个在编辑区里
+    // 纸面原大小、放到最大、缩到最小：这几个浮层都整个在编辑区里
     for (const zoom of [100, 300, 50]) {
       await setZoom(page, zoom);
       for (const which of POPOVERS) {

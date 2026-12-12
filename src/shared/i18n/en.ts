@@ -88,10 +88,13 @@ export const en: Messages = {
     paste: 'Paste',
     pastePlain: 'Paste and Match Style',
     selectAll: 'Select All',
+    copyCitation: 'Copy as Citation',
+    pasteCitation: 'Paste Citation',
     find: 'Find in Entry…',
     searchAll: 'Search All Entries…',
     article: 'Entry',
     newArticle: 'New Entry',
+    citeBack: 'Back to Citation',
     history: 'Version History…',
     trash: 'Move to Trash',
     manage: 'Manage Categories & Tags…',
@@ -459,6 +462,7 @@ export const en: Messages = {
 
   toolbar: {
     painter: 'Format Painter (double-click to keep painting, Esc to stop)',
+    cite: 'Citation',
     outdent: 'Decrease Indent',
     indent: 'Increase Indent',
     alignLeft: 'Align Left',
@@ -527,6 +531,43 @@ export const en: Messages = {
     replaceWith: 'Replace with',
     replace: 'Replace',
     replaceAll: 'Replace All',
+  },
+
+  cite: {
+    titled: (title) => `“${title}”`,
+    paren: (inner) => `(${inner})`,
+    both: (title, date) => `${title} (${date})`,
+    bothParen: (title, date) => `(${title}, ${date})`,
+    missing: 'cited entry no longer exists',
+
+    tipEntry: (name, date) => `${name} · ${date}`,
+    tipTrashed: 'This entry is in the Trash',
+    tipQuote: (quote) => `“${quote}”`,
+    tipFollow: 'Click to go to the source',
+    tipMissing: 'The cited entry has been permanently deleted, or isn’t in this file.',
+
+    copySelection: 'Copy as Citation: Selected Passage',
+    copyEntry: 'Copy as Citation: This Entry',
+    paste: 'Paste Citation',
+    heldEntry: (name) => `Copied: ${name}`,
+    heldPassage: (name, quote) => `Copied: “${quote}” in ${name}`,
+    styleTitle: (n) => (n === 0 ? 'Show new citations as' : n === 1 ? 'Show this citation as' : `Show the ${n} selected citations as`),
+    show: { date: 'Date', title: 'Title', both: 'Title and date' },
+    parenOption: 'In parentheses',
+
+    copiedEntry: (name) => `Citation copied: ${name}. Put the cursor where you want to cite it and use Paste Citation.`,
+    copiedPassage: (name) =>
+      `Citation copied: the selected passage in ${name}. Put the cursor where you want to cite it and use Paste Citation.`,
+    nothingToCite: 'This entry is still empty, so there’s nothing to cite.',
+    nothingCopied:
+      'There’s no citation to paste yet: open the entry you want to cite, select a passage (or nothing, to cite the whole entry), and use Copy as Citation first.',
+    followMissing: 'The entry this citation points to no longer exists.',
+    passageGone: 'This is the cited entry, but it has been changed since, and the cited passage can no longer be found.',
+
+    entryName: (title, date) => (title ? `“${title}”` : `the entry of ${date}`),
+    backTo: (name) => `Back to ${name}`,
+    backHere: 'Back to Where You Were',
+    dismissTrail: 'Dismiss',
   },
 
   status: {
@@ -726,6 +767,14 @@ export const en: Messages = {
         ],
       },
       {
+        heading: 'Citations',
+        items: [
+          'To cite one entry in another: open the entry you want to cite, select a passage (or nothing, to cite the whole entry), click the quotation mark in the toolbar and choose Copy as Citation. Then go back to the entry you’re writing, put the cursor where the citation belongs, and choose Paste Citation.',
+          'A citation can show the cited entry’s **date**, its **title**, or both, either in parentheses or as part of the sentence. Put the cursor next to a citation (or select several) and choose from the quotation-mark menu. When the cited entry’s title or date changes, the citation follows.',
+          '**Click a citation** to jump to its source, with the cited passage highlighted. A Back button appears above the text; click it to return to where you were.',
+        ],
+      },
+      {
         heading: 'Keyboard Shortcuts',
         keys: [
           ['Undo / Redo', `[[${mod}Z]] / [[${mac ? '⇧⌘Z' : 'Ctrl+Y'}]]${mac ? ' (also [[Ctrl+Z]] / [[Ctrl+Y]])' : ''}`],
@@ -733,6 +782,7 @@ export const en: Messages = {
           ['Bulleted / Numbered List', `[[${mod}⇧8]] / [[${mod}⇧7]], or type [[-]] or [[1.]] and a space at the start of a line`],
           ['Indent / Outdent in a List', '[[Tab]] / [[⇧Tab]]'],
           ['Copy / Paste Formatting', mac ? '[[⌥⌘C]] / [[⌥⌘V]]' : '[[Ctrl+Alt+C]] / [[Ctrl+Alt+V]]'],
+          ['Copy as Citation / Paste Citation / Back to Citation', mac ? '[[⇧⌘K]] / [[⌘K]] / [[⌘[]]' : '[[Ctrl+Shift+K]] / [[Ctrl+K]] / [[Ctrl+[]]'],
           ['New Entry', `[[${mod}N]]`],
           ['Save / Save As', `[[${mod}S]] / [[${mod}⇧S]]`],
         ],

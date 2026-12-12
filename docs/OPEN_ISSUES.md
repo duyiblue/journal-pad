@@ -1,6 +1,6 @@
 # Known limitations and things not yet verified
 
-Updated 2026-12-09.
+Updated 2026-12-12.
 
 The 16 issues recorded here from the 2026-12-08 code review (“editor ↔ main-process syncing, switching entries, the close flow”) **have all been fixed**.
 Two more independent reviews followed (2026-12-09, archived locally in `.review-repros/round3` and `round4`, not in the repository), and the issues they found were fixed as well; each one is guarded by automated tests.
@@ -102,6 +102,21 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
    Bullets and numbering are not carried: here a list is document structure, not a paragraph property.
    A one-shot brush is used up by the first click, so triple-clicking a paragraph with it paints only the clicked word (plus the alignment, if that was picked up), as in Word;
    drag across the paragraph instead, or double-click the brush to keep it in hand.
+10. **A citation finds its passage again by the passage’s text.** Citing leaves no mark in the cited entry (that would count as changing it), so if the cited sentence is later rewritten,
+    following the citation still opens the entry but can’t point at the sentence, and says so. A selection longer than 1000 characters is cited by its first 1000.
+    There is no list of “what cites this entry”, and a citation can only be made by copying from the cited entry (there is no entry picker in the citing one).
+11. **What a citation displays is not this entry’s text.** The date or title shown belongs to the cited entry: it isn’t counted in the word count, isn’t found by search
+    (neither in the entry list’s search nor by Find in the entry), and leaves a gap in the list excerpt. Copied to another application it becomes plain words;
+    exported with `tools/decrypt.py --text` it is written out as a bracketed note with the cited title, date and passage.
+12. **“Copy as Citation” doesn’t use the system clipboard.** The copied citation lives in the window’s memory until the file is closed (or its changes are discarded), so it can’t be pasted into another window.
+    A citation that is itself part of copied text does travel through the clipboard, as the words it shows plus the cited entry’s id; the cited passage does not
+    (it is another entry’s text, and would otherwise be carried invisibly into other applications). The window that copied it gives the passage back on paste;
+    pasted in another window, after the file was closed (or its changes discarded), or after restarting the app, the citation refers to the entry as a whole.
+    Pasted into a *different* file it points at an entry that isn’t there and is shown as “cited entry no longer exists”; it brings none of the first file’s text with it.
+13. **Clicking a citation follows it, also in an entry you are editing.** To put the cursor next to one, click beside it or use the arrow keys (it is skipped like one character);
+    a modifier-click is left to the editor as a selection gesture. A second click within half a second on the same spot is the editor’s double-click and isn’t followed again.
+14. **Older versions of the app don’t know citations.** They open an entry that contains one read-only (“contains content this version doesn’t recognize”);
+    choosing to edit it anyway drops the citations from that entry. The payload version wasn’t bumped for this (see `docs/FILE_FORMAT.md`, section 4.1).
 
 ## 3. Not yet verified
 
@@ -113,9 +128,12 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
   the page lets the two combinations through instead of swallowing them, and the commands themselves, triggered the way the menu triggers them (`tests/e2e/painter.e2e.ts`).
   On the packaged app (2026-12-10) the two menu items were seen in the Format menu, and the brush button and painting with a native mouse press were checked by hand.
   Nobody has pressed the two shortcuts on a real keyboard yet.
+  The three citation shortcuts (⇧⌘K, ⌘K, ⌘[) are both menu accelerators and handled by the page, and the page’s handling is what the end-to-end tests exercise
+  (keystrokes sent through the debugging interface, and the menu items triggered the way the menu triggers them). They haven’t been pressed on a real keyboard either,
+  and ⌘[ in particular depends on the keyboard layout: on layouts where `[` needs a modifier it may not be reachable, and the Back strip or the Entry menu has to be used instead.
 - **Built and tested only on macOS (arm64).** The Windows and Linux packaging configurations have never been run;
   the platform-specific branches in the code (shortcuts, menus, behavior when the last window closes) are written for those two platforms only from the documentation.
-- The project’s own randomized interleaving test (`tests/renderer/fuzz.test.ts`) covers: typing, changing formatting, the format painter, title changes, switching, creating, deleting, restoring, changing the entry date,
+- The project’s own randomized interleaving test (`tests/renderer/fuzz.test.ts`) covers: typing, changing formatting, the format painter, citations (copy, paste, restyle, follow, back), title changes, switching, creating, deleting, restoring, changing the entry date,
   undo / redo, saving (with fast and slow writes), and, in the chaos rhythm, rejected syncs, failed saves, discards, permanent deletion, emptying the Trash, restoring versions, and find and replace.
   Adding / deleting / renaming categories and tags, Save As, changing the password and closing the file aren’t included (each has dedicated tests).
   The extended versions written during the reviews add those too, plus reloading the interface, recovering from the journal after a crash, doing other things while a native confirmation is open, and failed writes;

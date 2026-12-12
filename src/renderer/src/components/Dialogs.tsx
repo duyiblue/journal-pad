@@ -31,7 +31,7 @@ import { createExtensions } from '../editor/extensions';
 import { availableCuratedFonts, choiceLabel, fontLabel, namedSizes, NUMERIC_SIZES } from '../editor/fonts';
 import { Rich, useT } from '../i18n';
 import { imeKey } from '../ime';
-import { closeDialog, openDialog, useStore, type DialogState } from '../store';
+import { citeTarget, closeDialog, openDialog, useStore, type DialogState } from '../store';
 
 // ---------------------------------------------------------------------------
 // 基础部件
@@ -783,7 +783,7 @@ function DocPreview({ doc }: { doc: DocJson | null }): React.JSX.Element {
     if (!el || !doc) return;
     const editor = new Editor({
       element: el,
-      extensions: createExtensions(),
+      extensions: createExtensions({ lookup: citeTarget }),
       editable: false,
       injectCSS: false,
       editorProps: { attributes: { class: 'jp-doc' } },

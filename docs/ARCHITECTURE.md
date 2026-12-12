@@ -73,7 +73,8 @@ when the user leaves it (switches to another entry), the interface asks the main
 `discardBlankDrafts`): the word count in the interface may be stale and mustn’t be used to delete anything. Once it has a single character, a title,
 or any changed metadata, it’s an ordinary new entry, **and stays one even if all the text is deleted later**: it has undo history,
 the user most likely just wants to rewrite it, and it mustn’t be wiped out together with its undo history while they glance at another entry.
-(Content consisting only of spaces, empty lines or empty lists doesn’t count as “having had content”.)
+(Content consisting only of spaces, empty lines or empty lists doesn’t count as “having had content”.
+A citation does: it counts for no words, but an entry holding nothing else is not blank; `hasInk` in `vault.ts`.)
 
 ## 4. From keystroke to disk
 
@@ -112,7 +113,8 @@ How it’s done (`EditorController.open(id, onShow)` and `actions.selectArticle`
 - Each `open` invalidates any earlier `open` that hasn’t completed (`openToken`); if the target is already the entry on screen, it returns immediately
   and **does not** rebuild the editor from a possibly stale reply (otherwise, in a quick “A → B → A”, what was typed in between would be wiped out).
 - Returning to an entry that was open before reuses its editing state (cursor, full undo history), but first checks that it matches the content in the main process;
-  if it doesn’t, the main process wins. The stashed state doesn’t keep find highlights (`stripFind`).
+  if it doesn’t, the main process wins. The stashed state doesn’t keep find highlights (`stripFind`),
+  nor the passage that was marked after following a citation (`stripPassage`).
 - If fetching the content fails: report the error; the screen still shows the previous entry and nothing changes.
 
 ### Sync failures
@@ -275,6 +277,41 @@ These were all learned the hard way; please keep them when changing the interfac
   ProseMirror prevents the default of every Esc typed in the body.
   The toolbar button stays enabled while the brush is in hand, even over a read-only entry, so that it can always be put down;
   there the pointer isn’t a brush and a press isn’t a stroke, so a one-shot brush isn’t used up on text it can’t paint.
+- **A citation is a character that knows who it points at, and citing never touches the cited entry.** A citation (`editor/citation.ts`) is an inline atom node
+  in the citing entry’s text: it travels with the text, takes its font and size, and is copied, deleted and undone like a character. It stores who is cited
+  (the entry’s id and, for a passage, the passage’s text plus a few characters of context) and how to display it (date, title or both; in parentheses or not),
+  never the displayed words: those are looked up from the cited entry’s current title and date every time (`citeLabel`), in the interface language.
+  The author is always the same person, so unlike an academic citation there is no author to print; the date takes that place.
+  Since the label depends on *other* entries, the editor can’t know when to redraw it: the interface calls `refreshCitations()` whenever the entry list changes,
+  and `relabel()` does on a language switch.
+  Citing a passage leaves no anchor in the cited entry. An anchor would be a modification: citing an old diary entry would mark it changed and add a version to its history,
+  and entries in the Trash couldn’t be cited at all. Instead the passage is found again by its text when the citation is followed (`locate`; among identical sentences the recorded context decides);
+  if it has been rewritten since, the jump still lands in the entry and says so.
+  In plain text a citation is one placeholder character (`LEAF_PLACEHOLDER`): it adds nothing to the word count, isn’t found by search and leaves a gap in excerpts,
+  because the words it shows are not this entry’s own. It is content nevertheless (see blank drafts in section 3).
+  The recorded passage is text from *another* entry, so it must not ride along when the user copies text that contains a citation: hidden in an attribute,
+  it would be pasted into whatever application comes next. The clipboard HTML therefore carries who is cited, how it is displayed and the visible words,
+  but for the passage only a ticket; the passage itself stays in this window’s memory (`carry` / `claim`) and is handed back when the citation is pasted here
+  (cutting and pasting a paragraph keeps its citations intact). Pasted where the ticket means nothing (another window, or after a restart), it is a citation of the whole entry.
+  The tickets are thrown away together with the copied citation (`reset`): otherwise closing one file and opening another in the same window would let a paste carry the first file’s text into the second.
+  *Making one* is a copy and a paste: “Copy as Citation” remembers the entry on screen, with the selected passage if there is one, in `EditorController`
+  (like the picked-up format of the painter: not in the editor state, so it survives switching entries, and not on the system clipboard, where it would overwrite what the user copied);
+  “Paste Citation” inserts it at the cursor as one undo step, and can be repeated. It is dropped when the session is replaced (`reset`) or the entry it points at ceases to exist (`forget`),
+  so a citation is never created to something already gone. Copying only looks, so read-only entries can be cited; pasting and restyling go through `canEdit`.
+  The display style chosen in the menu applies to the citations the selection touches and is remembered as the default for new ones (`citeShow` / `citeParen` in the preferences);
+  a choice that changes nothing adds no undo step.
+  *Following one* is a switch of entries like any other. A plain click (`handleClickOn`; modifier-clicks stay selection gestures, and with the brush in hand over an editable entry the click paints)
+  calls `actions.followCitation`, which goes through `selectArticle`: the screen stays on the citing entry until the content has arrived, and only when the cited entry is actually on screen
+  is the passage marked and the place we came from pushed onto `store.citeTrail`; a jump overtaken by something else leaves no trace.
+  Marking is a decoration plus a cursor move, with `addToHistory: false`: it is not an edit, so nothing is synced and neither entry becomes “unsaved”. The passage isn’t selected,
+  only marked, so that a stray keystroke can’t replace it; the mark stays until the text changes or the entry is left
+  (clearing it on any selection change would wipe it on the second click of a habitual double-click).
+  The scroll that brings the passage into view must win over the “restore the last scroll position” that `open` schedules for the next frame; both go through `scrollTo`, where the later request replaces the earlier.
+  If the cited entry isn’t in what the list currently shows (another category, the Trash, a filter or a search), the list switches to a view that shows it, as it does for unsynced entries.
+  *Coming back*: the trail is a stack of (entry, position after the citation). “Back” (the strip under the toolbar, ⌘[) pops it, returns to that entry and puts the cursor back behind the citation.
+  Arriving at the top entry of the trail by hand also pops it; entries that cease to exist are removed from it, and it is emptied when the session’s content is replaced
+  (the positions would no longer mean anything). It belongs to the session on screen and is never stored.
+  In the version-history preview citations are displayed but not clickable (`createExtensions` gets no `follow` there).
 
 ## 7. Interface language
 
@@ -364,8 +401,10 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   are wired to a “fake main process” (`tests/renderer/harness.ts`; inside it is a real `FileSession`), with the order and latency of messages controlled by the test,
   which can hold back a particular reply (`gateReply`) and release it later. Race conditions can only be reproduced reliably at this level: typing while switching, A → B → A round trips,
   editing during a save, sync failures, read-only protection, find and replace, and so on. `painter.test.ts` covers the format painter’s rules
-  (what is picked up, where it is painted, when the alignment comes along) and its state (one-shot and kept in hand, across entries, read-only entries, undo). `save-race.test.ts` holds back (or fails) the “write the .jp file” step
-  to test what happens when other operations arrive while a save is still being written (there’s also a unit test of the same name that tests the session layer). `fuzz.test.ts` is a randomized interleaving test: it mixes typing, formatting, the format painter, title changes, switching, creating, deleting,
+  (what is picked up, where it is painted, when the alignment comes along) and its state (one-shot and kept in hand, across entries, read-only entries, undo).
+  `citation.test.ts` covers citations: what is copied and pasted, every display style in both languages, undo, read-only entries, a citation as the only content of a new entry,
+  finding the passage again (duplicates, edited text), the trail back, and following a citation while replies are held back or the user goes elsewhere. `save-race.test.ts` holds back (or fails) the “write the .jp file” step
+  to test what happens when other operations arrive while a save is still being written (there’s also a unit test of the same name that tests the session layer). `fuzz.test.ts` is a randomized interleaving test: it mixes typing, formatting, the format painter, citations (copy, paste, restyle, follow, back), title changes, switching, creating, deleting,
   undo and saving in random order and at random intervals (with varying wire latency and write times), checks invariants that should always hold, such as “the content of each entry in the main process is exactly how it last looked on screen”,
   and finally saves and reads everything back from disk to compare. Three rhythms: `any` (typing may happen at any moment), `human` (at the pace of human hands),
   and `chaos` (adding rejected syncs, failed saves, discards, permanent deletion, emptying the Trash, restoring versions, and find and replace).
@@ -377,6 +416,11 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   and that the find bar and every popover stay inside the narrowest editor, at any zoom, without the page reporting an error.
   `painter.e2e.ts` uses the format painter with the real mouse: click the brush and drag over text, click a word, double-click to keep it in hand, Esc,
   the menu’s Copy / Paste Formatting, painting from one entry into another, and a read-only entry that can’t be painted.
+  `citation.e2e.ts` does the same for citations: citing a passage through the toolbar menu, the display styles, a real click that jumps to the passage far down a long entry
+  (marked, scrolled into view, with nothing but the text column scrolling), the way back by button, shortcut and menu, labels that follow a renamed or re-dated entry on the spot,
+  typing next to a citation with an input method, saving and reopening, the Trash and permanent deletion, the clipboard (the cited passage stays out of it),
+  the brush, the history preview, and the English interface.
+  It also checks that at the default window size the toolbar still fits on one row.
   It also steps through every zoom level in a narrow and in a default-sized window: the page never needs sideways scrolling, its margins give way before the text column does,
   and everything in the row under the title, the date in particular, stays inside its own frame.
   `guards.e2e.ts` specifically verifies that “what mustn’t happen really doesn’t”: the page behind a dialog can’t be reached, read-only entries can’t be changed, undo doesn’t leak elsewhere, keys during IME candidate selection aren’t stolen, sync failures are never reported as saved, the page can’t be used until a discard has finished, and so on.
@@ -391,7 +435,9 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
 - **Another language**: write a copy in `src/shared/i18n/` modeled on `en.ts`; add it to `Lang`, `LANGS`, `LANGUAGE_NAMES`, `HTML_LANG` and `CATALOGS` in `index.ts`,
   and teach `guessLang` to recognize it; add it to `chromiumLocale` in `main/app/language.ts`; add the matching language pack to `electronLanguages` in `electron-builder.yml`.
   The language picker, the menu and the switch on the welcome page are all listed from `LANGS` and need no changes.
-- **New formats or nodes (color, headings, tables, images)**: add the extension in `src/renderer/src/editor/extensions.ts`; the plain-text extraction in `src/shared/text.ts` must recognize the new node; update `docs/FILE_FORMAT.md`.
+- **New formats or nodes (color, headings, tables, images)**: add the extension in `src/renderer/src/editor/extensions.ts`; the plain-text extraction in `src/shared/text.ts` must recognize the new node
+  (an inline one must be listed in `INLINE_TYPES`, or the paragraph around it falls apart into several lines), and so must `doc_to_text` in `tools/decrypt.py`; update `docs/FILE_FORMAT.md`.
+  The citation node (`editor/citation.ts`) is a worked example of an inline node with attributes.
   The format painter carries every mark automatically; a new paragraph attribute (indentation, spacing) has to be added to it by hand (`PaintFormat` in `editor/painter.ts`). If older versions of the app would lose information when opening such a file, bump `PAYLOAD_VERSION`.
 - **Binary content such as images**: the content-block area is already “arbitrary bytes + references”, so binary blocks can go there directly, with a reference added to the index.
 - **File-level settings**: the index reserves `settings`.

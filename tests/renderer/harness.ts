@@ -18,7 +18,7 @@ import { toErrorInfo, JournalPadError } from '../../src/shared/errors';
 // 主进程那一侧的“当前语言”：这里静态导入的这一份和 FileSession / Vault 用的是同一份；
 // 界面那一侧的在 bootRenderer 里随界面模块一起重新加载，是另一份——正像真实应用里两个进程各有一份。
 import { setLang as setMainLang, type Lang } from '../../src/shared/i18n';
-import { DEFAULT_ALIGN, docToText } from '../../src/shared/text';
+import { DEFAULT_ALIGN, docToText, LEAF_PLACEHOLDER } from '../../src/shared/text';
 import { DEFAULT_PREFS, type BootState, type Change, type DocJson, type Prefs, type RecoveryInfo } from '../../src/shared/types';
 import { makeTempEnv, type TempEnv } from '../unit/helpers';
 
@@ -403,7 +403,8 @@ export function rangeOf(r: Rig, needle: string): { from: number; to: number } {
   let found: { from: number; to: number } | null = null;
   r.controller.editor.state.doc.descendants((node, pos) => {
     if (!node.isTextblock) return true;
-    const at = node.textContent.indexOf(needle);
+    // 行内的非文字节点（硬换行、引用）各占一个位置：拼的时候给它们留一个占位符，数出来的位置才对。
+    const at = node.textBetween(0, node.content.size, '', LEAF_PLACEHOLDER).indexOf(needle);
     if (at >= 0 && !found) found = { from: pos + 1 + at, to: pos + 1 + at + needle.length };
     return false;
   });

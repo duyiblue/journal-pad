@@ -10,13 +10,27 @@
 import { Editor } from '@tiptap/core';
 import { closeHistory, redoDepth, undoDepth } from '@tiptap/pm/history';
 import type { Node as PMNode, Schema } from '@tiptap/pm/model';
-import { EditorState, type Transaction } from '@tiptap/pm/state';
+import { EditorState, Selection, TextSelection, type Transaction } from '@tiptap/pm/state';
 import { type Mappable, Step, StepMap, StepResult } from '@tiptap/pm/transform';
 import type { SearchOptions } from '../../../shared/search';
 import { countText, DEFAULT_ALIGN, docToLines, EMPTY_DOC, isAlign, LEAF_PLACEHOLDER, type Align } from '../../../shared/text';
-import type { ArticleMeta, Change, DocJson } from '../../../shared/types';
+import type { ArticleMeta, Change, CiteShow, CiteStyle, DocJson } from '../../../shared/types';
 import { t } from '../../../shared/i18n';
 import { api, errorCode, errorMessage, reportError } from '../api';
+import {
+  citationsAt,
+  dropCarried,
+  isBlankDoc,
+  locate,
+  markPassage,
+  passageAt,
+  refreshCitations,
+  sourceOf,
+  stripPassage,
+  styleOf,
+  type CiteSource,
+  type CiteTarget,
+} from './citation';
 import { createExtensions, normalizePt, sanitizeFontFamily, setFont } from './extensions';
 import { clearFind, getFindState, replaceActive, replaceAll, selectActiveMatch, setFind, stepFind, stripFind } from './find';
 import { paintTransaction, pickFormat, type PaintFormat } from './painter';
@@ -55,6 +69,10 @@ export interface EditorSnapshot {
   /** 选区内的字数（没有选区时为 0）。 */
   selWords: number;
   selChars: number;
+  /** 选区碰到的引用：一共几处，头一处引的是哪篇文章，显示成什么样（各处不一样时是 'mixed'）。没有碰到时是 null。 */
+  cite: { count: number; target: string; show: CiteShow | 'mixed'; paren: boolean | 'mixed' } | null;
+  /** “复制为引用”记下的那一处（引的是哪篇文章、其中哪段话）；还没有复制过是 null。 */
+  heldCite: CiteSource | null;
   findQuery: string;
   findCount: number;
   findActive: number;
@@ -122,6 +140,9 @@ interface Unsynced {
 
 type ChangeSink = (change: Change) => void;
 type ErrorSink = (message: string) => void;
+
+/** “复制为引用”的结果：引了选中的那段话 / 引了整篇文章 / 这篇文章还是空的，没有可引的 / 屏幕上没有文章。 */
+export type CopyCitation = 'passage' | 'entry' | 'empty' | 'none';
 
 // ---------------------------------------------------------------------------
 // 把 JSON 变成文档节点；遇到不认识的内容时尽量保住文字
@@ -215,6 +236,18 @@ export class EditorController {
   /** 拿着刷子在正文里按下鼠标时，屏幕上是哪一篇：松开时得还是这一篇才刷。没有按着时是 null。 */
   private pressedIn: string | null = null;
 
+  /**
+   * “复制为引用”记下的那一处。和格式刷取下来的格式一样只在内存里：可以粘贴到任何一篇文章里，粘贴很多次。
+   * 文件关闭、还原、恢复之后作废（见 reset）；被引的那篇文章不存在了也作废（见 forget）。
+   */
+  private heldCite: CiteSource | null = null;
+  /** 被引的文章现在叫什么、是哪一天的（由应用层提供；见 connectCitations）。 */
+  private citeLookup: (id: string) => CiteTarget | null = () => null;
+  /** 用户点了正文里的一处引用。 */
+  private onFollow: (cite: CiteSource, after: number) => void = () => undefined;
+  /** 最近一次“把正文滚到某个地方”是第几次：后来的取代先前的（见 scrollTo）。 */
+  private scrollToken = 0;
+
   private readonly listeners = new Set<() => void>();
   private snapshot: EditorSnapshot;
   private emitScheduled = false;
@@ -229,7 +262,10 @@ export class EditorController {
     this.host.className = 'jp-editor-host';
     this.editor = new Editor({
       element: this.host,
-      extensions: createExtensions({ press: () => this.painterPress(), release: () => this.painterRelease() }),
+      extensions: createExtensions(
+        { lookup: (id) => this.citeLookup(id), follow: (cite, after) => this.citeClicked(cite, after) },
+        { press: () => this.painterPress(), release: () => this.painterRelease() },
+      ),
       content: EMPTY_DOC,
       editable: false,
       injectCSS: false,
@@ -261,6 +297,16 @@ export class EditorController {
     if (onTitle) this.onTitle = onTitle;
   }
 
+  /**
+   * 由应用层注入：引用要显示被引文章的标题、日期（lookup）；用户点了一处引用之后去哪儿（follow）。
+   * after 是那处引用后面紧挨着的位置：跳回来时光标放回这里。
+   */
+  connectCitations(lookup: (id: string) => CiteTarget | null, follow: (cite: CiteSource, after: number) => void): void {
+    this.citeLookup = lookup;
+    this.onFollow = follow;
+    refreshCitations();
+  }
+
   setScroller(el: HTMLElement | null): void {
     this.scroller = el;
   }
@@ -268,10 +314,12 @@ export class EditorController {
   /**
    * 界面语言换了：编辑器里的占位提示（“在这里开始写…”）是装饰，只在视图更新时重画。
    * 发一个什么都不改、也不进撤销历史的事务，让它按新语言重画一次。
+   * 引用显示的日期、括号、书名号也跟着语言走，一并重画。
    */
   relabel(): void {
     const view = this.editor.view;
     view.dispatch(view.state.tr.setMeta('addToHistory', false));
+    refreshCitations();
   }
 
   get articleId(): string | null {
@@ -351,6 +399,17 @@ export class EditorController {
 
     const align = selectionAlign(state);
 
+    let cite: EditorSnapshot['cite'] = null;
+    for (const { node } of citationsAt(state)) {
+      const style = styleOf(node);
+      if (cite === null) cite = { count: 1, target: sourceOf(node).target, ...style };
+      else {
+        cite.count++;
+        if (cite.show !== style.show) cite.show = 'mixed';
+        if (cite.paren !== style.paren) cite.paren = 'mixed';
+      }
+    }
+
     const find = getFindState(state);
     return {
       articleId: this.currentId,
@@ -375,6 +434,8 @@ export class EditorController {
       chars: this.stats.chars,
       selWords,
       selChars,
+      cite,
+      heldCite: this.heldCite,
       findQuery: find.query,
       findCount: find.matches.length,
       findActive: find.active,
@@ -519,8 +580,8 @@ export class EditorController {
     const id = this.currentId;
     if (id === null) return;
     this.stash.delete(id);
-    // 查找高亮属于查找条，不跟着文章走：暂存之前去掉。
-    this.stash.set(id, { state: stripFind(this.editor.state), scrollTop: this.scroller?.scrollTop ?? 0 });
+    // 查找高亮属于查找条，不跟着文章走：暂存之前去掉。跳到原文时标出的那段话也一样，下次打开不该还标着。
+    this.stash.set(id, { state: stripPassage(stripFind(this.editor.state)), scrollTop: this.scroller?.scrollTop ?? 0 });
     if (this.stash.size <= STASH_LIMIT) return;
     for (const key of [...this.stash.keys()]) {
       if (this.stash.size <= STASH_LIMIT) break;
@@ -613,11 +674,29 @@ export class EditorController {
     onShow?.(full.meta);
 
     const top = entry?.scrollTop ?? 0;
-    if (this.scroller) this.scroller.scrollTop = top;
-    requestAnimationFrame(() => {
+    this.scrollTo(() => {
       if (this.scroller && this.currentId === id) this.scroller.scrollTop = top;
     });
     return true;
+  }
+
+  /**
+   * 把正文滚到某个地方：当场滚一次，下一帧再滚一次（页面上别的东西——比如回收站的提示条——这时才排好版）。
+   * 后来的取代先前的：刚打开一篇文章、紧接着要跳到其中被引的那段话时，“回到上次看到的位置”的那一下就不再做了。
+   */
+  private scrollTo(run: () => void): void {
+    const token = ++this.scrollToken;
+    const attempt = (): void => {
+      try {
+        run();
+      } catch {
+        /* 编辑器还没有挂到页面上 */
+      }
+    };
+    attempt();
+    requestAnimationFrame(() => {
+      if (token === this.scrollToken) attempt();
+    });
   }
 
   /** 取消还在路上的“打开”请求（屏幕上保持现在这一篇）。 */
@@ -640,6 +719,9 @@ export class EditorController {
     this.picked = null;
     this.brush = null;
     this.pressedIn = null;
+    // 复制的引用同样作废：它指着的文章、那段话都可能不在了。连同文字一起复制出去的那些引用也一样（见 citation.ts 的 carry）。
+    this.heldCite = null;
+    dropCarried();
     this.swap(this.emptyState(), false);
   }
 
@@ -648,6 +730,11 @@ export class EditorController {
     this.forgotten.add(id);
     this.stash.delete(id);
     if (this.unsynced.delete(id)) this.scheduleEmit();
+    // 复制了还没粘贴的引用要是指着它，也不能再用了。
+    if (this.heldCite?.target === id) {
+      this.heldCite = null;
+      this.scheduleEmit();
+    }
     if (this.currentId !== id) return;
     this.clearPending();
     this.currentId = null;
@@ -830,6 +917,118 @@ export class EditorController {
     if (this.brush === null || !this.picked || pressedIn === null || pressedIn !== this.currentId || !this.canEdit) return;
     this.paint(this.picked);
     if (this.brush === 'once') this.stopPainter();
+  }
+
+  // ---- 引用 ----------------------------------------------------------------
+  //
+  // 引用是正文里的一个行内节点，规则见 citation.ts。这里是“怎么引”：
+  //   - 复制为引用：记下屏幕上这篇文章（选中了一段话就连这段话一起）。只是看、不改内容，只读的文章也可以引。
+  //   - 粘贴引用：把记下的那一处插到光标处。可以换一篇文章再粘贴，也可以粘贴很多次。
+  // 被引的文章不会因此有任何改动。
+
+  /**
+   * 记下屏幕上这篇文章作为要引用的对象：选中了一段话，引的就是这段话；没有选中，引的是整篇文章。
+   * whole：不管选区，就引整篇文章。
+   */
+  copyCitation(whole = false): CopyCitation {
+    const id = this.currentId;
+    if (id === null) return 'none';
+    const { doc, selection } = this.editor.state;
+    const passage = whole || selection.empty ? null : passageAt(doc, selection.from, selection.to);
+    // 标题和正文都还空着：没有什么可引的。（这样的新文章一离开就会被清掉，引了它也只会留下一处“已不存在”。）
+    if (!passage && this.titleNow.trim() === '' && isBlankDoc(doc)) return 'empty';
+    this.heldCite = { target: id, ...(passage ?? { quote: null, before: '', after: '' }) };
+    this.emitNow();
+    return passage ? 'passage' : 'entry';
+  }
+
+  /**
+   * 把复制的那处引用插到光标处（有选区就替换掉选区），显示成 style 那样；独立成一步撤销。
+   * 它像一个字一样接在文字里：光标处是什么字体、字号、加粗，它就是什么。
+   * 返回 readonly：这篇文章现在不能改；nothing：还没有复制过引用；done：插进去了。
+   */
+  pasteCitation(style: CiteStyle): 'done' | 'readonly' | 'nothing' {
+    if (!this.canEdit) return 'readonly';
+    const held = this.heldCite;
+    const type = this.editor.schema.nodes.citation;
+    if (!held || !type) return 'nothing';
+    const view = this.editor.view;
+    const tr = view.state.tr.replaceSelectionWith(type.create({ ...held, ...style })).scrollIntoView();
+    view.dispatch(closeHistory(tr));
+    this.closeUndoGroup(); // 接下来的输入另起一步
+    this.editor.commands.focus();
+    return 'done';
+  }
+
+  /**
+   * 把选区碰到的引用（光标紧挨着的那一处，或者选中的每一处）换一种显示方式；独立成一步撤销。
+   * 什么都不会变的话，不留下任何痕迹。
+   */
+  setCiteStyle(patch: Partial<CiteStyle>): void {
+    if (!this.canEdit) return;
+    const view = this.editor.view;
+    const state = view.state;
+    const tr = state.tr;
+    for (const { pos, node } of citationsAt(state)) {
+      // 比的是节点里实际存着的值：这样一个不认识的写法（以后的版本加的）也会被换成选中的这一种。
+      if (patch.show !== undefined && node.attrs.show !== patch.show) tr.setNodeAttribute(pos, 'show', patch.show);
+      if (patch.paren !== undefined && node.attrs.paren !== patch.paren) tr.setNodeAttribute(pos, 'paren', patch.paren);
+    }
+    if (!tr.docChanged) return;
+    // 改节点会让“接下来要用的格式”（刚点的加粗等）失效：带过去，和调整缩进时一样。
+    if (state.storedMarks) tr.ensureMarks(state.storedMarks);
+    view.dispatch(closeHistory(tr));
+    this.closeUndoGroup();
+  }
+
+  /** 用户点了正文里的一处引用（由 citation.ts 的插件调用）。返回 true 表示这一下用来跳转了。 */
+  private citeClicked(cite: CiteSource, after: number): boolean {
+    if (this.currentId === null) return false;
+    // 格式刷拿在手里、这篇文章也能改：这一下是在刷格式，不是要跳走。
+    if (this.brush !== null && this.canEdit) return false;
+    this.onFollow(cite, after);
+    return true;
+  }
+
+  /**
+   * 屏幕上这篇就是被引的文章：把被引的那段话标出来、滚到看得见的地方，光标放在它开头。
+   * 引的是整篇文章，或者那段话已经找不到了（文章后来改过），就从头看起——这时光标不动，它还在用户上次写到的地方。
+   * 返回 false 表示那段话找不到了。
+   */
+  showPassage(cite: Pick<CiteSource, 'quote' | 'before' | 'after'>): boolean {
+    if (this.currentId === null) return false;
+    const view = this.editor.view;
+    const { doc } = view.state;
+    const range = cite.quote === null ? null : locate(doc, cite);
+    if (!range) {
+      view.dispatch(markPassage(view.state.tr, null)); // 上一次跳转标着的那段话不再标着
+      this.scrollTo(() => {
+        if (this.scroller) this.scroller.scrollTop = 0;
+      });
+      return cite.quote === null;
+    }
+    // 光标只是放在开头，不把这段话选中：选中的话，不小心按一个键就把它整段换掉了。
+    view.dispatch(markPassage(view.state.tr.setSelection(TextSelection.create(doc, range.from)), range));
+    // 让这段话的开头出现在编辑区上方（上面留出的那一点空当是样式表里 .editor-scroll 的 scroll-padding）。
+    this.scrollTo(() => view.dom.querySelector('.jp-cited')?.scrollIntoView({ block: 'start', inline: 'nearest' }));
+    return true;
+  }
+
+  /** 把光标放到正文里的 pos 处（超出范围就取最近的能放光标的地方），并让那里看得见。跳回引用处时用。 */
+  revealAt(pos: number): void {
+    if (this.currentId === null) return;
+    const view = this.editor.view;
+    const { doc } = view.state;
+    const selection = Selection.near(doc.resolve(Math.max(0, Math.min(pos, doc.content.size))), -1);
+    // 只是挪光标：不进撤销历史；跳到原文时标着的那段话也不再标着。
+    view.dispatch(markPassage(view.state.tr.setSelection(selection), null));
+    this.scrollTo(() => {
+      // 光标前面紧挨着的那个东西（跳回来时就是那处引用）；前面是文字的话，取它所在的那一段。
+      const { node, offset } = view.domAtPos(selection.head, -1);
+      const before = node.childNodes[offset - 1];
+      const target = before instanceof Element ? before : node instanceof Element ? node : node.parentElement;
+      target?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    });
   }
 
   /**

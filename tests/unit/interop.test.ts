@@ -5,9 +5,12 @@
  */
 
 import { execFileSync, spawnSync } from 'node:child_process';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FileSession } from '../../src/main/fileSession';
+import { DEFAULT_ALIGN, docToText } from '../../src/shared/text';
+import type { DocJson } from '../../src/shared/types';
 import { doc, makeTempEnv, type TempEnv } from './helpers';
 
 const TOOL = join(__dirname, '..', '..', 'tools', 'decrypt.py');
@@ -81,6 +84,53 @@ describe.skipIf(!python)('与独立的 Python 解密实现互通', () => {
     }).toString('utf8');
     expect(listing).toContain('第一篇');
     expect(listing).toContain('[日记]');
+  });
+
+  it('引用：Python 读到的节点一模一样；导出纯文本时写明引的是哪篇、哪段话', async () => {
+    const password = 'citations';
+    const file = t.file('cites.jp');
+    const s = await FileSession.create(file, password, t.env);
+    const diary = s.vault.addCategory('日记', t.clock.now).id;
+    const sea = s.vault.createArticle(
+      { categoryId: diary, title: '周末去了海边', doc: doc('浪很大，风也很大。'), inherent: '2026-12-05T09:00:00' },
+      t.clock.now,
+    ).id;
+    const gone = s.vault.createArticle({ categoryId: diary, title: '会被删掉的', doc: doc('…') }, t.clock.now).id;
+    const cite = (target: string, quote: string | null): DocJson => ({
+      type: 'citation',
+      attrs: { target, quote, before: '', after: quote === null ? '' : '，风也很大。', show: 'both', paren: false },
+    });
+    const citing: DocJson = {
+      type: 'doc',
+      content: [
+        {
+          type: 'paragraph',
+          attrs: { textAlign: DEFAULT_ALIGN },
+          content: [{ type: 'text', text: '想起' }, cite(sea, '浪很大'), { type: 'text', text: '，还有' }, cite(sea, null), { type: 'text', text: '和' }, cite(gone, null)],
+        },
+      ],
+    };
+    const b = s.vault.createArticle({ categoryId: diary, title: '读后感', doc: citing, inherent: '2026-12-08T09:00:00' }, t.clock.now).id;
+    await s.save();
+    s.vault.trash([gone], t.clock.now + 1);
+    s.vault.purgeTrashed([gone]);
+    await s.save();
+    await s.close('discard');
+
+    const env = { ...process.env, JOURNAL_PAD_PASSWORD: password };
+    const db = JSON.parse(execFileSync(python!, [TOOL, file, '--json', '-'], { env, maxBuffer: 64 * 1024 * 1024 }).toString('utf8')) as {
+      articles: { id: string; doc: DocJson }[];
+    };
+    expect(db.articles.find((x) => x.id === b)!.doc).toEqual(citing);
+
+    // 软件自己拼的纯文字里，一处引用是一个占位符；导出给人看的文本里把它写成一句话
+    const obj = String.fromCharCode(0xfffc);
+    expect(docToText(citing)).toBe(`想起${obj}，还有${obj}和${obj}`);
+    const out = join(t.dir, 'exported');
+    execFileSync(python!, [TOOL, file, '--text', out], { env });
+    const name = readdirSync(out).find((f) => f.includes('读后感'))!;
+    const body = readFileSync(join(out, name), 'utf8');
+    expect(body).toContain('想起〔引用：《周末去了海边》，2026-12-05：“浪很大”〕，还有〔引用：《周末去了海边》，2026-12-05〕和〔引用：已不存在的文章〕');
   });
 
   it('密码错误时 Python 实现同样打不开', async () => {

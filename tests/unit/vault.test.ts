@@ -341,6 +341,41 @@ describe('Vault：空白草稿（新建之后什么都没写、什么都没改�
     expect(v.isDirty).toBe(true);
   });
 
+  it('只放了一处引用的新文章不是空白草稿：引用不计字数，但它是内容', () => {
+    const { v, diary } = seeded();
+    const target = v.createArticle({ categoryId: diary, title: '被引的文章', doc: doc('正文') }, T0);
+    save(v, T0);
+    const citing: DocJson = {
+      type: 'doc',
+      content: [
+        {
+          type: 'paragraph',
+          attrs: { textAlign: DEFAULT_ALIGN },
+          content: [{ type: 'citation', attrs: { target: target.id, quote: '正文', before: '', after: '', show: 'both', paren: false } }],
+        },
+      ],
+    };
+
+    const a = v.createArticle({ categoryId: diary }, T0 + 1);
+    expect(v.isBlankDraft(a.id)).toBe(true);
+    v.updateArticle(a.id, { doc: citing }, T0 + 2);
+    expect(v.getMeta(a.id)).toMatchObject({ words: 0, chars: 0, dirty: true });
+    expect(v.isBlankDraft(a.id)).toBe(false);
+    expect(v.discardBlankDrafts([a.id])).toEqual([]);
+    expect(v.isDirty).toBe(true);
+    expect(v.exportJournal(T0 + 3).articles.map((x) => x.id)).toEqual([a.id]);
+
+    // 一建出来就带着引用的也一样
+    const b = v.createArticle({ categoryId: diary, doc: citing }, T0 + 3);
+    expect(v.isBlankDraft(b.id)).toBe(false);
+    expect(v.discardBlankDrafts([b.id])).toEqual([]);
+
+    // 存盘、读回来：引用原样都在（被引的那段话、显示方式）
+    const reloaded = saveAndReload(v, T0 + 4);
+    expect(reloaded.getDoc(a.id)).toEqual(citing);
+    expect(reloaded.getDoc(b.id)).toEqual(citing);
+  });
+
   it('只清得掉真正的空白草稿：改过日期、标签或类别的，进过回收站的，都要留着', () => {
     const { v, diary, essay, school } = seeded();
     save(v, T0);

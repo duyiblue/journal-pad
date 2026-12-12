@@ -115,6 +115,11 @@ const SAMPLES: Record<string, unknown[][]> = {
   'list.count': [[0], [1], [2]],
   'list.trashCount': [[1], [2]],
   'editor.inTrash': [[A], [null]],
+  'cite.styleTitle': [[0], [1], [3]],
+  'cite.entryName': [
+    [A, B],
+    ['', B],
+  ],
   'fonts.allSystem': [[310]],
   'fonts.points': [[12]],
   'fonts.namedPoints': [[A, 12]],

@@ -89,10 +89,13 @@ export const zh = {
     paste: '粘贴',
     pastePlain: '粘贴为纯文本',
     selectAll: '全选',
+    copyCitation: '复制为引用',
+    pasteCitation: '粘贴引用',
     find: '在本文中查找…',
     searchAll: '搜索所有文章…',
     article: '文章',
     newArticle: '新建文章',
+    citeBack: '返回引用处',
     history: '历史版本与修改记录…',
     trash: '移到回收站',
     manage: '管理类别与标签…',
@@ -474,6 +477,7 @@ export const zh = {
 
   toolbar: {
     painter: '格式刷（双击可连续刷，Esc 结束）',
+    cite: '引用',
     outdent: '减少缩进',
     indent: '增加缩进',
     alignLeft: '左对齐',
@@ -559,6 +563,55 @@ export const zh = {
     replaceWith: '替换为',
     replace: '替换',
     replaceAll: '全部替换',
+  },
+
+  /** 引用：正文里指向另一篇文章（或其中一段话）的一处链接。 */
+  cite: {
+    // ---- 一处引用在正文里显示成什么（标点跟着界面语言；标题、日期取的是被引文章现在的） ----
+    /** 标题：加上书名号。 */
+    titled: (title: string) => `《${title}》`,
+    /** 整个放进括号里。 */
+    paren: (inner: string) => `（${inner}）`,
+    /** 标题和日期都显示、不加括号：标题写在行文里，日期跟在后面的括号里。title 已经带着书名号。 */
+    both: (title: string, date: string) => `${title}（${date}）`,
+    /** 标题和日期都显示、整个放进括号里。 */
+    bothParen: (title: string, date: string) => `（${title}，${date}）`,
+    /** 被引的文章找不到了（被永久删除了，或者这处引用是从别的文件里粘贴来的）。 */
+    missing: '引用的文章已不存在',
+
+    // ---- 鼠标停在一处引用上时的提示 ----
+    tipEntry: (name: string, date: string) => `${name} · ${date}`,
+    tipTrashed: '这篇文章在回收站里',
+    tipQuote: (quote: string) => `“${quote}”`,
+    tipFollow: '点击前往原文',
+    tipMissing: '被引用的文章已经被永久删除，或者不在这个文件里。',
+
+    // ---- 工具栏上的引用菜单 ----
+    copySelection: '复制为引用：选中的这段话',
+    copyEntry: '复制为引用：这篇文章',
+    paste: '粘贴引用',
+    /** 现在记着的是哪一处引用。name 见下面的 entryName。 */
+    heldEntry: (name: string) => `已复制：${name}`,
+    heldPassage: (name: string, quote: string) => `已复制：${name}里的“${quote}”`,
+    /** “显示为”那一组选项的小标题。n：光标挨着（或选中）的引用有几处；0 表示没有，选的是以后新插入的引用用什么样子。 */
+    styleTitle: (n: number) => (n === 0 ? '新插入的引用显示为' : n === 1 ? '这处引用显示为' : `选中的 ${n} 处引用显示为`),
+    show: { date: '日期', title: '标题', both: '标题和日期' },
+    parenOption: '放在括号里',
+
+    // ---- 提示条 ----
+    copiedEntry: (name: string) => `已复制引用：${name}。把光标放到要引用的地方，用“粘贴引用”插入。`,
+    copiedPassage: (name: string) => `已复制引用：${name}里选中的这段话。把光标放到要引用的地方，用“粘贴引用”插入。`,
+    nothingToCite: '这篇文章还是空的，没有可以引用的内容。',
+    nothingCopied: '还没有可以粘贴的引用：先打开要引用的文章，选中一段话（什么都不选就是引用整篇），用一次“复制为引用”。',
+    followMissing: '这处引用指向的文章已经不存在了。',
+    passageGone: '这就是被引用的文章，但它后来改动过，当初引用的那段话已经找不到了。',
+
+    // ---- 跳到原文之后的“返回” ----
+    /** 提到一篇文章时怎么称呼它：有标题用标题，没有就用它的日期。 */
+    entryName: (title: string, date: string) => (title ? `《${title}》` : `${date}的那篇`),
+    backTo: (name: string) => `返回${name}`,
+    backHere: '返回刚才的位置',
+    dismissTrail: '不用返回了',
   },
 
   status: {
@@ -759,6 +812,14 @@ export const zh = {
         ],
       },
       {
+        heading: '引用',
+        items: [
+          '在一篇文章里引用另一篇：打开要引用的文章，选中一段话（什么都不选就是引用整篇），点工具栏上的引号，选“复制为引用”；回到正在写的那一篇，把光标放在要引用的地方，选“粘贴引用”。',
+          '引用可以显示成被引文章的**日期**、**标题**，或者两样都要；可以放在括号里，也可以直接写在行文中。把光标挨着一处引用（或者选中几处），在引号菜单里选。被引的文章改了标题或日期，引用会跟着变。',
+          '**点一下引用**就跳到原文，当初引用的那段话会标出来。编辑区上方会出现“返回”，点它回到刚才的地方。',
+        ],
+      },
+      {
         heading: '快捷键',
         keys: [
           ['撤销 / 重做', `[[${mod}Z]] / [[${mac ? '⇧⌘Z' : 'Ctrl+Y'}]]${mac ? ' （也支持 [[Ctrl+Z]] / [[Ctrl+Y]]）' : ''}`],
@@ -766,6 +827,7 @@ export const zh = {
           ['项目符号 / 编号列表', `[[${mod}⇧8]] / [[${mod}⇧7]]，或在行首输入 [[-]]、[[1.]] 加空格`],
           ['列表缩进 / 取消缩进', '[[Tab]] / [[⇧Tab]]'],
           ['复制格式 / 粘贴格式', mac ? '[[⌥⌘C]] / [[⌥⌘V]]' : '[[Ctrl+Alt+C]] / [[Ctrl+Alt+V]]'],
+          ['复制为引用 / 粘贴引用 / 返回引用处', mac ? '[[⇧⌘K]] / [[⌘K]] / [[⌘[]]' : '[[Ctrl+Shift+K]] / [[Ctrl+K]] / [[Ctrl+[]]'],
           ['新建文章', `[[${mod}N]]`],
           ['保存 / 另存为', `[[${mod}S]] / [[${mod}⇧S]]`],
         ],

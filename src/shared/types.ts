@@ -191,6 +191,16 @@ export interface RecentFile {
 
 export type SortKey = 'inherent' | 'created' | 'edited' | 'title';
 
+/** 一处引用在行文里显示什么：被引文章的日期、标题，或者两样都要。 */
+export type CiteShow = 'date' | 'title' | 'both';
+export const CITE_SHOWS: readonly CiteShow[] = ['date', 'title', 'both'];
+
+/** 一处引用的样子：显示什么，要不要整个放进括号里。 */
+export interface CiteStyle {
+  show: CiteShow;
+  paren: boolean;
+}
+
 export interface Prefs {
   /** 正文默认字体（CSS font-family 值）；空字符串表示跟随系统。 */
   defaultFontFamily: string;
@@ -204,6 +214,9 @@ export interface Prefs {
   listWidth: number;
   /** 文章列表里是否显示正文摘要。 */
   showExcerpt: boolean;
+  /** 新插入的引用用什么样子（上一次选的那种）。已经在文章里的引用各自记着自己的样子，不看这里。 */
+  citeShow: CiteShow;
+  citeParen: boolean;
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -215,6 +228,9 @@ export const DEFAULT_PREFS: Prefs = {
   sidebarWidth: 210,
   listWidth: 300,
   showExcerpt: true,
+  // 作者只有自己一个人，所以默认像“（作者，年份）”那样只写日期、放在括号里：（2026年12月5日）
+  citeShow: 'date',
+  citeParen: true,
 };
 
 export interface BootState {

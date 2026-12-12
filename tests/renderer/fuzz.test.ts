@@ -1,5 +1,5 @@
 /**
- * 随机交错测试：把打字、改格式、用格式刷、改标题、切换、新建、删除、还原、撤销、保存……按随机的顺序和间隔混在一起，
+ * 随机交错测试：把打字、改格式、用格式刷、引用（复制、粘贴、点过去、返回）、改标题、切换、新建、删除、还原、撤销、保存……按随机的顺序和间隔混在一起，
  * 线路延迟和写盘耗时（保存要多久才写完）也各不相同，然后检查“无论怎么交错都必须成立”的几条：
  *
  *   每一步之后  界面上的“当前文章”和编辑器显示的是同一篇
@@ -270,7 +270,50 @@ async function run(seed: number, mode: Mode, steps: number): Promise<{ problems:
       } else if (r < 0.89) {
         trace.push('blur');
         void controller.flush();
-      } else if (r < 0.93) {
+      } else if (r < 0.925) {
+        // 引用：把屏幕上这篇（或者其中一段话）复制为引用、粘贴到光标处、换一种显示方式，点正文里的一处引用跳过去，再返回。
+        // 跳转和切换文章走的是同一条路，所以和别的操作搅在一起时，上面那几条照样必须成立。
+        const how = rnd();
+        if (how < 0.28) {
+          if (cur && mayType) {
+            const view = controller.editor.view;
+            const size = view.state.doc.content.size;
+            if (rnd() < 0.5) {
+              const a = Math.floor(rnd() * (size + 1));
+              const b = Math.floor(rnd() * (size + 1));
+              const doc = view.state.doc;
+              view.dispatch(view.state.tr.setSelection(TextSelection.between(doc.resolve(Math.min(a, b)), doc.resolve(Math.max(a, b)))));
+            }
+            trace.push(`cite-copy ${cur}`);
+            actions.copyCitation();
+          }
+        } else if (how < 0.6) {
+          if (cur && controller.editor.isEditable && mayType) {
+            trace.push(`cite-paste -> ${cur}`);
+            actions.pasteCitation();
+          }
+        } else if (how < 0.7) {
+          if (cur && controller.editor.isEditable && mayType) {
+            trace.push(`cite-style -> ${cur}`);
+            controller.editor.commands.selectAll();
+            actions.setCiteStyle(pick([{ show: 'date' }, { show: 'title' }, { show: 'both' }, { paren: true }, { paren: false }] as const));
+          }
+        } else if (how < 0.9) {
+          const cites: { target: string; quote: string | null; before: string; after: string; pos: number }[] = [];
+          controller.editor.state.doc.descendants((node, pos) => {
+            if (node.type.name === 'citation') cites.push({ ...(node.attrs as { target: string; quote: string | null; before: string; after: string }), pos });
+            return true;
+          });
+          if (cur && cites.length) {
+            const { pos, target, quote, before, after } = pick(cites);
+            trace.push(`cite-follow ${cur} -> ${target}`);
+            void actions.followCitation({ target, quote, before, after }, pos + 1);
+          }
+        } else {
+          trace.push('cite-back');
+          void actions.citeBack();
+        }
+      } else if (r < 0.955) {
         // 格式：随手改一处的格式，或者用格式刷（工具栏上的刷子 / “复制格式、粘贴格式”）把一处的格式刷到另一处。
         // 做完把光标放回原处：改格式不挪动位置，之后打的字还是落在原来的地方。
         if (cur && controller.editor.isEditable && mayType) {

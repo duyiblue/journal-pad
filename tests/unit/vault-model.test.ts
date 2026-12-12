@@ -13,7 +13,7 @@
 
 import { expect, it } from 'vitest';
 import { parseJournal, Vault } from '../../src/main/vault';
-import { countText, docToText } from '../../src/shared/text';
+import { countText, DEFAULT_ALIGN, docToText, LEAF_PLACEHOLDER } from '../../src/shared/text';
 import type { DocJson } from '../../src/shared/types';
 import { doc } from './helpers';
 
@@ -55,7 +55,23 @@ const sameArticle = (a: MArticle, b: MArticle): boolean =>
   a.deletedAt === b.deletedAt &&
   JSON.stringify([...a.tags].sort()) === JSON.stringify([...b.tags].sort());
 
-const isEmptyDoc = (json: string): boolean => countText(docToText(JSON.parse(json) as DocJson)).chars === 0;
+/** 正文里什么都没有：没有字，也没有引用这样的行内对象（它不计字数，但它是内容）。 */
+const isEmptyDoc = (json: string): boolean => {
+  const text = docToText(JSON.parse(json) as DocJson);
+  return countText(text).chars === 0 && !text.includes(LEAF_PLACEHOLDER);
+};
+
+/** 只有一处引用、一个字都没有的正文。 */
+const citeOnly = (target: string): DocJson => ({
+  type: 'doc',
+  content: [
+    {
+      type: 'paragraph',
+      attrs: { textAlign: DEFAULT_ALIGN },
+      content: [{ type: 'citation', attrs: { target, quote: null, before: '', after: '', show: 'date', paren: true } }],
+    },
+  ],
+});
 
 function run(seed: number, steps: number): string[] {
   const rnd = mulberry32(seed);
@@ -216,6 +232,7 @@ function run(seed: number, steps: number): string[] {
           const text = pick(texts);
           input.doc = s && rnd() < 0.25 ? (JSON.parse(s.doc) as DocJson) : doc(text.trim() ? `${text}${rnd() < 0.5 ? n++ : ''}` : text);
           if (rnd() < 0.3) input.doc = doc(); // 清空
+          else if (rnd() < 0.12) input.doc = citeOnly(pick(ids)); // 只放一处引用：字数是 0，但不是空白
         }
         if (rnd() < 0.4) input.title = rnd() < 0.3 ? '' : `标题${rnd() < 0.5 ? n++ : ''}`;
         trace.push(`update ${id} ${JSON.stringify(input).slice(0, 80)}`);

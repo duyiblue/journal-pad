@@ -4,13 +4,16 @@ import {
   AlignLeft,
   AlignRight,
   Bold,
+  Check,
   ChevronDown,
   IndentDecrease,
   IndentIncrease,
   Italic,
   List,
   ListOrdered,
+  Minus,
   Paintbrush,
+  Quote,
   Redo2,
   RemoveFormatting,
   Strikethrough,
@@ -18,6 +21,9 @@ import {
   Undo2,
 } from 'lucide-react';
 import { useMemo, useState, useSyncExternalStore } from 'react';
+import { CITE_SHOWS, type CiteStyle } from '../../../shared/types';
+import { citeName, copyCitation, inNativeField, pasteCitation, setCiteStyle } from '../actions';
+import { brief, citeLabel } from '../editor/citation';
 import { controller, type Align, type EditorSnapshot } from '../editor/controller';
 import {
   availableCuratedFonts,
@@ -32,7 +38,7 @@ import {
   sizeLabel,
 } from '../editor/fonts';
 import { useT } from '../i18n';
-import { openDialog, useStore } from '../store';
+import { citeTarget, openDialog, useStore } from '../store';
 import { Popover } from './Popover';
 
 /** 工具栏上的按钮不应该抢走编辑器的焦点和选区。 */
@@ -266,6 +272,116 @@ function SizeMenu({ value, disabled }: { value: EditorSnapshot['fontSize']; disa
   );
 }
 
+/**
+ * 引用菜单：复制为引用、粘贴引用，以及引用显示成什么样。
+ * 光标挨着一处引用（或者选中了几处）时，选的样子马上用在它们身上；不然选的是以后新插入的引用用什么样子。
+ */
+function CiteMenu({ snap, mac }: { snap: EditorSnapshot; mac: boolean }): React.JSX.Element {
+  const t = useT();
+  const m = t.cite;
+  const prefShow = useStore((s) => s.prefs.citeShow);
+  const prefParen = useStore((s) => s.prefs.citeParen);
+  // 引用显示的是别的文章的标题、日期：它们变了，菜单里的示例也要跟着变。
+  useStore((s) => s.articles);
+  /** 打开菜单的那一刻，焦点是不是在标题框、搜索框这样的输入框里：那时正文里的选区看不见，“复制为引用”引的是整篇（和 copyCitation 一样）。 */
+  const [outside, setOutside] = useState(false);
+
+  // 只读的文章里引用改不了：这时选的同样是“以后新插入的引用”的样子。
+  const touched = snap.editable ? snap.cite : null;
+  const show = touched ? touched.show : prefShow;
+  const paren = touched ? touched.paren : prefParen;
+  const held = snap.heldCite;
+  const heldName = held ? citeName(held.target) : '';
+  // 示例里写的是哪篇文章：光标挨着的那处引用引的那篇；没有就用复制着的那篇；再没有就拿屏幕上这一篇打个样。
+  const sample =
+    (touched && citeTarget(touched.target)) || (held && citeTarget(held.target)) || (snap.articleId !== null ? citeTarget(snap.articleId) : null);
+  const example = (style: CiteStyle): string => (sample ? citeLabel(style, sample) : '');
+
+  return (
+    <Popover
+      className="tb-cite"
+      onOpen={() => setOutside(inNativeField())}
+      button={({ toggle }) => (
+        <button
+          className={`tb-btn ${snap.cite ? 'on' : ''}`}
+          title={t.toolbar.cite}
+          disabled={snap.articleId === null}
+          onMouseDown={keepFocus}
+          onClick={toggle}
+          data-testid="tb-cite"
+          aria-pressed={snap.cite !== null}
+        >
+          <Quote size={16} />
+        </button>
+      )}
+    >
+      {(close) => (
+        <div className="menu cite-menu" data-testid="cite-menu">
+          <button
+            className="menu-item"
+            onMouseDown={keepFocus}
+            onClick={() => {
+              copyCitation();
+              close();
+            }}
+            data-testid="cite-copy"
+          >
+            {snap.selChars > 0 && !outside ? m.copySelection : m.copyEntry}
+            <span className="menu-hint">{mac ? '⇧⌘K' : 'Ctrl+Shift+K'}</span>
+          </button>
+          <button
+            className="menu-item"
+            disabled={!snap.editable || held === null}
+            onMouseDown={keepFocus}
+            onClick={() => {
+              pasteCitation();
+              close();
+            }}
+            data-testid="cite-paste"
+          >
+            {m.paste}
+            <span className="menu-hint">{mac ? '⌘K' : 'Ctrl+K'}</span>
+          </button>
+          {held && (
+            <div className="menu-note cite-held" data-testid="cite-held">
+              {held.quote === null ? m.heldEntry(heldName) : m.heldPassage(heldName, brief(held.quote, 24))}
+            </div>
+          )}
+          <div className="menu-sep" />
+          <div className="menu-note cite-style-title" data-testid="cite-style-title">
+            {m.styleTitle(touched?.count ?? 0)}
+          </div>
+          {CITE_SHOWS.map((value) => (
+            <button
+              key={value}
+              className={`menu-item ${show === value ? 'on' : ''}`}
+              role="menuitemradio"
+              aria-checked={show === value}
+              onMouseDown={keepFocus}
+              onClick={() => setCiteStyle({ show: value })}
+              data-testid={`cite-show-${value}`}
+            >
+              {m.show[value]}
+              <span className="menu-hint cite-example">{example({ show: value, paren: paren !== false })}</span>
+            </button>
+          ))}
+          <button
+            className={`menu-item check-item ${paren === true ? 'on' : ''}`}
+            role="menuitemcheckbox"
+            aria-checked={paren === 'mixed' ? 'mixed' : paren}
+            onMouseDown={keepFocus}
+            onClick={() => setCiteStyle({ paren: paren !== true })}
+            data-testid="cite-paren"
+          >
+            <span className="check-box">{paren === true ? <Check size={13} /> : paren === 'mixed' ? <Minus size={13} /> : null}</span>
+            {m.parenOption}
+          </button>
+        </div>
+      )}
+    </Popover>
+  );
+}
+
 const ALIGNS: { value: Align; title: 'alignLeft' | 'alignCenter' | 'alignRight' | 'justify'; icon: React.ReactNode }[] = [
   { value: 'left', title: 'alignLeft', icon: <AlignLeft size={16} /> },
   { value: 'center', title: 'alignCenter', icon: <AlignCenter size={16} /> },
@@ -353,6 +469,8 @@ export function Toolbar(): React.JSX.Element {
       <TbButton title={m.clearFormat} disabled={off} onClick={() => controller.clearFormat()} testId="tb-clear">
         <RemoveFormatting size={16} />
       </TbButton>
+      <span className="tb-sep" />
+      <CiteMenu snap={snap} mac={mac} />
     </div>
   );
 }

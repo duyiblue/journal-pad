@@ -92,6 +92,30 @@ describe('文档 → 纯文本', () => {
     expect(makeExcerpt('  第一行\n\n  第二行   尾巴 ')).toBe('第一行 第二行 尾巴');
     expect(makeExcerpt('字'.repeat(500), 10)).toBe('字'.repeat(10));
   });
+
+  it('引用（行内对象）占一个占位符：和前后的文字在同一行；不计字数，摘要和检索片段里只留一个空当，被引的那段话检索不到', () => {
+    const cite = { type: 'citation', attrs: { target: 'abc', quote: '被引的那段话', before: '前', after: '后', show: 'date', paren: true } };
+    const cited: DocJson = {
+      type: 'doc',
+      content: [{ type: 'paragraph', content: [{ type: 'text', text: '见' }, cite, { type: 'text', text: '那一篇里的关键词' }] }],
+    };
+    const obj = String.fromCharCode(0xfffc);
+    const text = docToText(cited);
+    expect(docToLines(cited)).toEqual([`见${obj}那一篇里的关键词`]);
+    expect(countText(text)).toMatchObject({ words: 9, chars: 9 });
+    expect(makeExcerpt(text)).toBe('见 那一篇里的关键词');
+    // 只有一处引用的正文不是空的
+    expect(isDocEmpty({ type: 'doc', content: [{ type: 'paragraph', content: [cite] }] })).toBe(false);
+
+    const v = Vault.createEmpty(0);
+    const cat = v.addCategory('日记', 0).id;
+    const a = v.createArticle({ categoryId: cat, doc: cited }, 1);
+    expect(v.getMeta(a.id)).toMatchObject({ words: 9, chars: 9, excerpt: '见 那一篇里的关键词' });
+    const hit = searchVault(v, { query: '关键词', options: {} }).hits[0]!;
+    expect(hit.snippet!.text).toBe('见 那一篇里的关键词');
+    expect(hit.snippet!.text.slice(hit.snippet!.range[0], hit.snippet!.range[1])).toBe('关键词');
+    expect(searchVault(v, { query: '被引的那段话', options: {} }).hits).toEqual([]);
+  });
 });
 
 describe('段落的对齐方式', () => {

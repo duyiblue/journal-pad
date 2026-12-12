@@ -3,7 +3,7 @@
  * 英文界面那一遍（tour-en-*）是 README 和 docs/images/ 里的图，中文界面那一遍（tour-*）是 docs/zh-CN/images/ 里的图。
  */
 import { expect, test } from '@playwright/test';
-import { addTag, answerPrompt, createFile, doc, launch, save, writeArticle, type Running } from './helpers';
+import { addTag, answerPrompt, createFile, doc, launch, save, spot, writeArticle, type Running } from './helpers';
 
 /** 把光标移到正文末尾的按键（macOS 上 End 键只滚动、不移动光标）。 */
 const DOC_END = process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End';
@@ -12,6 +12,51 @@ let r: Running;
 test.afterEach(async () => {
   await r?.cleanup();
 });
+
+/**
+ * 引用：在 citing 这篇的末尾另起一段，引用 cited 那篇里的 passage 这段话，显示成“标题和日期”；
+ * 截两张图——引号菜单开着的样子（name-5-citation），和点了引用、跳到原文之后的样子（name-6-cited）。
+ */
+async function citationShots(name: string, cited: string, passage: string, citing: string, sentence: string, label: string): Promise<void> {
+  const { page } = r;
+  const row = (title: string) => page.getByTestId('article-row').filter({ hasText: title });
+  await row(cited).click();
+  await expect(page.getByTestId('title-input')).toHaveValue(cited);
+  // 选中要引的那段话：在它开头点一下，再按着 Shift 一个字一个字选过去（这段话可能折成两行，不好用鼠标拖）
+  const at = await spot(r, passage);
+  await page.mouse.click(at.left - 1.5, at.y);
+  for (let i = 0; i < passage.length; i++) await page.keyboard.press('Shift+ArrowRight');
+  await page.getByTestId('tb-cite').click();
+  await page.getByTestId('cite-copy').click();
+  // “已复制引用…”的提示条：看到了就关掉，别留在后面的截图里
+  await page.locator('.toast .icon-btn').click();
+  await expect(page.locator('.toast')).toHaveCount(0);
+
+  await row(citing).click();
+  await expect(page.getByTestId('title-input')).toHaveValue(citing);
+  await doc(r).click();
+  await page.keyboard.press(DOC_END);
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter'); // 在空的列表项上再按一次回车：退出列表，另起一段
+  await page.keyboard.type(sentence);
+  await page.getByTestId('tb-cite').click();
+  await page.getByTestId('cite-paste').click();
+  await page.getByTestId('tb-cite').click();
+  await page.getByTestId('cite-show-both').click();
+  await expect(doc(r).locator('.jp-cite')).toHaveText([label]);
+  // 等刚才这几下改动交给了后台、状态栏写上“有未保存的修改”再截图：截下来的是稳定之后的样子
+  await expect(page.getByTestId('save-state')).toHaveClass(/dirty/);
+  await page.mouse.move(700, 640);
+  await r.shot(`${name}-5-citation`);
+  await page.keyboard.press('Escape');
+
+  await doc(r).locator('.jp-cite').click();
+  await expect(page.getByTestId('title-input')).toHaveValue(cited);
+  await expect(doc(r).locator('.jp-cited')).toHaveText(passage);
+  await expect(page.getByTestId('cite-back')).toBeVisible();
+  await page.mouse.move(700, 640);
+  await r.shot(`${name}-6-cited`);
+}
 
 test('界面巡览', async () => {
   r = await launch();
@@ -89,6 +134,10 @@ test('界面巡览', async () => {
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.waitForTimeout(150);
   await r.shot('tour-4-dark');
+  await page.emulateMedia({ colorScheme: 'light' });
+
+  // 引用
+  await citationShots('tour', '周末去了海边', '听了一下午的海浪', '冬夜读书', '下雪天这样安静，让我想起在海边的那个下午', '（《周末去了海边》，2026年12月5日）');
 });
 
 test('界面巡览（英文界面）', async () => {
@@ -169,4 +218,15 @@ test('界面巡览（英文界面）', async () => {
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.waitForTimeout(150);
   await r.shot('tour-en-4-dark');
+  await page.emulateMedia({ colorScheme: 'light' });
+
+  // 引用
+  await citationShots(
+    'tour-en',
+    'A Weekend by the Sea',
+    'listening to the waves all afternoon',
+    'Reading on a Winter Night',
+    'The quiet of a snowy day reminds me of that afternoon by the sea ',
+    '(“A Weekend by the Sea”, Dec 5, 2026)',
+  );
 });

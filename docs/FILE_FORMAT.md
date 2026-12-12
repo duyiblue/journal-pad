@@ -180,6 +180,7 @@ Nodes:
 | `listItem` | List item; its children are blocks (lists can nest) | |
 | `hardBreak` | Line break within a paragraph | |
 | `text` | Text; the content is in the `text` field, the formatting in the `marks` array | |
+| `citation` | A citation: an inline link to another entry of the same file, or to a passage in it (see below). It has no content of its own; like text, it can carry `marks` | `target`, `quote`, `before`, `after`, `show`, `paren` |
 
 Marks:
 
@@ -203,6 +204,38 @@ Example:
 ```
 
 When node types such as tables and images are added later, the payload version will be bumped if older versions of the app can’t handle them safely; an older app that meets a higher version refuses to open the file and asks for an upgrade, rather than risk rewriting it.
+
+### 4.1 Citations
+
+A `citation` node says which entry is cited and how the citation is displayed; it stores no display text.
+
+| Attribute | Type | Meaning |
+| --- | --- | --- |
+| `target` | string | The `id` of the cited entry |
+| `quote` | string or `null` | The cited passage as plain text (at most 1000 UTF-16 code units; a longer selection is cut to its beginning). `null`: the whole entry is cited |
+| `before` | string | Up to 24 code units of the text immediately before the passage when it was cited; `""` when there is none or the whole entry is cited |
+| `after` | string | The same, immediately after the passage |
+| `show` | string | What is displayed: `"date"` (the cited entry’s date), `"title"`, or `"both"` |
+| `paren` | boolean | Whether the displayed text is wrapped in parentheses |
+
+```json
+{ "type": "citation", "attrs": { "target": "Jq3kV0pXw2aB", "quote": "listening to the waves all afternoon",
+  "before": "he sea for a long time, ", "after": " and thinking about noth", "show": "both", "paren": false } }
+```
+
+- **The displayed text is derived, not stored.** It is built from the cited entry’s current `title` and `inherent` date whenever it is shown
+  (for example `“A Weekend by the Sea” (Dec 5, 2026)`; punctuation and date format follow the interface language), so it follows later changes to either.
+  An entry without a title is shown by its date whatever `show` says. If no entry with that `id` exists in the file (it was permanently deleted,
+  or the citation was pasted in from another file), the citation is shown as “cited entry no longer exists”. Readers must treat an unknown `show` value as `"date"`.
+- **Nothing is written into the cited entry.** A passage is found again by its text: `quote`, `before` and `after` are taken from the cited entry’s plain text
+  as defined for the word count and search (one line per text block joined with `\n`, a `hardBreak` is `\n`, any other inline node is U+FFFC),
+  with leading and trailing white space left out of `quote`. To locate the passage, search that plain text for `quote`; among several occurrences,
+  take the one whose surrounding text agrees best with `before` / `after`. If the passage has since been changed, it is simply not found: the citation then leads to the entry as a whole.
+- **In plain text a citation is one U+FFFC**: it counts for no words or characters, can’t be found by search, and leaves a gap in the excerpt.
+  It is content all the same: an entry containing nothing but a citation is not empty.
+- **Compatibility.** Citations were added without bumping the payload version. A version of the app that doesn’t know the node opens an entry containing one read-only
+  (“contains content this version doesn’t recognize”), and the stored content stays as it is unless the user explicitly chooses to edit it anyway, in which case the citations in that entry are dropped;
+  every other entry is unaffected.
 
 ---
 

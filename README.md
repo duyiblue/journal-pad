@@ -13,6 +13,7 @@ The Chinese name 日本 is taken from 日记本 (“diary”), the English name 
 - **Write like in Word**: fonts, font sizes, bold, italic, underline, strikethrough, bulleted and numbered lists, alignment, a format painter; word count; undo / redo covers every change, formatting included, and each entry keeps its own complete undo history.
 - **Organized by entries**: each entry has a title, **exactly one category** and any number of **tags**. You create the categories and tags yourself.
 - **Three kinds of time**: when an entry was created, every time it was modified (recorded automatically), and an **entry date** you can change yourself, meaning “which day this entry is about”. When catching up on a diary for past days, just set the entry date to that day. The list is sorted by entry date by default.
+- **Citations**: cite another entry, or one passage in it, from the entry you’re writing. A citation shows the cited entry’s date or title, in parentheses or in the running text; click it to jump to the source, and jump back again.
 - **Search**: exact matching across the titles and text of all entries; find and replace within an entry; filter by category, tag and entry date, with filters that combine.
 - **Manual saving**: like Word, nothing is written to the file until you press ⌘S / Ctrl+S. Close without saving and the file stays as it was when last saved; you are asked before closing.
 - **No lost work**: after a crash, a power cut or a force-quit, reopening the file offers to recover what you hadn’t saved. Every save keeps the previous version, which you can view and restore at any time. Saving is atomic and won’t corrupt the file.
@@ -116,6 +117,27 @@ The brush in the toolbar copies the look of one piece of text onto another. Put 
 - **From the keyboard**: Format › Copy Formatting and Paste Formatting (⌥⌘C / ⌥⌘V, or Ctrl+Alt+C / Ctrl+Alt+V) work on the same copied format: copy once, paste as many times as you like.
 - Each stroke of the brush is one step of Undo.
 
+### Citations
+
+An entry can cite another entry, or one passage in it, much as a paper cites its sources. Everything in the file is written by you, so a citation doesn’t name an author: it shows the cited entry’s **date**, its **title**, or both.
+
+To make one:
+
+1. Open the entry you want to cite. Select the passage you mean, or select nothing to cite the entry as a whole.
+2. Click the quotation mark at the right end of the toolbar and choose **Copy as Citation** (⇧⌘K / Ctrl+Shift+K).
+3. Go to the entry you’re writing, put the cursor where the citation belongs, and choose **Paste Citation** from the same menu (⌘K / Ctrl+K). The same citation can be pasted as often as you like, in any entry.
+
+![A citation in the text, and the menu for making one and choosing how it looks](docs/images/citation.png)
+
+- **How it looks.** The same menu decides what a citation shows (Date, Title, or Title and date) and whether it stands in parentheses or directly in the running text: `(Dec 5, 2026)`, `“A Weekend by the Sea”`, `“A Weekend by the Sea” (Dec 5, 2026)` and so on. With the cursor next to a citation, or with several selected, the choice changes those; otherwise it sets how new citations will look. The last choice is remembered.
+- **It stays up to date.** A citation always shows the cited entry’s current title and entry date: rename that entry or change its date, and every citation of it follows. An entry without a title is shown by its date. If the cited entry is deleted permanently, its citations say that it no longer exists.
+- **Click a citation to go to the source.** The cited entry opens, with the cited passage marked and scrolled into view. A **Back** strip appears above the text (also ⌘[ / Ctrl+[, or Entry › Back to Citation): it takes you back to the entry you came from, with the cursor right after the citation. After a chain of jumps, each Back goes one step back.
+- **The cited entry isn’t touched.** Citing doesn’t change it in any way, and it may even be in the Trash. The passage is found again by its wording, so if you later rewrite that sentence, the citation still leads to the entry but can no longer point at the sentence.
+- **A citation behaves like a character in the text**: it takes the font and size around it, and can be made bold, copied, deleted and undone. The words it shows belong to the other entry, so they aren’t counted in the word count and can’t be found by search.
+- **Copying text that contains a citation** copies the words the citation shows, nothing more: the cited passage is never put on the clipboard, so it can’t travel unseen into another application. Pasted back in the same window, the citation is complete again; pasted in another window, or after the app was restarted, it refers to the entry as a whole.
+
+![After clicking a citation: the cited passage is marked, and Back leads to where you came from](docs/images/cited.png)
+
 ### Keyboard shortcuts
 
 | Action | macOS | Windows / Linux |
@@ -126,6 +148,7 @@ The brush in the toolbar copies the look of one piece of text onto another. Put 
 | Bulleted / Numbered list | ⇧⌘8 / ⇧⌘7 | Ctrl+Shift+8 / Ctrl+Shift+7 |
 | Indent / Outdent in a list | Tab / ⇧Tab | Same |
 | Copy / Paste formatting | ⌥⌘C / ⌥⌘V | Ctrl+Alt+C / Ctrl+Alt+V |
+| Copy as citation / Paste citation / Back to citation | ⇧⌘K / ⌘K / ⌘[ | Ctrl+Shift+K / Ctrl+K / Ctrl+[ |
 | New entry | ⌘N | Ctrl+N |
 | Find in entry / Search all entries | ⌘F / ⇧⌘F | Ctrl+F / Ctrl+Shift+F |
 | New file / Open file / Close file | ⇧⌘N / ⌘O / ⌘W | Ctrl+Shift+N / Ctrl+O / Ctrl+W |
@@ -200,6 +223,7 @@ To change the code, start with [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - Text color, heading styles, headers and footers, pagination, printing.
 - Bulk import from Word documents; export to Word / PDF (for now you can copy and paste from Word directly, and common formatting is kept; you can also export plain text with `tools/decrypt.py`).
 - Editing the same file on several computers at the same time.
+- A list of the entries that cite a given entry; picking the entry to cite from within the entry you’re writing (for now you copy the citation from the cited entry).
 
 ## License
 

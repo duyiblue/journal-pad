@@ -17,6 +17,7 @@ import {
   type Tag,
 } from '../../shared/types';
 import type { Nav, TimeSel } from './derive';
+import type { CiteTarget } from './editor/citation';
 
 export type DialogState =
   | { kind: 'password-open'; path: string }
@@ -43,6 +44,15 @@ export type PromptText = keyof Messages['ask'];
 
 /** 正在做的、做完之前谁也不能动的事（屏幕中间显示的那句话见 i18n 的 busy）。 */
 export type BusyKind = keyof Messages['busy'];
+
+/** 顺着一处引用跳走之前所在的地方：哪篇文章，正文里的哪个位置（那处引用后面）。 */
+export interface CiteLeap {
+  articleId: string;
+  pos: number;
+}
+
+/** “返回”最多记这么多步。 */
+const TRAIL_LIMIT = 50;
 
 export interface Toast {
   id: number;
@@ -89,6 +99,11 @@ export interface AppState {
    */
   findSeed: { query: string | null; options: SearchOptions; index?: number; nonce: number } | null;
   lastCategoryId: string | null;
+  /**
+   * 顺着引用一路跳过来的路：每跳一次记下出发的地方，最近的在最后；“返回”回到最后这一处，并把它从这里拿掉。
+   * 只是这一次打开文件期间的浏览记录，不存进文件。
+   */
+  citeTrail: CiteLeap[];
   saving: boolean;
   /**
    * 正在做一件“做完之前谁也不能动”的事（目前只有“放弃未保存的修改”）。
@@ -119,6 +134,7 @@ const emptySession = {
   findOpen: false,
   findSeed: null,
   lastCategoryId: null,
+  citeTrail: [] as CiteLeap[],
   saving: false,
   busy: null,
   savedFlashAt: 0,
@@ -186,6 +202,8 @@ export function replaceSessionData(session: SessionState): void {
     nav,
     tagFilter: s.tagFilter.filter((t) => tagIds.has(t)),
     search: null,
+    // 记下的位置是按替换之前的正文数的，不作数了。
+    citeTrail: [],
     dialog: pruneDialog(s.dialog, articles, session.categories),
   });
 }
@@ -203,6 +221,10 @@ export function applyChange(change: Change): void {
     for (const a of change.articles ?? []) articles.set(a.id, a);
     for (const id of change.removedIds ?? []) articles.delete(id);
     patch.articles = articles;
+    // 已经不存在的文章回不去了。
+    if (s.citeTrail.some((leap) => !articles.has(leap.articleId))) {
+      patch.citeTrail = s.citeTrail.filter((leap) => articles.has(leap.articleId));
+    }
   }
   if (change.categories) {
     patch.categories = change.categories;
@@ -219,6 +241,17 @@ export function applyChange(change: Change): void {
   const dialog = pruneDialog(s.dialog, patch.articles ?? s.articles, patch.categories ?? s.categories);
   if (dialog !== s.dialog) patch.dialog = dialog;
   setState(patch);
+}
+
+/** 顺着引用跳走了：记下出发的地方。 */
+export function pushCiteLeap(leap: CiteLeap): void {
+  setState((s) => ({ citeTrail: [...s.citeTrail, leap].slice(-TRAIL_LIMIT) }));
+}
+
+/** 被引的文章现在的样子（引用显示它的标题、日期）；已经不存在就是 null。 */
+export function citeTarget(id: string): CiteTarget | null {
+  const meta = getState().articles.get(id);
+  return meta ? { title: meta.title, inherent: meta.inherent, trashed: meta.deletedAt !== null } : null;
 }
 
 let toastSeq = 0;

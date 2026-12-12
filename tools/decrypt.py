@@ -106,17 +106,43 @@ def parse_payload(payload: bytes) -> dict:
     return index
 
 
-INLINE = {"text", "hardBreak"}
+INLINE = {"text", "hardBreak", "citation"}
+
+# 被引的那段话里，别的行内对象（比如另一处引用）留下的占位符
+OBJECT_PLACEHOLDER = chr(0xFFFC)
 
 
-def doc_to_text(node: dict) -> str:
-    """文档 JSON → 纯文本（每个段落一行）。"""
+def cite_text(attrs: dict, articles: dict) -> str:
+    """一处引用（citation，指向另一篇文章或其中一段话）在导出的纯文本里写成什么。"""
+    target_id = attrs.get("target")
+    target = articles.get(target_id) if isinstance(target_id, str) else None
+    if target is None:
+        return "〔引用：已不存在的文章〕"
+    name = f'《{target["title"]}》' if target["title"] else "无标题"
+    out = f'〔引用：{name}，{target["inherent"][:10]}'
+    quote = attrs.get("quote")
+    if isinstance(quote, str) and quote:
+        flat = " ".join(quote.replace(OBJECT_PLACEHOLDER, " ").split())
+        out += f'：“{flat[:60]}{"…" if len(flat) > 60 else ""}”'
+    return out + "〕"
+
+
+def doc_to_text(node: dict, articles: dict = None) -> str:
+    """文档 JSON → 纯文本（每个段落一行）。articles：id → 文章，用来写出各处引用指的是哪一篇。"""
     lines = []
+    known = articles or {}
+
+    def inline(c):
+        if c["type"] == "text":
+            return c.get("text", "")
+        if c["type"] == "citation":
+            return cite_text(c.get("attrs") or {}, known)
+        return "\n"
 
     def walk(n):
         children = n.get("content") or []
         if n["type"] != "doc" and all(c["type"] in INLINE for c in children):
-            lines.append("".join(c.get("text", "") if c["type"] == "text" else "\n" for c in children))
+            lines.append("".join(inline(c) for c in children))
             return
         for c in children:
             walk(c)
@@ -169,6 +195,7 @@ def main() -> int:
                 f.write(text)
     else:
         os.makedirs(args.text, exist_ok=True)
+        by_id = {a["id"]: a for a in articles}
         for i, a in enumerate(articles):
             name = f'{a["inherent"][:10]}_{i:05d}_{safe_name(a["title"])}.txt'
             head = [
@@ -180,7 +207,7 @@ def main() -> int:
                 "",
             ]
             with open(os.path.join(args.text, name), "w", encoding="utf-8") as f:
-                f.write("\n".join(head) + doc_to_text(a["doc"]) + "\n")
+                f.write("\n".join(head) + doc_to_text(a["doc"], by_id) + "\n")
         print(f"已导出 {len(articles)} 篇到 {args.text}", file=sys.stderr)
     return 0
 

@@ -149,6 +149,56 @@ export async function writeArticle(r: Running, title: string, body: string, firs
 
 export const doc = (r: Running) => r.page.locator('.page-body .jp-doc');
 
+/** 正文里某段文字在屏幕上的位置：头、尾（各往里收一点，落点才稳）和这一行的半高处。 */
+export async function spot(run: Running, needle: string): Promise<{ left: number; right: number; mid: number; y: number }> {
+  const box = await doc(run).evaluate((el, text) => {
+    for (const p of el.querySelectorAll('p')) {
+      const at = (p.textContent ?? '').indexOf(text);
+      if (at < 0) continue;
+      // 一段里格式不同的文字分在几个文本节点里：按“第几个字符”找到头尾各在哪个节点。
+      const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      let seen = 0;
+      let started = false;
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const length = node.textContent?.length ?? 0;
+        if (!started && at < seen + length) {
+          range.setStart(node, at - seen);
+          started = true;
+        }
+        if (started && at + text.length <= seen + length) {
+          range.setEnd(node, at + text.length - seen);
+          const rects = [...range.getClientRects()].filter((rect) => rect.width > 0);
+          const first = rects[0]!;
+          const last = rects[rects.length - 1]!;
+          return { left: first.left, right: last.right, top: first.top, bottom: first.bottom };
+        }
+        seen += length;
+      }
+    }
+    return null;
+  }, needle);
+  if (!box) throw new Error(`正文里没有“${needle}”`);
+  return { left: box.left + 1.5, right: box.right - 1.5, mid: (box.left + box.right) / 2, y: (box.top + box.bottom) / 2 };
+}
+
+/** 用鼠标从正文里一段文字的头拖到尾（选中它）。 */
+export async function dragOver(run: Running, needle: string): Promise<void> {
+  const { page } = run;
+  const at = await spot(run, needle);
+  await page.mouse.move(at.left, at.y);
+  await page.mouse.down();
+  await page.mouse.move(at.mid, at.y, { steps: 4 });
+  await page.mouse.move(at.right, at.y, { steps: 4 });
+  await page.mouse.up();
+}
+
+/** 用鼠标在正文里的一段文字中间点一下。 */
+export async function clickOn(run: Running, needle: string): Promise<void> {
+  const at = await spot(run, needle);
+  await run.page.mouse.click(at.mid, at.y);
+}
+
 export async function save(r: Running): Promise<void> {
   await r.page.keyboard.press(`${MOD}+s`);
   await expect(r.page.getByTestId('save-state')).not.toHaveClass(/dirty/);

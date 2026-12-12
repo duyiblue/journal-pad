@@ -1,7 +1,7 @@
 /**
  * 编辑器的文档模型（schema）与行为。
  *
- * 节点：段落、项目符号列表、编号列表、列表项、硬换行、文本。
+ * 节点：段落、项目符号列表、编号列表、列表项、硬换行、文本、引用（指向另一篇文章的行内节点，见 citation.ts）。
  * 标记：加粗、斜体、下划线、删除线、textStyle（字体、字号）。段落可设对齐方式。
  * 以后要支持表格、图片时，在这里加扩展即可，旧文件不受影响。
  * 新加的格式要不要跟着格式刷走，见 painter.ts（标记自动跟着走；段落上的属性要在那里写明）。
@@ -17,6 +17,7 @@ import { Mapping } from '@tiptap/pm/transform';
 import StarterKit from '@tiptap/starter-kit';
 import { t } from '../../../shared/i18n';
 import { ALIGNS, DEFAULT_ALIGN, isAlign, type Align } from '../../../shared/text';
+import { Citation, type CiteHost } from './citation';
 import { findPlugin } from './find';
 import { painterPlugin, type PainterHost } from './painter';
 
@@ -325,9 +326,10 @@ function Painter(host: PainterHost): Extension {
 }
 
 /**
+ * cite：引用要显示被引文章的标题、日期，由这里提供；点一处引用之后怎么办（follow）只有正文编辑器才给。
  * painter：正文编辑器把格式刷接在这里。只用来显示内容的编辑器（历史版本的预览）不传：文档模型完全一样，只是没有刷子。
  */
-export function createExtensions(painter?: PainterHost): Extensions {
+export function createExtensions(cite: CiteHost, painter?: PainterHost): Extensions {
   return [
     StarterKit.configure({
       blockquote: false,
@@ -351,6 +353,7 @@ export function createExtensions(painter?: PainterHost): Extensions {
     }),
     // 占位提示每次重画时现取，跟着界面语言变（换语言时见 EditorController.relabel）。
     Placeholder.configure({ placeholder: () => t().editor.placeholder, showOnlyWhenEditable: true }),
+    Citation(cite),
     ExtraKeys,
     Find,
     ...(painter ? [Painter(painter)] : []),

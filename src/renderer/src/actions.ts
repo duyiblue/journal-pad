@@ -3,23 +3,27 @@
 import type { Command } from '../../shared/api';
 import { getLang, setLang, t, type Lang, type Messages } from '../../shared/i18n';
 import type { SearchOptions } from '../../shared/search';
-import { stampDay, stampMonth, stampYear, toLocalStamp } from '../../shared/time';
-import type { ArticlePatch, DocJson, OpenResult, Prefs, SaveResult, SessionState } from '../../shared/types';
+import { formatStampDate, stampDay, stampMonth, stampYear, toLocalStamp } from '../../shared/time';
+import type { ArticlePatch, CiteStyle, DocJson, OpenResult, Prefs, SaveResult, SessionState } from '../../shared/types';
 import { api, bridge, errorCode, errorMessage, reportError } from './api';
 import { matchesFilter, sortArticles, type Nav, type TimeSel } from './derive';
+import { refreshCitations, type CiteSource } from './editor/citation';
 import { controller, type ToggleCommand } from './editor/controller';
 import { fieldUndo } from './fieldHistory';
 import { applyDocumentLang } from './i18n';
 import {
   applyChange,
+  citeTarget,
   clearSession,
   closeDialog,
   getState,
   loadSession,
   openDialog,
+  pushCiteLeap,
   replaceSessionData,
   setState,
   toast,
+  useStore,
 } from './store';
 
 export const ZOOM_STEPS = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300];
@@ -67,6 +71,11 @@ export async function bootApp(): Promise<void> {
       if (getState().currentId === controller.articleId) setState({ titleDraft: title });
     },
   );
+  controller.connectCitations(citeTarget, (cite, after) => void followCitation(cite, after));
+  // 引用显示的是别的文章的标题和日期：那些文章有了变化（改标题、改日期、进出回收站、被永久删除），页面上的引用跟着重画。
+  useStore.subscribe((s, prev) => {
+    if (s.articles !== prev.articles) refreshCitations();
+  });
 
   bridge.on('command', (cmd) => void runCommand(cmd));
   bridge.on('request-open', (path) => askOpen(path));
@@ -494,7 +503,7 @@ async function discardIfBlankDraft(id: string): Promise<void> {
  * 屏幕上仍然完整地显示原来那篇，敲的字（标题也好、正文也好）都算它的。
  * 所以任何时候都有：store.currentId === controller.articleId。
  */
-export async function selectArticle(id: string | null, opts: { focus?: 'title' | 'body' } = {}): Promise<void> {
+export async function selectArticle(id: string | null, opts: { focus?: 'title' | 'body'; viaCitation?: boolean } = {}): Promise<void> {
   if (id !== null && !getState().articles.has(id)) return;
   // 正在“放弃未保存的修改”：此刻主进程里的内容马上就要作废，不能拿来显示（做完之后会重新选中）。
   if (getState().busy !== null) return;
@@ -511,6 +520,8 @@ export async function selectArticle(id: string | null, opts: { focus?: 'title' |
         findSeed: null,
         // 某一篇文章的“历史版本”对话框不该留在另一篇文章上面。
         dialog: st.dialog?.kind === 'history' && st.dialog.articleId !== id ? null : st.dialog,
+        // 自己走回了“返回”要去的那篇文章：已经回来了，这一步不用再留着。（顺着引用跳、按“返回”时由它们自己记。）
+        citeTrail: !opts.viaCitation && st.citeTrail.at(-1)?.articleId === id ? st.citeTrail.slice(0, -1) : st.citeTrail,
       });
     });
   } catch (err) {
@@ -663,6 +674,112 @@ export async function newArticle(): Promise<void> {
       }
     },
   });
+}
+
+// ---------------------------------------------------------------------------
+// 引用
+// ---------------------------------------------------------------------------
+
+/** 提示里怎么称呼一篇文章：有标题用标题，没有就说是哪一天的那篇。 */
+export function citeName(id: string, title?: string): string {
+  const meta = getState().articles.get(id);
+  return t().cite.entryName(title ?? meta?.title ?? '', meta ? formatStampDate(meta.inherent, false) : '');
+}
+
+/**
+ * 复制为引用：记下屏幕上这篇文章——正文里选中了一段话，引的就是这段话；没有选中，引的是整篇文章。
+ * 之后把光标放到要引用它的地方（通常在另一篇文章里），用“粘贴引用”插入。只读的文章也可以引。
+ */
+export function copyCitation(): void {
+  const id = getState().currentId;
+  if (id === null || controller.articleId !== id) return;
+  const m = t().cite;
+  // 焦点在标题框、搜索框里时，正文里的选区在屏幕上是看不见的：不按它来，引整篇文章。
+  const result = controller.copyCitation(inNativeField());
+  if (result === 'empty') toast(m.nothingToCite);
+  else if (result !== 'none') {
+    const name = citeName(id, controller.title);
+    toast(result === 'passage' ? m.copiedPassage(name) : m.copiedEntry(name), 'info', 7000);
+  }
+}
+
+/** 粘贴引用：把复制的那一处插到光标所在的地方，显示成上次选的那种样子。 */
+export function pasteCitation(): void {
+  const s = getState();
+  if (s.currentId === null || controller.articleId !== s.currentId) return;
+  // 还没复制过就粘贴：什么都不会发生，说一声怎么用。（只读的文章本来就改不了，不用说。）
+  // 复制之后被引的那篇文章没了的话，复制的引用也跟着作废（见 EditorController.forget），这里同样是“没有可粘贴的”。
+  if (controller.pasteCitation({ show: s.prefs.citeShow, paren: s.prefs.citeParen }) === 'nothing') toast(t().cite.nothingCopied, 'info', 8000);
+}
+
+/**
+ * 选了一种显示方式：光标挨着（或选中）的引用马上换过去，同时记成偏好——以后新插入的引用也用这一种。
+ */
+export function setCiteStyle(patch: Partial<CiteStyle>): void {
+  controller.setCiteStyle(patch);
+  const { citeShow, citeParen } = getState().prefs;
+  const prefs: Partial<Prefs> = {};
+  if (patch.show !== undefined && patch.show !== citeShow) prefs.citeShow = patch.show;
+  if (patch.paren !== undefined && patch.paren !== citeParen) prefs.citeParen = patch.paren;
+  if (Object.keys(prefs).length > 0) updatePrefs(prefs);
+}
+
+/** 要去的这篇文章不在列表现在显示的范围里（别的类别、回收站，或者被筛选、检索挡掉了）：换到看得见它的那个视图。 */
+function revealInList(id: string): void {
+  const s = getState();
+  const meta = s.articles.get(id);
+  if (!meta) return;
+  const listed = currentFilterMatches(id) && (!s.query || (s.search?.hits.some((h) => h.id === id) ?? false));
+  if (listed) return;
+  setState({ nav: meta.deletedAt !== null ? { kind: 'trash' } : { kind: 'all' }, query: '', search: null, tagFilter: [], timeSel: null });
+}
+
+/** 顺着引用（或者“返回”）走到一篇文章。返回 false 表示没走到：被后来的操作取代了，或者没打开成。 */
+async function arriveAt(id: string): Promise<boolean> {
+  await selectArticle(id, { viaCitation: true });
+  if (getState().currentId !== id || controller.articleId !== id) return false;
+  revealInList(id);
+  return true;
+}
+
+/** 现在能不能顺着引用走（和菜单命令一样：有对话框开着、正在恢复、正在放弃修改时都不动）。 */
+function canTravel(): boolean {
+  const s = getState();
+  return s.phase === 'workspace' && !s.recovery && s.busy === null && !s.dialog;
+}
+
+/**
+ * 用户点了正文里的一处引用：跳到被引的文章，把被引的那段话标出来。
+ * after 是这处引用后面紧挨着的位置：记下来，“返回”时光标放回这里。
+ */
+export async function followCitation(cite: CiteSource, after: number): Promise<void> {
+  const from = getState().currentId;
+  if (!canTravel() || from === null || controller.articleId !== from) return;
+  if (!getState().articles.has(cite.target)) {
+    toast(t().cite.followMissing);
+    return;
+  }
+  if (!(await arriveAt(cite.target))) return;
+  pushCiteLeap({ articleId: from, pos: after });
+  if (!controller.showPassage(cite)) toast(t().cite.passageGone, 'info', 7000);
+}
+
+/** 返回：回到最近一次顺着引用跳走之前的地方。 */
+export async function citeBack(): Promise<void> {
+  const trail = getState().citeTrail;
+  const leap = trail.at(-1);
+  if (!canTravel() || !leap) return;
+  // 先把这一步拿掉：连按两次“返回”就是往回走两步。
+  setState({ citeTrail: trail.slice(0, -1) });
+  if (!(await arriveAt(leap.articleId))) return;
+  controller.revealAt(leap.pos);
+  // 回来是为了接着写：把输入焦点也放回正文（按的是“返回”按钮的话，焦点原本在按钮上）。
+  requestFocus('body');
+}
+
+/** 不用返回了：把记下的来路清掉（“返回”那一条随之消失）。 */
+export function dismissCiteTrail(): void {
+  setState({ citeTrail: [] });
 }
 
 // ---------------------------------------------------------------------------
@@ -1065,7 +1182,8 @@ export const searchFocus: { listeners: Set<() => void> } = { listeners: new Set(
 // 菜单命令
 // ---------------------------------------------------------------------------
 
-function inNativeField(): boolean {
+/** 输入焦点是不是在普通的输入框里（标题、搜索框、类别下拉……），而不在正文里。 */
+export function inNativeField(): boolean {
   const el = document.activeElement;
   return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement;
 }
@@ -1140,6 +1258,15 @@ export async function runCommand(cmd: Command): Promise<void> {
       break;
     case 'clearFormat':
       if (s.currentId && !inNativeField()) controller.clearFormat();
+      break;
+    case 'copyCitation':
+      if (s.currentId) copyCitation();
+      break;
+    case 'pasteCitation':
+      if (s.currentId && !inNativeField()) pasteCitation();
+      break;
+    case 'citeBack':
+      await citeBack();
       break;
     case 'zoomIn':
       zoomBy(1);

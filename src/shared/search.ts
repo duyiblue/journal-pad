@@ -4,6 +4,8 @@
  * 这样“搜索结果里的第 N 处”和“编辑器里的第 N 处”永远是同一处。
  */
 
+import { LEAF_PLACEHOLDER } from './text';
+
 export interface SearchOptions {
   /** 区分大小写（默认不区分）。 */
   caseSensitive?: boolean;
@@ -99,7 +101,8 @@ export function makeSnippet(text: string, range: Range, before = 18, after = 42)
   const suffix = to < lineEnd ? '…' : '';
   const body = text.slice(from, to);
   const leadingTrim = prefix ? 0 : Math.min(body.length - body.trimStart().length, start - from);
-  const visible = body.slice(leadingTrim);
+  // 行内对象（引用）的占位符画不出来：换成一个空格（一个字符换一个字符，匹配的位置不变）。
+  const visible = body.slice(leadingTrim).replaceAll(LEAF_PLACEHOLDER, ' ');
   const offset = prefix.length + (start - from - leadingTrim);
   return {
     text: prefix + visible + suffix,

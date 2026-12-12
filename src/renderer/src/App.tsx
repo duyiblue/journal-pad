@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { t as tr } from '../../shared/i18n';
-import { bootApp, newArticle, openFind, saveFile, saveFileAs, searchFocus } from './actions';
+import { bootApp, newArticle, openFind, runCommand, saveFile, saveFileAs, searchFocus } from './actions';
 import { reportError } from './api';
 import { DialogHost } from './components/Dialogs';
 import { LanguagePicker } from './components/LanguagePicker';
@@ -63,6 +63,13 @@ function onKeyDown(e: KeyboardEvent): void {
   } else if (main && key === 'n' && !e.shiftKey) {
     claim(e);
     void newArticle();
+  } else if (main && key === 'k') {
+    // ⇧⌘K 复制为引用，⌘K 粘贴引用
+    claim(e);
+    void runCommand(e.shiftKey ? 'copyCitation' : 'pasteCitation');
+  } else if (main && key === '[' && !e.shiftKey) {
+    claim(e);
+    void runCommand('citeBack');
   }
 }
 

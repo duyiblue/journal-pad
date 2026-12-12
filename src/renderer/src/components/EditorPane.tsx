@@ -1,7 +1,7 @@
-import { FilePenLine, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { ArrowLeft, FilePenLine, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { formatInstant } from '../../../shared/time';
-import { changeTitle, focusRequest, newArticle, purgeArticle, restoreArticle } from '../actions';
+import { changeTitle, citeBack, citeName, dismissCiteTrail, focusRequest, newArticle, purgeArticle, restoreArticle } from '../actions';
 import { controller } from '../editor/controller';
 import { SYSTEM_FONT_STACK } from '../editor/fonts';
 import { resetFieldHistory } from '../fieldHistory';
@@ -12,6 +12,32 @@ import { FindBar } from './FindBar';
 import { MetaBar } from './MetaBar';
 import { StatusBar } from './StatusBar';
 import { Toolbar } from './Toolbar';
+
+/**
+ * 顺着一处引用跳走之后，编辑区上方的“返回”：回到跳走之前的那篇文章、那个位置。
+ * 一路跳了好几次的话，每按一次往回走一步。
+ */
+function CiteTrail(): React.JSX.Element | null {
+  const t = useT();
+  const leap = useStore((s) => s.citeTrail.at(-1) ?? null);
+  const here = useStore((s) => s.currentId);
+  const mac = useStore((s) => s.platform === 'darwin');
+  // 要回去的那篇文章改了标题、日期时，这里写的名字跟着变。
+  useStore((s) => (leap ? s.articles.get(leap.articleId) : undefined));
+  if (!leap) return null;
+  const label = leap.articleId === here ? t.cite.backHere : t.cite.backTo(citeName(leap.articleId));
+  return (
+    <div className="cite-trail" data-testid="cite-trail">
+      <button className="cite-back" onClick={() => void citeBack()} title={t.common.shortcut(label, mac ? '⌘[' : 'Ctrl+[')} data-testid="cite-back">
+        <ArrowLeft size={14} />
+        <span>{label}</span>
+      </button>
+      <button className="icon-btn subtle" onClick={dismissCiteTrail} title={t.cite.dismissTrail} aria-label={t.cite.dismissTrail} data-testid="cite-dismiss">
+        <X size={14} />
+      </button>
+    </div>
+  );
+}
 
 export function EditorPane(): React.JSX.Element {
   const t = useT();
@@ -76,6 +102,7 @@ export function EditorPane(): React.JSX.Element {
   return (
     <section className="editor-pane" data-testid="editor-pane">
       <Toolbar />
+      <CiteTrail />
       <div className="editor-area">
         {open && findOpen && <FindBar />}
         {meta === null ? (
