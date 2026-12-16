@@ -467,13 +467,22 @@ function ManageRow(props: {
   onRename: (name: string) => Promise<string | null>;
   onDelete: () => void;
   onMove: (dir: -1 | 1) => void;
+  /** 有几行正在改名（见 ManageDialog）。 */
+  setRenaming: React.Dispatch<React.SetStateAction<number>>;
 }): React.JSX.Element {
   const t = useT();
+  const { setRenaming } = props;
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(props.name);
   const [error, setError] = useState('');
   /** 按了 Esc 放弃：随后输入框消失时触发的“失焦”不能再把改了一半的名字交上去。 */
   const cancelled = useRef(false);
+
+  useEffect(() => {
+    if (!editing) return;
+    setRenaming((n) => n + 1);
+    return () => setRenaming((n) => n - 1);
+  }, [editing, setRenaming]);
 
   const commit = async (): Promise<void> => {
     if (cancelled.current) return;
@@ -569,9 +578,11 @@ function ManageDialog({ tab }: { tab: 'categories' | 'tags' }): React.JSX.Elemen
 
   const isCat = tab === 'categories';
   const list = isCat ? categories : tags;
+  /** 有几行正在改名。这时点外面只是结束改名，对话框不关：没改成的话（比如重名），原因就写在那一行里。 */
+  const [renaming, setRenaming] = useState(0);
 
   return (
-    <Modal title={t.manage.title} width={480} testId="dlg-manage" onClose={closeDialog}>
+    <Modal title={t.manage.title} width={480} testId="dlg-manage" onClose={closeDialog} closeOnOutsideClick={renaming === 0}>
       <div className="tabs">
         <button className={isCat ? 'active' : ''} onClick={() => openDialog({ kind: 'manage', tab: 'categories' })}>
           {t.manage.categoriesTab(categories.length)}
@@ -595,6 +606,7 @@ function ManageDialog({ tab }: { tab: 'categories' | 'tags' }): React.JSX.Elemen
               onRename={(name) => (isCat ? renameCategory(item.id, name) : renameTag(item.id, name))}
               onDelete={() => void (isCat ? deleteCategory(item.id) : deleteTag(item.id))}
               onMove={(dir) => void moveInList(isCat ? 'category' : 'tag', item.id, dir)}
+              setRenaming={setRenaming}
             />
           ))}
         </ul>
@@ -791,6 +803,7 @@ function HistoryDialog({ articleId }: { articleId: string }): React.JSX.Element 
       width={860}
       testId="dlg-history"
       onClose={closeDialog}
+      closeOnOutsideClick
       footer={
         <>
           <span className="hint">{t.history.hint}</span>
@@ -924,6 +937,7 @@ function DefaultsDialog(): React.JSX.Element {
       title={t.defaults.title}
       testId="dlg-defaults"
       onClose={closeDialog}
+      closeOnOutsideClick
       footer={
         <button className="btn primary" onClick={closeDialog}>
           {t.common.done}
@@ -984,7 +998,7 @@ function AboutDialog(): React.JSX.Element {
   }, [articles]);
 
   return (
-    <Modal title={t.menu.about} width={500} testId="dlg-about" onClose={closeDialog}>
+    <Modal title={t.menu.about} width={500} testId="dlg-about" onClose={closeDialog} closeOnOutsideClick>
       <p>
         <Rich text={t.about.heading(version)} />
       </p>
@@ -1035,7 +1049,7 @@ function HelpDialog(): React.JSX.Element {
   const mac = platform === 'darwin';
   const sections = t.help.sections({ mod: mac ? '⌘' : 'Ctrl+', mac, backups: BACKUPS_PATH[platform], ext: FILE_EXTENSION });
   return (
-    <Modal title={t.help.title} width={620} testId="dlg-help" onClose={closeDialog}>
+    <Modal title={t.help.title} width={620} testId="dlg-help" onClose={closeDialog} closeOnOutsideClick>
       <div className="help">
         {sections.map((section) => (
           <Fragment key={section.heading}>

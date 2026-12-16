@@ -73,6 +73,47 @@ test('点状态栏上的字数：看明细；选中了文字时两列并排；�
   await expect(page.getByTestId('save-state')).not.toHaveClass(/dirty/);
 });
 
+test('点对话框外面也关掉，点的那一下不会落到后面的页面上；只有按下和松开都在外面才算', async () => {
+  r = await launch();
+  await createFile(r);
+  const { page } = r;
+  await writeArticle(r, '甲', '甲的正文');
+  for (let i = 0; i < 2; i++) await page.keyboard.press('Shift+ArrowLeft'); // 选中“正文”
+  const count = page.getByTestId('word-count');
+  const dialog = page.getByTestId('dlg-stats');
+  const middle = async (target: Locator): Promise<[number, number]> => {
+    const box = (await target.boundingBox())!;
+    return [box.x + box.width / 2, box.y + box.height / 2];
+  };
+  // 窗口左下角的“回收站”：对话框盖不到它。点穿了的话，列表会换成回收站
+  const outside = await middle(page.getByTestId('nav-trash'));
+
+  // 双击状态栏上的字数：第一下打开对话框，第二下已经落在它外面，不能又把它关掉
+  await page.mouse.dblclick(...(await middle(count)));
+  await expect(dialog).toBeVisible();
+  const inside = await middle(dialog.locator('h2'));
+  await page.mouse.click(...inside);
+  await expect(dialog).toBeVisible();
+  for (const [from, to] of [
+    [inside, outside],
+    [outside, inside],
+  ] as const) {
+    await page.mouse.move(...from);
+    await page.mouse.down();
+    await page.mouse.move(...to);
+    await page.mouse.up();
+    await expect(dialog).toBeVisible();
+  }
+
+  await page.mouse.click(...outside);
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByTestId('list-foot')).toHaveText('1 篇 · 共 4 字');
+  // 光标和选区都还在原处，可以接着写
+  await expect(count).toHaveText('已选 2 / 4 字');
+  await page.keyboard.type('文章');
+  await expect(doc(r)).toHaveText('甲的文章');
+});
+
 test('列表：底部的总字数跟着筛选和搜索变，每个月有小计；可以按字数排序', async () => {
   r = await launch();
   await createFile(r);

@@ -7,6 +7,7 @@ import { expect, test } from '@playwright/test';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import {
+  answerPrompt,
   clickMenu,
   clickWindowClose,
   createFile,
@@ -36,6 +37,8 @@ test.afterEach(async () => {
 const row = (run: Running, title: string | RegExp) => run.page.getByTestId('article-row').filter({ hasText: title });
 /** 焦点现在是不是在对话框里面。 */
 const focusInModal = (run: Running): Promise<boolean> => run.page.evaluate(() => !!document.activeElement?.closest('.modal'));
+/** 点对话框外面：侧边栏最左边，哪个对话框都盖不到。 */
+const clickOutside = (run: Running): Promise<void> => run.page.mouse.click(10, 300);
 /** 输入法组词 / 选词期间，浏览器内核发出来的按键事件就是这个样子。 */
 const imeKey = (run: Running, testId: string, key: string): Promise<void> =>
   run.page.evaluate(
@@ -117,6 +120,76 @@ test('对话框开着时：键盘输入不会落到后面的文章里，Tab 只�
   await expect(page.getByTestId('dlg-manage')).toHaveCount(0);
   await expect(doc(r)).toBeFocused();
   await expect(doc(r)).toHaveText('正文，接着写');
+});
+
+test('点对话框外面：关了不会丢什么的就关掉；填好了才提交的、要做决定的不动，填到一半的字还在', async () => {
+  const { page } = r;
+  await writeArticle(r, '甲', '正文');
+
+  for (const [id, open] of [
+    ['dlg-help', () => sendCommand(r, 'help')],
+    ['dlg-about', () => sendCommand(r, 'about')],
+    ['dlg-history', () => page.getByTestId('open-history').click()],
+    ['dlg-manage', () => page.getByTestId('nav-manage').click()],
+    [
+      'dlg-defaults',
+      async () => {
+        await page.getByTestId('tb-font').click();
+        await page.getByTestId('font-menu').getByRole('button').last().click();
+      },
+    ],
+  ] as const) {
+    await open();
+    await expect(page.getByTestId(id), id).toBeVisible();
+    await clickOutside(r);
+    await expect(page.getByTestId(id), id).toHaveCount(0);
+  }
+
+  for (const [id, open] of [
+    ['dlg-change-pw', () => sendCommand(r, 'changePassword')],
+    ['dlg-time-range', () => page.getByTitle('自定义时间范围').click()],
+    [
+      'dlg-delete-category',
+      async () => {
+        await page.getByTestId('nav-manage').click();
+        await page.getByTestId('dlg-manage').getByTitle('删除').first().click();
+      },
+    ],
+  ] as const) {
+    await open();
+    await expect(page.getByTestId(id), id).toBeVisible();
+    await clickOutside(r);
+    await expect(page.getByTestId(id), id).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId(id), id).toHaveCount(0);
+  }
+  await page.getByTestId('add-category').click();
+  await page.getByTestId('prompt-input').fill('填到一半');
+  await clickOutside(r);
+  await expect(page.getByTestId('prompt-input')).toHaveValue('填到一半');
+});
+
+test('管理类别：正在改名时点对话框外面，只是结束改名；没改成的话，看得到原因', async () => {
+  const { page } = r;
+  for (const name of ['日记', '随感']) {
+    await page.getByTestId('add-category').click();
+    await answerPrompt(r, name);
+  }
+  await page.getByTestId('nav-manage').click();
+  const dialog = page.getByTestId('dlg-manage');
+  const input = dialog.locator('.manage-edit input');
+
+  await dialog.getByTitle('重命名').first().click();
+  await input.fill('随感'); // 重名
+  await clickOutside(r);
+  await expect(dialog.locator('.manage-edit .form-error')).toBeVisible();
+  await input.fill('日志');
+  await clickOutside(r);
+  await expect(dialog.locator('.manage-name')).toHaveText(['日志', '随感']);
+  // 没有在改名了：再点一下就关掉
+  await clickOutside(r);
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByTestId('nav-category-日志')).toBeVisible();
 });
 
 test('历史版本对话框开着时，方向键切换不了后面的文章；“恢复”只会恢复这一篇', async () => {

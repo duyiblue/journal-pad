@@ -339,7 +339,7 @@ export function StatsDialog({ dialog }: { dialog: StatsState }): React.JSX.Eleme
   const t = useT();
   // 宽度放得下 54 列的日历（从周日开始的闰年，例如 2012 年），外加旁边的滚动条。
   return (
-    <Modal title={t.stats.title} width={784} testId="dlg-stats" onClose={closeDialog}>
+    <Modal title={t.stats.title} width={784} testId="dlg-stats" onClose={closeDialog} closeOnOutsideClick>
       <div className="tabs">
         {(['entry', 'file'] as const).map((tab) => (
           <button key={tab} className={tab === dialog.tab ? 'active' : ''} onClick={() => openDialog({ ...dialog, tab })} data-testid={`stats-tab-${tab}`}>

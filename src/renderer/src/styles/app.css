@@ -530,6 +530,12 @@ mark {
   padding: 24px;
   background: rgba(20, 18, 12, 0.38);
 }
+/* 点了就关掉对话框的那一片，垫在对话框下面（见 Modal.tsx）。 */
+.modal-outside {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+}
 .modal {
   max-width: 100%;
   max-height: 100%;

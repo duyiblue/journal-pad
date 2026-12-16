@@ -182,6 +182,9 @@ These were all learned the hard way; please keep them when changing the interfac
 
 - **Dialogs are truly modal.** While any dialog is open, the whole interface behind it is `inert` (it can’t be clicked, tabbed into or typed into);
   `Modal` moves focus into the dialog and traps Tab inside it, and when the last dialog closes, focus goes back to where it was.
+  Clicking outside a dialog closes it if closing loses nothing (`closeOnOutsideClick` in `Modal`): the dialogs that merely show things (word count, version history, About, the user guide)
+  and those whose changes take effect at once (default font and size, managing categories and tags). While a category or tag is being renamed, the click only finishes the rename,
+  because the reason a name was refused is shown in its row. Dialogs that are filled in and then submitted, or that ask for a decision, stay: a stray click must not throw away what was typed.
   While there is content to recover, the recovery dialog stays up, and no other dialog or menu command can push it aside.
 - **Check the target before acting.** Whenever a dialog or menu command “does something to a particular entry” (restoring a version, deleting…),
   check at execution time that the entry on screen is exactly that one (`restoreVersion` is an example); never assume the user touched nothing after the dialog opened.
@@ -439,9 +442,9 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   It also checks that at the default window size the toolbar still fits on one row.
   It also steps through every zoom level in a narrow and in a default-sized window: the page never needs sideways scrolling, its margins give way before the text column does,
   and everything in the row under the title, the date in particular, stays inside its own frame.
-  `stats.e2e.ts` goes through the word count: the details from the status bar (with a selection, which survives the dialog), the totals in the entry list and how they follow filters and search,
+  `stats.e2e.ts` goes through the word count: the details from the status bar (with a selection, which survives the dialog), closing it with a click outside, the totals in the entry list and how they follow filters and search,
   sorting by word count, the differences in the version history, and the page for the whole file with both ways of looking at a year.
-  `guards.e2e.ts` specifically verifies that “what mustn’t happen really doesn’t”: the page behind a dialog can’t be reached, read-only entries can’t be changed, undo doesn’t leak elsewhere, keys during IME candidate selection aren’t stolen, sync failures are never reported as saved, the page can’t be used until a discard has finished, and so on.
+  `guards.e2e.ts` specifically verifies that “what mustn’t happen really doesn’t”: the page behind a dialog can’t be reached, a click outside a dialog doesn’t lose what was typed in it, read-only entries can’t be changed, undo doesn’t leak elsewhere, keys during IME candidate selection aren’t stolen, sync failures are never reported as saved, the page can’t be used until a discard has finished, and so on.
   `launch()` assumes by default that this “computer” has already chosen Chinese (it writes a `config.json` containing only `language` beforehand), and the other tests are written against the Chinese interface;
   `launch({ language: null })` is a first launch with no language chosen yet, which `language.e2e.ts` uses to test the language picker.
   Test mode (`JOURNAL_PAD_TEST=1`) does only two things: it lowers the KDF strength for new files to speed things up, and makes native dialogs take “the user’s choice” from a pre-filled queue. The application data folder is pointed to a temporary location with `JOURNAL_PAD_USER_DATA` (this environment variable can also be used normally, for example to keep the data elsewhere).

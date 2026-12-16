@@ -17,6 +17,11 @@ export function Modal(props: {
   children: ReactNode;
   footer?: ReactNode;
   onClose?: () => void;
+  /**
+   * 点对话框外面也关掉。给关了不会丢什么的对话框用：只看不填的，或者改了立即生效的。
+   * 填好了才提交、要用户做决定的不用：不能因为点歪了一下，就丢掉填到一半的内容。
+   */
+  closeOnOutsideClick?: boolean;
   width?: number;
   testId?: string;
 }): React.JSX.Element {
@@ -80,6 +85,9 @@ export function Modal(props: {
 
   return (
     <div className="modal-overlay" onKeyDown={onTab}>
+      {/* 外面这一片单独是一个元素：按下和松开都在它上面，浏览器才算点了它。在对话框里按住、拖到外面才松开的（或者反过来）不算。
+          双击状态栏上的字数时，第一下打开对话框，第二下就落在这里：连击的后几下也不算。 */}
+      {props.closeOnOutsideClick && <div className="modal-outside" onClick={(e) => e.detail < 2 && onClose?.()} />}
       <div
         className="modal"
         ref={boxRef}
