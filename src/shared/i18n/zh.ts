@@ -11,6 +11,8 @@ import { APP_NAME, APP_NAME_EN } from '../brand';
 import type { HelpParams, HelpSection, NameKind, NamedSize } from './types';
 
 const KIND: Record<NameKind, string> = { category: '类别', tag: '标签' };
+/** “1,234 字” */
+const words = (n: number): string => `${n.toLocaleString()} 字`;
 
 export const zh = {
   language: {
@@ -46,6 +48,7 @@ export const zh = {
     colon: (label: string, detail: string) => `${label}：${detail}`,
     /** 按钮提示里带上快捷键：“加粗（⌘B）” */
     shortcut: (label: string, keys: string) => `${label}（${keys}）`,
+    words,
   },
 
   time: {
@@ -55,6 +58,8 @@ export const zh = {
     yearMonth: (y: number, m: number) => `${y}年${m}月`,
     year: (y: number) => `${y}年`,
     month: (m: number) => `${m}月`,
+    /** 地方小的时候用的写法（图上的刻度）。 */
+    monthShort: (m: number) => `${m}月`,
     range: (from: string, to: string) => `${from} 至 ${to}`,
     since: (from: string) => `${from} 之后`,
     until: (to: string) => `${to} 之前`,
@@ -97,6 +102,7 @@ export const zh = {
     newArticle: '新建文章',
     citeBack: '返回引用处',
     history: '历史版本与修改记录…',
+    stats: '字数统计…',
     trash: '移到回收站',
     manage: '管理类别与标签…',
     format: '格式',
@@ -436,7 +442,7 @@ export const zh = {
     dirtyDot: '有未保存的修改',
     /** 正文里命中了几处；capped：数到上限就不数了，显示成“999+ 处”。 */
     hits: (n: number, capped: boolean) => `${n}${capped ? '+' : ''} 处`,
-    sort: { inherent: '按固有时间', created: '按创建时间', edited: '按修改时间', title: '按标题' },
+    sort: { inherent: '按固有时间', created: '按创建时间', edited: '按修改时间', title: '按标题', words: '按字数' },
     searchPlaceholder: '搜索所有文章（精确匹配）',
     /** 搜索框窄到放不下上面那一句时用的（中栏最窄时也放得下）。 */
     searchPlaceholderShort: '搜索所有文章',
@@ -447,6 +453,8 @@ export const zh = {
     sortBy: '排序方式',
     newestFirst: '当前：从新到旧（点击切换）',
     oldestFirst: '当前：从旧到新（点击切换）',
+    mostFirst: '当前：从多到少（点击切换）',
+    fewestFirst: '当前：从少到多（点击切换）',
     emptyTrash: '清空回收站',
     newArticle: '新建文章',
     categoryChip: (name: string) => `类别：${name}`,
@@ -460,6 +468,9 @@ export const zh = {
     noneMatch: '没有符合条件的文章。',
     count: (n: number) => `${n} 篇`,
     trashCount: (n: number) => `回收站：${n} 篇`,
+    /** 列表底部：列出来的这些文章一共多少字。 */
+    total: (n: number) => `共 ${words(n)}`,
+    totalTitle: '查看这些文章的字数统计',
   },
 
   editor: {
@@ -621,9 +632,9 @@ export const zh = {
     dirty: (key: string) => `有未保存的修改 · ${key} 保存`,
     saved: '已保存',
     savedAt: (time: string) => `已保存于 ${time}`,
-    wordsTitle: '中文按字、英文按词统计',
+    wordsTitle: '中文按字、英文按词统计。点击查看明细',
     words: (total: number, selected: number) =>
-      `${selected > 0 ? `已选 ${selected.toLocaleString()} / ` : ''}${total.toLocaleString()} 字`,
+      `${selected > 0 ? `已选 ${selected.toLocaleString()} / ` : ''}${words(total)}`,
     charsTitle: '不计空白的字符数',
     chars: (total: number, selected: number) =>
       `${selected > 0 ? `${selected.toLocaleString()} / ` : ''}${total.toLocaleString()} 字符`,
@@ -734,12 +745,65 @@ export const zh = {
     created: (time: string) => `创建于 ${time}`,
     loading: '正在读取…',
     neverSaved: '这篇文章还没有保存过。',
-    versionSub: (words: number) => `${words} 字 · 可恢复`,
+    /** 某一版的字数；delta 是比前一版多了（少了）几个字，没有前一版、或者一样多时不写。 */
+    words: (n: number, delta: number | null) =>
+      `${words(n)}${delta ? `（${delta > 0 ? '+' : '−'}${Math.abs(delta).toLocaleString()}）` : ''}`,
+    restorable: '可恢复',
     thinnedSub: '有修改记录，内容已精简',
     modifiedAt: (time: string) => `修改于 ${time}`,
     thinnedNote: '这次修改只保留了时间记录，当时的内容已被自动精简。',
     currentNote: '这是磁盘上已保存的版本。想回到它，可以撤销，或使用“文件 › 放弃未保存的修改”。',
     pickNote: '选择左侧的一个版本查看内容。',
+  },
+
+  /** “字数统计”对话框。 */
+  stats: {
+    title: '字数统计',
+    entryTab: '这篇文章',
+    fileTab: '整个文件',
+
+    // ---- 这篇文章 ----
+    whole: '全文',
+    selection: '选中',
+    words: '字数',
+    /** 字数由哪几样组成。 */
+    parts: { han: '汉字', punct: '标点和符号', latin: '英文单词', numbers: '数字', other: '其他文字' },
+    wordsNoPunct: '字数（不计标点）',
+    chars: '字符数（不计空白）',
+    charsWithSpaces: '字符数（计空白）',
+    paragraphs: '段落',
+    sentences: '句子',
+    entryHint: '每个汉字、每个中文标点算 1 字，每个英文单词、每个数字也算 1 字。标题不算在内。',
+
+    // ---- 整个文件 ----
+    scope: { all: '全部文章', list: '当前列表' },
+    entries: '篇数',
+    total: '总字数',
+    average: '平均每篇',
+    days: '有文章的天数',
+    previousYear: '前一年',
+    nextYear: '后一年',
+    /** 一年的图按什么看。 */
+    basis: { date: '按固有时间', writing: '按实际动笔' },
+    basisTitle: {
+      date: '每天的文章一共有多少字',
+      writing: '每天实际写了多少字：一篇文章当天写的减去删的',
+    },
+    /** 某一天（某个月、某一年）的数，接在日期后面。 */
+    dateSummary: (entries: number, n: number) => `${entries} 篇，${words(n)}`,
+    writingSummary: (added: number, removed: number) =>
+      `写了 ${words(added)}${removed > 0 ? `，删了 ${words(removed)}` : ''}`,
+    nothing: '没有',
+    nothingWritten: '还没有写过字。',
+    less: '少',
+    more: '多',
+    dateHint: '把鼠标移到某一天上，看那天写了多少。',
+    writingHint: '从历史版本推算：一篇文章当天结束时比之前多出来的字，算那天写的。粘贴进来的也算。',
+    categories: '各类别',
+    tags: '各标签',
+    noTags: '这些文章都没有标签。',
+    longest: '最长的文章',
+    empty: '还没有文章。',
   },
 
   timeRange: {
@@ -770,8 +834,7 @@ export const zh = {
     lastSaved: '上次保存',
     saveCount: (n: number) => `（第 ${n} 次）`,
     articles: '文章',
-    stats: (total: number, words: number, trash: number) =>
-      `${total} 篇，共 ${words.toLocaleString()} 字${trash ? `；回收站 ${trash} 篇` : ''}`,
+    stats: (total: number, n: number, trash: number) => `${total} 篇，共 ${words(n)}${trash ? `；回收站 ${trash} 篇` : ''}`,
     showInFolder: '在文件夹中显示',
     openBackups: '打开自动备份文件夹',
     backupsHint:
@@ -802,6 +865,14 @@ export const zh = {
           `左上方的搜索框在**所有文章**的标题和正文里做精确匹配（[[${mod}⇧F]]）。`,
           `[[${mod}F]] 在**当前文章**内查找、替换。`,
           '左侧栏可按类别、标签、固有时间筛选，条件可以叠加。',
+        ],
+      },
+      {
+        heading: '字数统计',
+        items: [
+          '点状态栏上的字数，看这篇文章的明细：汉字、标点、英文单词、数字各有多少，有几段、几句。选中了一段文字时，选中的部分单独列出来。',
+          '“整个文件”那一页是所有文章的统计：每个月、每一天、各类别、各标签写了多少，哪几篇最长。一年里的每一天可以按固有时间看，也可以按实际动笔的日子看。',
+          '文章列表底部是列出来的这些文章的总字数，跟着筛选和搜索变；点它，看的就是这些文章的统计。',
         ],
       },
       {

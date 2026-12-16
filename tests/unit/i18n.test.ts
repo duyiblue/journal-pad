@@ -85,6 +85,8 @@ const SAMPLES: Record<string, unknown[][]> = {
   'time.yearMonth': [[2026, 12]],
   'time.year': [[2026]],
   'time.month': [[1], [12]],
+  'time.monthShort': [[1], [12]],
+  'common.words': [[0], [1], [12345]],
   'errors.passwordTooShort': [[6]],
   'errors.nameInvalid': [['category'], ['tag']],
   'errors.nameEmpty': [['category'], ['tag']],
@@ -114,6 +116,7 @@ const SAMPLES: Record<string, unknown[][]> = {
   ],
   'list.count': [[0], [1], [2]],
   'list.trashCount': [[1], [2]],
+  'list.total': [[1], [12345]],
   'editor.inTrash': [[A], [null]],
   'cite.styleTitle': [[0], [1], [3]],
   'cite.entryName': [
@@ -149,7 +152,20 @@ const SAMPLES: Record<string, unknown[][]> = {
   'manage.hint': [['category'], ['tag']],
   'manage.count': [[0], [1], [5]],
   'deleteCategory.explain': [[1], [6]],
-  'history.versionSub': [[1], [1234]],
+  'history.words': [
+    [1, null],
+    [1234, 0],
+    [1234, 56],
+    [1234, -56],
+  ],
+  'stats.dateSummary': [
+    [1, 1],
+    [3, 1234],
+  ],
+  'stats.writingSummary': [
+    [1, 0],
+    [1234, 56],
+  ],
   'about.saveCount': [[1], [12]],
   'about.stats': [
     [1, 1, 0],

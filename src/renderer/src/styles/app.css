@@ -806,6 +806,290 @@ mark {
   user-select: text;
 }
 
+/* ---- 字数统计 ------------------------------------------------------------ */
+
+/*
+ * 图只用一种颜色：条和柱子看长短，日历上的格子看深浅。
+ * 格子的四档从底色往强调色混，浅色、深色两套主题里都是越多离底色越远，最浅的一档也看得清。
+ */
+.stats-bar i {
+  display: block;
+  height: 6px;
+  border-radius: 0 3px 3px 0;
+  background: var(--accent);
+}
+
+/* 表格：名称、条、一两列数。数一定完整；名称太长用省略号；剩下的地方都给条。 */
+.stats-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.stats-table tr {
+  height: 24px;
+}
+.stats-table th,
+.stats-table td {
+  padding: 0;
+  font-weight: 400;
+  text-align: right;
+  white-space: nowrap;
+}
+.stats-table td:not(.stats-bar),
+.stats-table thead th {
+  padding-left: 24px;
+}
+.stats-table thead th {
+  color: var(--text-2);
+  font-size: 12px;
+}
+.stats-table th:first-child {
+  padding-left: 0;
+  text-align: left;
+}
+.stats-table tbody th {
+  max-width: 130px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.stats-table .stats-bar {
+  width: 100%;
+  padding-left: 14px;
+}
+
+.stats-entry {
+  margin: 4px 0 12px;
+}
+.stats-entry tbody th {
+  max-width: none;
+}
+.stats-entry td:not(.stats-bar),
+.stats-entry thead th {
+  min-width: 100px;
+}
+.stats-entry tbody tr {
+  height: 30px;
+  border-top: 1px solid var(--border);
+}
+.stats-entry tbody tr:first-child > * {
+  font-weight: 600;
+}
+.stats-entry .stats-part {
+  height: 24px;
+  border-top: none;
+  color: var(--text-2);
+}
+.stats-entry .stats-part th {
+  padding-left: 18px;
+}
+
+.stats-choice {
+  display: inline-flex;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.stats-choice button {
+  height: 24px;
+  padding: 0 10px;
+  border: none;
+  background: none;
+  color: var(--text-2);
+  font-size: 12px;
+}
+.stats-choice button + button {
+  border-left: 1px solid var(--border-strong);
+}
+.stats-choice button:hover {
+  background: var(--bg-hover);
+}
+.stats-choice button.on {
+  background: var(--accent-weak);
+  color: var(--accent);
+}
+
+.stats-totals {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+  margin: 10px 0 14px;
+}
+.stats-totals dt {
+  color: var(--text-2);
+  font-size: 12px;
+}
+.stats-totals dd {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.stats-year-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.stats-year-head .hint {
+  margin-left: 10px;
+}
+
+/* 一年的图：柱子和日历共用同一组列（一列一个星期），所以每根柱子正对着它那个月。 */
+.stats-year {
+  --cell: 11px;
+  --gap: 2px;
+  --side: 28px;
+}
+.stats-tick {
+  font-size: 10px;
+  line-height: var(--cell);
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.stats-months {
+  display: grid;
+  grid-auto-columns: var(--cell);
+  column-gap: var(--gap);
+  margin-left: var(--side);
+}
+.stats-month {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  height: 104px;
+}
+.stats-month-words {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.stats-month i {
+  width: 24px;
+  border-radius: 4px 4px 0 0;
+  background: var(--accent);
+}
+.stats-month:hover i {
+  background: var(--accent-hover);
+}
+.stats-month .stats-tick {
+  width: 100%;
+  padding-top: 3px;
+  border-top: 1px solid var(--border);
+  text-align: center;
+}
+.stats-calendar {
+  display: flex;
+  margin-top: 5px;
+}
+.stats-weekdays {
+  flex: none;
+  width: var(--side);
+  display: grid;
+  grid-template-rows: repeat(7, var(--cell));
+  row-gap: var(--gap);
+}
+.stats-days {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(7, var(--cell));
+  grid-auto-columns: var(--cell);
+  gap: var(--gap);
+}
+.stats-days i,
+.stats-scale i {
+  border-radius: 2px;
+  background: var(--bg-hover);
+}
+.stats-year [data-level='1'] {
+  background: color-mix(in oklab, var(--accent) 45%, var(--bg-elev));
+}
+.stats-year [data-level='2'] {
+  background: color-mix(in oklab, var(--accent) 63%, var(--bg-elev));
+}
+.stats-year [data-level='3'] {
+  background: color-mix(in oklab, var(--accent) 82%, var(--bg-elev));
+}
+.stats-year [data-level='4'] {
+  background: var(--accent);
+}
+.stats-days i:hover {
+  outline: 1.5px solid var(--text-2);
+}
+/* 给两行字留着地方：说明长的时候占两行，换成某一天的数时不会让下面的东西跳一下。 */
+.stats-foot {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  min-height: 40px;
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-2);
+}
+.stats-scale {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--text-3);
+  font-size: 11px;
+}
+.stats-scale i {
+  width: 11px;
+  height: 11px;
+}
+
+.stats-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 28px;
+}
+.stats-columns h3 {
+  margin: 4px 0;
+  color: var(--text);
+}
+.stats-columns section + h3 {
+  margin-top: 16px;
+}
+.stats-longest button {
+  display: flex;
+  gap: 14px;
+  /* 悬停时的底色左右各多出一点，字和上面的表格对齐 */
+  width: calc(100% + 12px);
+  margin: 0 -6px;
+  padding: 2px 6px;
+  border: none;
+  border-radius: 5px;
+  background: none;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+.stats-longest button:hover {
+  background: var(--bg-hover);
+}
+.stats-longest button > span {
+  flex: none;
+  color: var(--text-2);
+}
+.stats-longest button > span:last-child {
+  min-width: 56px;
+  color: var(--text);
+  text-align: right;
+}
+.stats-longest button > .stats-longest-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
 /* ---- 提示条 -------------------------------------------------------------- */
 
 /* “正在放弃未保存的修改…”：做完之前页面不可操作。通常一闪而过，所以晚一点才显出来，免得闪一下。 */
@@ -1176,23 +1460,47 @@ body.resizing * {
   line-height: 1.8;
 }
 .list-foot {
+  flex: none;
   padding: 4px 12px;
+  border: none;
   border-top: 1px solid var(--border);
+  background: none;
   font-size: 11px;
   color: var(--text-3);
+  text-align: left;
+}
+/* 中栏很窄时，字数整个折到下一行 */
+.list-foot > span {
+  display: inline-block;
+  white-space: pre;
+}
+.list-foot:hover {
+  background: var(--bg-hover);
+  color: var(--text-2);
 }
 .list-group {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   height: 30px;
   padding: 8px 14px 0;
   font-size: 11px;
   font-weight: 600;
   color: var(--text-3);
+  white-space: nowrap;
 }
+/* 篇数和字数；中栏很窄、放不下字数时它折到第二行去，而这里只露出一行——要么完整显示，要么不显示，不会截出半个数。 */
 .list-group-count {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  min-width: 0;
+  height: 16px;
+  overflow: hidden;
   font-weight: 400;
+  line-height: 16px;
+  white-space: pre;
 }
 .article-row {
   display: block;
@@ -1239,6 +1547,13 @@ body.resizing * {
   font-size: 11px;
   font-weight: 500;
   line-height: 16px;
+}
+.row-words {
+  flex: none;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
 }
 .dirty-dot {
   flex: none;
@@ -1890,7 +2205,7 @@ body.resizing * {
   align-items: center;
   gap: 14px;
   height: 28px;
-  padding: 0 10px 0 14px;
+  padding: 0 10px 0 8px;
   border-top: 1px solid var(--border);
   background: var(--bg-list);
   font-size: 12px;
@@ -1920,6 +2235,12 @@ body.resizing * {
 }
 .status-left > .status-count {
   flex: none;
+}
+.status-left > span:first-child {
+  padding-left: 6px;
+}
+.status-left > button.status-count {
+  margin-right: -6px;
 }
 .statusbar > .save-state,
 .statusbar > .zoom {

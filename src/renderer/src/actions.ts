@@ -1135,6 +1135,13 @@ export async function openFromList(id: string): Promise<void> {
   }
 }
 
+/** 从“字数统计”里点开一篇文章：对话框关掉，列表换到看得见它的那个视图。 */
+export async function openFromStats(id: string): Promise<void> {
+  closeDialog();
+  await selectArticle(id);
+  if (getState().currentId === id) revealInList(id);
+}
+
 export function isFiltered(): boolean {
   const s = getState();
   return s.tagFilter.length > 0 || s.timeSel !== null || s.query !== '';
@@ -1222,6 +1229,9 @@ export async function runCommand(cmd: Command): Promise<void> {
       break;
     case 'showHistory':
       if (s.currentId) openDialog({ kind: 'history', articleId: s.currentId });
+      break;
+    case 'showStats':
+      openDialog({ kind: 'stats', tab: s.currentId ? 'entry' : 'file', scope: 'all' });
       break;
     case 'manage':
       openDialog({ kind: 'manage', tab: 'categories' });

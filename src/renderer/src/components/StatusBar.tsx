@@ -49,9 +49,16 @@ export function StatusBar({ meta }: { meta: ArticleMeta | null }): React.JSX.Ele
       <div className="status-left">
       {meta ? (
         <>
-          <span className="status-count" data-testid="word-count" title={t.status.wordsTitle}>
+          <button
+            className="status-link status-count"
+            title={t.status.wordsTitle}
+            // 不抢走正文里的光标和选区：统计里要看选中的部分，关掉之后还能接着写。
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => openDialog({ kind: 'stats', tab: 'entry', scope: 'all' })}
+            data-testid="word-count"
+          >
             {t.status.words(snap.words, snap.selWords)}
-          </span>
+          </button>
           <span className="status-dim status-count" title={t.status.charsTitle}>
             {t.status.chars(snap.chars, snap.selChars)}
           </span>

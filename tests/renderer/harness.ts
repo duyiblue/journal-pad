@@ -287,6 +287,7 @@ export class FakeMain {
     },
     getHistory: (id: string) => this.need().vault.getHistory(id),
     getVersion: (id: string, t: number) => this.need().vault.getVersionDoc(id, t),
+    getWritingLog: (ids: string[]) => this.need().vault.writingLog(ids),
 
     addCategory: (name: string) => {
       const created = this.need().vault.addCategory(name, Date.now());

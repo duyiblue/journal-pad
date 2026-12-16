@@ -22,7 +22,7 @@ import { controller } from '../editor/controller';
 import { useFittingPlaceholder, useTightWhenOverflowing } from '../fit';
 import { useT } from '../i18n';
 import { imeKey } from '../ime';
-import { useStore } from '../store';
+import { openDialog, useStore } from '../store';
 
 const HEADER_H = 30;
 const ITEM_H = 94;
@@ -50,12 +50,14 @@ interface RowProps {
   hit: SearchHit | undefined;
   active: boolean;
   compact: boolean;
+  /** 按字数排序时，标题后面写上字数。 */
+  showWords: boolean;
   categoryName: string;
   tagNames: string[];
   countCap: number;
 }
 
-const ArticleRow = memo(function ArticleRow({ meta, unsynced, hit, active, compact, categoryName, tagNames, countCap }: RowProps) {
+const ArticleRow = memo(function ArticleRow({ meta, unsynced, hit, active, compact, showWords, categoryName, tagNames, countCap }: RowProps) {
   // 行是 memo 过的：父组件不重画时它也不重画，所以自己订阅语言，换语言时才会跟着变。
   const t = useT();
   const body = hit?.snippet ? (
@@ -82,6 +84,7 @@ const ArticleRow = memo(function ArticleRow({ meta, unsynced, hit, active, compa
         {hit && hit.count > 0 && (
           <span className="row-hits">{hit.count >= countCap ? t.list.hits(countCap, true) : t.list.hits(hit.count, false)}</span>
         )}
+        {showWords && <span className="row-words">{t.common.words(meta.words)}</span>}
       </div>
       <div className="row-meta">
         <span className="row-date">
@@ -103,7 +106,7 @@ const ArticleRow = memo(function ArticleRow({ meta, unsynced, hit, active, compa
   );
 });
 
-const SORT_KEYS: SortKey[] = ['inherent', 'created', 'edited', 'title'];
+const SORT_KEYS: SortKey[] = ['inherent', 'created', 'edited', 'title', 'words'];
 
 export function ArticleList(): React.JSX.Element {
   const t = useT();
@@ -184,6 +187,11 @@ export function ArticleList(): React.JSX.Element {
     return () => ro.disconnect();
   }, []);
 
+  // 换了排序方式：从头看起。停在原来的位置的话，眼前只是中间不相干的一段，看不到最新的、最长的那几篇。
+  useEffect(() => {
+    if (listRef.current) listRef.current.scrollTop = 0;
+  }, [sortKey, sortDesc]);
+
   // 选中的文章不在可视范围内时，滚到能看见的位置。
   useEffect(() => {
     const el = listRef.current;
@@ -231,7 +239,10 @@ export function ArticleList(): React.JSX.Element {
       return (
         <div className="list-group">
           <span>{monthLabel(row.month)}</span>
-          <span className="list-group-count">{row.count}</span>
+          <span className="list-group-count">
+            <span>{t.list.count(row.count)}</span>
+            <span> · {t.common.words(row.words)}</span>
+          </span>
         </div>
       );
     }
@@ -247,6 +258,7 @@ export function ArticleList(): React.JSX.Element {
         hit={hits?.get(m.id)}
         active={m.id === currentId}
         compact={!showExcerpt}
+        showWords={sortKey === 'words'}
         categoryName={categoryNames.get(m.categoryId) ?? ''}
         tagNames={names}
         countCap={search?.countCap ?? 999}
@@ -259,6 +271,7 @@ export function ArticleList(): React.JSX.Element {
   const searchHint = useFittingPlaceholder(searchRef, t.list.searchPlaceholder, t.list.searchPlaceholderShort);
   useTightWhenOverflowing(toolsRef, [t, inTrash, sortKey]);
   const totalMatches = hits ? sorted.reduce((n, a) => n + (hits.get(a.id)?.count ?? 0), 0) : 0;
+  const totalWords = useMemo(() => sorted.reduce((n, a) => n + a.words, 0), [sorted]);
   const hasChips = nav.kind === 'category' || tagFilter.length > 0 || timeSel !== null;
 
   return (
@@ -326,7 +339,7 @@ export function ArticleList(): React.JSX.Element {
           </select>
           <button
             className="icon-btn"
-            title={sortDesc ? t.list.newestFirst : t.list.oldestFirst}
+            title={sortKey === 'words' ? (sortDesc ? t.list.mostFirst : t.list.fewestFirst) : sortDesc ? t.list.newestFirst : t.list.oldestFirst}
             data-testid="sort-dir"
             onClick={() => updatePrefs({ sortDesc: !sortDesc })}
           >
@@ -437,9 +450,15 @@ export function ArticleList(): React.JSX.Element {
         )}
       </div>
 
-      <div className="list-foot" data-testid="list-count">
-        {inTrash ? t.list.trashCount(sorted.length) : t.list.count(sorted.length)}
-      </div>
+      <button
+        className="list-foot"
+        title={t.list.totalTitle}
+        onClick={() => openDialog({ kind: 'stats', tab: 'file', scope: 'list' })}
+        data-testid="list-foot"
+      >
+        <span data-testid="list-count">{inTrash ? t.list.trashCount(sorted.length) : t.list.count(sorted.length)}</span>
+        <span> · {t.list.total(totalWords)}</span>
+      </button>
     </section>
   );
 }

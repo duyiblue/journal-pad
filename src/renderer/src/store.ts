@@ -26,6 +26,8 @@ export type DialogState =
   | { kind: 'recovery' }
   | { kind: 'manage'; tab: 'categories' | 'tags' }
   | { kind: 'history'; articleId: string }
+  /** 字数统计。scope：“整个文件”那一页算哪些文章——全部，还是列表里现在列着的这些。 */
+  | { kind: 'stats'; tab: 'entry' | 'file'; scope: 'all' | 'list' }
   | { kind: 'delete-category'; id: string }
   | { kind: 'time-range' }
   | { kind: 'defaults' }

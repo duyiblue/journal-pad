@@ -13,7 +13,17 @@ import type { Node as PMNode, Schema } from '@tiptap/pm/model';
 import { EditorState, Selection, TextSelection, type Transaction } from '@tiptap/pm/state';
 import { type Mappable, Step, StepMap, StepResult } from '@tiptap/pm/transform';
 import type { SearchOptions } from '../../../shared/search';
-import { countText, DEFAULT_ALIGN, docToLines, EMPTY_DOC, isAlign, LEAF_PLACEHOLDER, type Align } from '../../../shared/text';
+import {
+  countText,
+  DEFAULT_ALIGN,
+  describeText,
+  docToLines,
+  EMPTY_DOC,
+  isAlign,
+  LEAF_PLACEHOLDER,
+  type Align,
+  type TextDetail,
+} from '../../../shared/text';
 import type { ArticleMeta, Change, CiteShow, CiteStyle, DocJson } from '../../../shared/types';
 import { t } from '../../../shared/i18n';
 import { api, errorCode, errorMessage, reportError } from '../api';
@@ -92,6 +102,11 @@ function selectionAlign(state: EditorState): Align | null {
     return false;
   });
   return seen.size === 1 ? [...seen][0]! : null;
+}
+
+/** 正文里 from 到 to 的纯文字，和主进程数字数用的是同一种（shared/text.ts 的 docToText）：一个文本块一行，硬换行也是换行。 */
+function plainText(doc: PMNode, from: number, to: number): string {
+  return doc.textBetween(from, to, '\n', (leaf) => (leaf.type.name === 'hardBreak' ? '\n' : LEAF_PLACEHOLDER));
 }
 
 /**
@@ -355,15 +370,14 @@ export class EditorController {
     const { selection, doc } = state;
 
     if (this.statsDoc !== doc) {
-      const text = doc.textBetween(0, doc.content.size, '\n', LEAF_PLACEHOLDER);
-      const s = countText(text);
+      const s = countText(plainText(doc, 0, doc.content.size));
       this.stats = { words: s.words, chars: s.chars };
       this.statsDoc = doc;
     }
     let selWords = 0;
     let selChars = 0;
     if (!selection.empty) {
-      const s = countText(doc.textBetween(selection.from, selection.to, '\n', LEAF_PLACEHOLDER));
+      const s = countText(plainText(doc, selection.from, selection.to));
       selWords = s.words;
       selChars = s.chars;
     }
@@ -1105,6 +1119,18 @@ export class EditorController {
     if (!this.canEdit) return 0;
     return replaceAll(this.editor.view, replacement);
   }
+
+  // ---- 字数统计 ------------------------------------------------------------
+
+  /** 全文和选中部分的细分统计（没有选中文字时 selection 是 null）。打开“字数统计”时才算，平时打字用不着。 */
+  textDetail(): { all: TextDetail; selection: TextDetail | null } {
+    const { doc, selection } = this.editor.state;
+    const detail = (node: PMNode): TextDetail => describeText(docToLines(node.toJSON() as DocJson));
+    const picked = selection.empty ? null : detail(doc.cut(selection.from, selection.to));
+    return { all: detail(doc), selection: picked && picked.chars > 0 ? picked : null };
+  }
+
+  // ---- 选中的文字 ----------------------------------------------------------
 
   /** 当前选中的文字（用来预填查找框）。 */
   selectedText(): string {

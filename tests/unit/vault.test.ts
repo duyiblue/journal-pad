@@ -486,7 +486,7 @@ describe('Vault：保存、历史版本、修改记录', () => {
     const { v, diary, school } = seeded();
     const a = v.createArticle({ categoryId: diary, title: '日记', doc: doc('v1') }, T0);
     save(v, T0 + 10);
-    expect(v.getHistory(a.id)).toEqual({ createdAt: T0, modified: [T0], versions: [] });
+    expect(v.getHistory(a.id)).toEqual({ createdAt: T0, modified: [T0], versions: [], savedWords: 1 });
 
     // 只改标签 → 不算修改
     v.setMeta(a.id, { tagIds: [school] });

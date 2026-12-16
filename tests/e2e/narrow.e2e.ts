@@ -392,6 +392,64 @@ test('类别名很长、中栏又窄：筛选标签折成两行，两行还放�
 });
 
 for (const language of ['zh', 'en'] as const) {
+  test(`中栏最窄、窗口最小（${language}）：月份小计放不下就不显示字数，底部合计折成两行，按字数排序时标题让出地方；字数统计里什么都不会被裁掉`, async () => {
+    r = await launch({ language });
+    await createFile(r);
+    const { page } = r;
+    await writeArticle(r, '标题很长很长，长到一行里怎么也写不下的一篇文章', '', TEXT[language].category);
+    await page.keyboard.insertText('这一段有好几千个字。'.repeat(300));
+    await addTag(r, 'a-very-long-tag-name-that-does-not-fit');
+    // 2012 年的日历最宽：从周日开始的闰年，要占 54 列
+    await page.getByTestId('meta-inherent').click();
+    await page.getByTestId('inherent-input').fill('2012-12-31T09:00');
+    await page.keyboard.press('Escape');
+    await setListWidth(page, LIST_MIN);
+    await page.getByTestId('sort-key').selectOption('words');
+
+    /** selector 里有哪些伸到 within 外面去了。 */
+    const outside = (within: string, selector: string): Promise<string[]> =>
+      page.evaluate(
+        ([w, s]) => {
+          const frame = document.querySelector(w!)!.getBoundingClientRect();
+          return [...document.querySelectorAll(s!)]
+            .filter((el) => el.getBoundingClientRect().left < frame.left - 0.5 || el.getBoundingClientRect().right > frame.right + 0.5)
+            .map((el) => `${el.className} ${el.textContent}`);
+        },
+        [within, selector],
+      );
+    const words = page.locator('.row-words');
+    await expect(words).toContainText('3,000');
+    expect(await words.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(await outside('.article-row', '.row-title > *')).toEqual([]);
+    await page.getByTestId('sort-key').selectOption('inherent');
+    expect(await outside('.list-group', '.list-group span')).toEqual([]);
+    expect(await outside('[data-testid="list-pane"]', '[data-testid="list-foot"] *')).toEqual([]);
+    // 月份小计里的字数：要么整个看得见，要么整个看不见
+    const subtotal = await page.locator('.list-group-count').evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      return [...el.children].map((x) => Math.round(Math.max(0, Math.min(box.bottom, x.getBoundingClientRect().bottom) - x.getBoundingClientRect().top)));
+    });
+    expect(subtotal).toEqual([16, language === 'zh' ? 16 : 0]);
+
+    await r.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(900, 560));
+    await expect.poll(() => page.evaluate(() => `${window.innerWidth}×${window.innerHeight}`)).toBe('900×560');
+    await page.getByTestId('list-foot').click();
+    const body = page.locator('.modal-body');
+    await expect(page.getByTestId('stats-year')).toContainText('2012');
+    for (const tab of ['file', 'entry']) {
+      await page.getByTestId(`stats-tab-${tab}`).click();
+      expect(await body.evaluate((el) => el.scrollWidth <= el.clientWidth), tab).toBe(true);
+      expect(await outside('.modal-body', '.modal-body *'), tab).toEqual([]);
+      // 数都是完整的，只有名称可以用省略号
+      const cut = await body.evaluate((el) =>
+        [...el.querySelectorAll('td, dd, .stats-month-words, .stats-readout')].filter((x) => x.scrollWidth > x.clientWidth + 1).map((x) => x.textContent),
+      );
+      expect(cut, tab).toEqual([]);
+    }
+  });
+}
+
+for (const language of ['zh', 'en'] as const) {
   const text = TEXT[language];
 
   test(`编辑区最窄的时候（${language}）：查找条整个在编辑区里面，输入框跟着变窄，查找和替换照常能用`, async () => {

@@ -11,6 +11,7 @@ import type {
   BootState,
   Category,
   Change,
+  DayWords,
   DocJson,
   IpcResult,
   OpenResult,
@@ -74,6 +75,8 @@ export interface InvokeApi {
   discardBlankDraft(id: string): Change;
   getHistory(id: string): ArticleHistory;
   getVersion(id: string, t: number): { title: string; doc: DocJson };
+  /** ids 这些文章每天实际写了多少字（从历史版本推算），按日期从旧到新；没动笔的日子不在里面。 */
+  getWritingLog(ids: string[]): DayWords[];
 
   // ---- 类别与标签 ----
   addCategory(name: string): Change & { created: Category };
@@ -115,6 +118,7 @@ export type Command =
   | 'newArticle'
   | 'trashArticle'
   | 'showHistory'
+  | 'showStats'
   | 'manage'
   | 'undo'
   | 'redo'

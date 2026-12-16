@@ -312,6 +312,19 @@ These were all learned the hard way; please keep them when changing the interfac
   Arriving at the top entry of the trail by hand also pops it; entries that cease to exist are removed from it, and it is emptied when the session’s content is replaced
   (the positions would no longer mean anything). It belongs to the session on screen and is never stored.
   In the version-history preview citations are displayed but not clickable (`createExtensions` gets no `follow` there).
+- **Words are counted by one rule, and statistics only look.** `countText` (`src/shared/text.ts`) is the only place that decides what a word is. The main process runs it
+  when an entry changes and keeps the result in the entry’s record (`words`, `chars`, cached in the file); the interface runs it on what’s on screen.
+  Both must hand it the same plain text (`docToText`; `plainText` in `EditorController`), down to a hard break being a line break, because the rule looks at one line at a time:
+  the punctuation that Chinese and Western typography share (“ ” ‘ ’ — … ·) counts one by one like any other Chinese punctuation, except in a line that has letters but no Chinese characters,
+  where it belongs to the word it’s attached to (`don’t` is one word). `words` is the sum of the parts (Chinese characters, punctuation, words, numbers, other scripts), so the details always add up.
+  The Word Count dialog (`StatsDialog.tsx`; the sums are pure functions in `stats.ts`) stores nothing and marks nothing as changed. The details of the entry on screen are computed
+  when the dialog opens, not on every keystroke. The figures for the whole file come from the entries’ metadata, which the interface already holds, so no text is read.
+  How much was actually written on which day isn’t recorded anywhere either: `Vault.writingLog` derives it from the version history. An entry’s successive states are its earlier versions,
+  the last saved one and the unsaved one; the difference in words between a state and the one before it belongs to the day of the later state.
+  Thinning doesn’t disturb this, because the last version of every day is always kept (`storage/retention.ts`): anyone changing that policy has to think of this too.
+  The easy mistake is to forget the last saved state: it isn’t among the versions until the next save replaces it (`tests/unit/writing-log.test.ts` guards this).
+  The charts use a single hue: length in the bars, depth in the calendar. The calendar’s four steps split the year’s writing days into quarters instead of scaling to the busiest day,
+  so one exceptional day doesn’t wash out all the others. The month bars sit on the calendar’s own columns, so each bar stands above its month.
 
 ## 7. Interface language
 
@@ -390,6 +403,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
 ## 10. Tests
 
 - `npm test`: unit tests. They cover encryption round trips and tamper detection, index validation, the corner cases of the two states (failed saves, editing during a save, changing content back), recovery journals, password changes, backups, search, word counts and more.
+  `writing-log.test.ts` checks “how much was written each day” against a plain ledger kept alongside a hundred days of random writing, with versions being thinned along the way.
   `naming.test.ts` checks that the names in `package.json`, `electron-builder.yml` and `index.html` match `src/shared/brand.ts`.
   `i18n.test.ts` checks the two sets of interface strings, and that no Chinese text has slipped outside the string catalogs in the source (see section 7).
   `layout.test.ts` checks the sizing rules of the three columns (section 6): the limits are consistent with each other and with the window’s minimum width,
@@ -403,7 +417,9 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   editing during a save, sync failures, read-only protection, find and replace, and so on. `painter.test.ts` covers the format painter’s rules
   (what is picked up, where it is painted, when the alignment comes along) and its state (one-shot and kept in hand, across entries, read-only entries, undo).
   `citation.test.ts` covers citations: what is copied and pasted, every display style in both languages, undo, read-only entries, a citation as the only content of a new entry,
-  finding the passage again (duplicates, edited text), the trail back, and following a citation while replies are held back or the user goes elsewhere. `save-race.test.ts` holds back (or fails) the “write the .jp file” step
+  finding the passage again (duplicates, edited text), the trail back, and following a citation while replies are held back or the user goes elsewhere.
+  `stats.test.ts` covers the word count: the details, the status bar and the main process agree for any selection, looking at statistics syncs nothing and changes nothing, and the sums behind the charts are right.
+  `save-race.test.ts` holds back (or fails) the “write the .jp file” step
   to test what happens when other operations arrive while a save is still being written (there’s also a unit test of the same name that tests the session layer). `fuzz.test.ts` is a randomized interleaving test: it mixes typing, formatting, the format painter, citations (copy, paste, restyle, follow, back), title changes, switching, creating, deleting,
   undo and saving in random order and at random intervals (with varying wire latency and write times), checks invariants that should always hold, such as “the content of each entry in the main process is exactly how it last looked on screen”,
   and finally saves and reads everything back from disk to compare. Three rhythms: `any` (typing may happen at any moment), `human` (at the pace of human hands),
@@ -423,6 +439,8 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   It also checks that at the default window size the toolbar still fits on one row.
   It also steps through every zoom level in a narrow and in a default-sized window: the page never needs sideways scrolling, its margins give way before the text column does,
   and everything in the row under the title, the date in particular, stays inside its own frame.
+  `stats.e2e.ts` goes through the word count: the details from the status bar (with a selection, which survives the dialog), the totals in the entry list and how they follow filters and search,
+  sorting by word count, the differences in the version history, and the page for the whole file with both ways of looking at a year.
   `guards.e2e.ts` specifically verifies that “what mustn’t happen really doesn’t”: the page behind a dialog can’t be reached, read-only entries can’t be changed, undo doesn’t leak elsewhere, keys during IME candidate selection aren’t stolen, sync failures are never reported as saved, the page can’t be used until a discard has finished, and so on.
   `launch()` assumes by default that this “computer” has already chosen Chinese (it writes a `config.json` containing only `language` beforehand), and the other tests are written against the Chinese interface;
   `launch({ language: null })` is a first launch with no language chosen yet, which `language.e2e.ts` uses to test the language picker.

@@ -75,13 +75,17 @@ export function stampYear(stamp: string): string {
   return stamp.slice(0, 4);
 }
 
-/** 墙上时间戳对应的星期（与时区无关），用当前界面语言的写法（“周二”/“Tue”）。 */
+/** 某一天是星期几（与时区无关）：0 是周日，6 是周六。 */
+export function weekdayOf(year: number, month: number, day: number): number {
+  const d = new Date(Date.UTC(2000, 0, 1));
+  d.setUTCFullYear(year, month - 1, day);
+  return d.getUTCDay();
+}
+
+/** 墙上时间戳对应的星期，用当前界面语言的写法（“周二”/“Tue”）。 */
 export function stampWeekday(stamp: string): string {
   const p = parseStamp(stamp);
-  if (!p) return '';
-  const d = new Date(Date.UTC(2000, 0, 1));
-  d.setUTCFullYear(p.year, p.month - 1, p.day);
-  return t().time.weekdays[d.getUTCDay()] ?? '';
+  return p ? (t().time.weekdays[weekdayOf(p.year, p.month, p.day)] ?? '') : '';
 }
 
 /** 2026年12月8日 周二 / Tue, Dec 8, 2026（当前界面语言） */

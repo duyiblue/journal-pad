@@ -10,11 +10,12 @@ The Chinese name 日本 is taken from 日记本 (“diary”), the English name 
 
 ![Main window: categories, tags and entry dates on the left, the entry list in the middle, the editor on the right](docs/images/main.png)
 
-- **Write like in Word**: fonts, font sizes, bold, italic, underline, strikethrough, bulleted and numbered lists, alignment, a format painter; word count; undo / redo covers every change, formatting included, and each entry keeps its own complete undo history.
+- **Write like in Word**: fonts, font sizes, bold, italic, underline, strikethrough, bulleted and numbered lists, alignment, a format painter; undo / redo covers every change, formatting included, and each entry keeps its own complete undo history.
 - **Organized by entries**: each entry has a title, **exactly one category** and any number of **tags**. You create the categories and tags yourself.
 - **Three kinds of time**: when an entry was created, every time it was modified (recorded automatically), and an **entry date** you can change yourself, meaning “which day this entry is about”. When catching up on a diary for past days, just set the entry date to that day. The list is sorted by entry date by default.
 - **Citations**: cite another entry, or one passage in it, from the entry you’re writing. A citation shows the cited entry’s date or title, in parentheses or in the running text; click it to jump to the source, and jump back again.
 - **Search**: exact matching across the titles and text of all entries; find and replace within an entry; filter by category, tag and entry date, with filters that combine.
+- **Word count**: how many Chinese characters, punctuation marks, English words and numbers an entry has, and how many paragraphs and sentences; how much was written in each month, on each day, in each category and tag across the whole file.
 - **Manual saving**: like Word, nothing is written to the file until you press ⌘S / Ctrl+S. Close without saving and the file stays as it was when last saved; you are asked before closing.
 - **No lost work**: after a crash, a power cut or a force-quit, reopening the file offers to recover what you hadn’t saved. Every save keeps the previous version, which you can view and restore at any time. Saving is atomic and won’t corrupt the file.
 - **Each file encrypted separately**: you set a password when creating a file and can change it later (the old password is required). Without the password, nothing can be learned from the file except its approximate size.
@@ -137,6 +138,27 @@ To make one:
 - **Copying text that contains a citation** copies the words the citation shows, nothing more: the cited passage is never put on the clipboard, so it can’t travel unseen into another application. Pasted back in the same window, the citation is complete again; pasted in another window, or after the app was restarted, it refers to the entry as a whole.
 
 ![After clicking a citation: the cited passage is marked, and Back leads to where you came from](docs/images/cited.png)
+
+### Word count
+
+Click the word count in the status bar (or use Entry › Word Count). It has two pages.
+
+**This Entry** shows what the word count is made of: Chinese characters, punctuation and symbols, English words, numbers. It also gives the count without punctuation, the number of characters with and without spaces, and the number of paragraphs and sentences. If some text is selected, the selection gets a column of its own.
+
+**Whole File** shows how many entries and words there are in all, how much was written in each month and on each day of a year, how much there is in each category and tag, and which entries are the longest (click one to open it). The year can be shown in two ways:
+
+- **By Entry Date**: how many words the entries of each day have. An entry written later for an earlier day counts for that earlier day.
+- **By Day Written**: how many words you actually wrote each day, that is, what was written in an entry that day minus what was deleted from it. This is worked out from the earlier versions, so there is nothing to switch on beforehand. Pasted text counts too.
+
+![Word count of the whole file: totals, a bar for each month above a calendar of the year, categories and tags, the longest entries](docs/images/stats.png)
+
+Word counts appear in other places as well:
+
+- At the bottom of the entry list is the total for the entries listed, which follows your filters and search. Click it to see the statistics of just those entries.
+- Each month’s heading in the list has the number of entries and words of that month. The list can be sorted by word count.
+- In the version history, every version has its word count and how much longer or shorter it is than the version before.
+
+**What counts as a word.** Each English word and each number counts as one word, with the punctuation attached to it left out. In Chinese text each character and each punctuation mark counts as one (…… and —— are two characters each, so they count as two). The title, the numbers of a numbered list and the words a citation shows aren’t counted. Looking at the statistics never changes an entry.
 
 ### Keyboard shortcuts
 

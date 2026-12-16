@@ -1,6 +1,6 @@
 # Known limitations and things not yet verified
 
-Updated 2026-12-12.
+Updated 2026-12-14.
 
 The 16 issues recorded here from the 2026-12-08 code review (“editor ↔ main-process syncing, switching entries, the close flow”) **have all been fixed**.
 Two more independent reviews followed (2026-12-09, archived locally in `.review-repros/round3` and `round4`, not in the repository), and the issues they found were fixed as well; each one is guarded by automated tests.
@@ -117,6 +117,11 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
     a modifier-click is left to the editor as a selection gesture. A second click within half a second on the same spot is the editor’s double-click and isn’t followed again.
 14. **Older versions of the app don’t know citations.** They open an entry that contains one read-only (“contains content this version doesn’t recognize”);
     choosing to edit it anyway drops the citations from that entry. The payload version wasn’t bumped for this (see `docs/FILE_FORMAT.md`, section 4.1).
+15. **“By day written” knows only what was saved, and when it was last edited.** It’s derived from the version history, so text written before midnight and first saved after more editing the next day
+    counts for the next day; changes made and taken back between two saves leave no trace; pasted text counts as written; and days are those of the computer’s current time zone.
+    Entries that were permanently deleted are gone from it, and so is anything in the Trash unless the list is showing the Trash.
+16. **Some counts are conventions or estimates.** Sentences are found by the built-in segmentation rules, which split “Dr. Smith” in two. An emoji joined from several (a family, say) counts as several words.
+    Whether “ ” ‘ ’ — … · count on their own depends on whether their line has Chinese characters, so selecting just a few words of a line can give a count that differs from the whole line’s by one or two.
 
 ## 3. Not yet verified
 

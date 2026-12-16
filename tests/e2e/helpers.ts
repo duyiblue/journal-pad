@@ -1,4 +1,5 @@
 import { _electron as electron, expect, type ElectronApplication, type Page } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -128,6 +129,17 @@ export async function openFile(r: Running, path = r.file(), password = PW): Prom
   await r.page.getByTestId('welcome-open').click();
   await r.page.getByTestId('pw-input').fill(password);
   await r.page.getByTestId('pw-submit').click();
+}
+
+/** 生成一个有 count 篇文章的示例文件（分布在过去二十年里），返回它的路径。见 tests/unit/generate.test.ts。 */
+export function generateFile(r: Running, count: number, language: 'zh' | 'en' = 'zh'): string {
+  const path = r.file('big.jp');
+  execFileSync('npx', ['vitest', 'run', 'tests/unit/generate.test.ts'], {
+    cwd: ROOT,
+    env: { ...process.env, JOURNAL_PAD_GEN_OUT: path, JOURNAL_PAD_GEN_COUNT: String(count), JOURNAL_PAD_GEN_LANG: language },
+    stdio: 'ignore',
+  });
+  return path;
 }
 
 /** 新建一篇文章（必要时先建第一个类别），并填好标题和正文。 */

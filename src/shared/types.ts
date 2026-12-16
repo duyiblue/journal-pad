@@ -86,6 +86,23 @@ export interface ArticleHistory {
   modified: number[];
   /** 仍保留着完整内容、可以预览和恢复的历史版本（旧 → 新）。 */
   versions: VersionInfo[];
+  /** 上次保存的那一版的字数；还没保存过是 null。 */
+  savedWords: number | null;
+}
+
+/** 一段时间里写了多少字。 */
+export interface WordsWritten {
+  /** 多出来的字数。 */
+  added: number;
+  /** 少掉的字数。 */
+  removed: number;
+  /** 涉及几篇文章。 */
+  entries: number;
+}
+
+export interface DayWords extends WordsWritten {
+  /** 'YYYY-MM-DD' */
+  day: string;
 }
 
 export interface ArticlePatch {
@@ -189,7 +206,7 @@ export interface RecentFile {
   openedAt: number;
 }
 
-export type SortKey = 'inherent' | 'created' | 'edited' | 'title';
+export type SortKey = 'inherent' | 'created' | 'edited' | 'title' | 'words';
 
 /** 一处引用在行文里显示什么：被引文章的日期、标题，或者两样都要。 */
 export type CiteShow = 'date' | 'title' | 'both';

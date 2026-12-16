@@ -58,6 +58,9 @@ export function sortArticles(list: ArticleMeta[], key: SortKey, desc: boolean): 
     case 'title':
       cmp = (a, b) => collator.compare(a.title, b.title);
       break;
+    case 'words':
+      cmp = (a, b) => a.words - b.words;
+      break;
     default:
       cmp = (a, b) => (a.inherent < b.inherent ? -1 : a.inherent > b.inherent ? 1 : 0);
   }
@@ -114,14 +117,19 @@ export function buildCounts(articles: Iterable<ArticleMeta>): Counts {
 // 列表行（含按月分组的小标题）
 // ---------------------------------------------------------------------------
 
-/** 列表里的一行。小标题只记是哪个月（'YYYY-MM'）：显示成什么字由界面按当前语言决定（monthLabel），不在这里定死。 */
-export type Row = { kind: 'header'; key: string; month: string; count: number } | { kind: 'item'; key: string; meta: ArticleMeta };
+/**
+ * 列表里的一行。小标题只记是哪个月（'YYYY-MM'），以及这个月的篇数和字数：显示成什么字由界面按当前语言决定（monthLabel），不在这里定死。
+ */
+export type Row =
+  | { kind: 'header'; key: string; month: string; count: number; words: number }
+  | { kind: 'item'; key: string; meta: ArticleMeta };
 
-function groupOf(a: ArticleMeta, key: SortKey): string {
+/** 按这种顺序排的时候，一篇文章归在哪个月；不按时间排就没有（null）。 */
+function groupOf(a: ArticleMeta, key: SortKey): string | null {
   if (key === 'inherent') return stampMonth(a.inherent);
   if (key === 'created') return toLocalStamp(a.createdAt).slice(0, 7);
   if (key === 'edited') return toLocalStamp(a.editedAt).slice(0, 7);
-  return '';
+  return null;
 }
 
 /** 'YYYY-MM' → “2026年12月” / “December 2026” */
@@ -133,20 +141,17 @@ export function monthLabel(month: string): string {
 /** 按时间排序时，每个月前面插入一个小标题。 */
 export function buildRows(sorted: ArticleMeta[], key: SortKey): Row[] {
   const rows: Row[] = [];
-  if (key === 'title') {
-    for (const meta of sorted) rows.push({ kind: 'item', key: meta.id, meta });
-    return rows;
-  }
-  let current = '';
-  let header: Extract<Row, { kind: 'header' }> | null = null;
+  let header = null as Extract<Row, { kind: 'header' }> | null;
   for (const meta of sorted) {
-    const g = groupOf(meta, key);
-    if (g !== current) {
-      current = g;
-      header = { kind: 'header', key: `h:${g}`, month: g, count: 0 };
-      rows.push(header);
+    const month = groupOf(meta, key);
+    if (month !== null) {
+      if (header?.month !== month) {
+        header = { kind: 'header', key: `h:${month}`, month, count: 0, words: 0 };
+        rows.push(header);
+      }
+      header.count++;
+      header.words += meta.words;
     }
-    header!.count++;
     rows.push({ kind: 'item', key: meta.id, meta });
   }
   return rows;

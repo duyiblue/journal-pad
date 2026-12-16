@@ -29,7 +29,7 @@ interface ConfigData {
 }
 
 const MAX_RECENT = 12;
-const SORT_KEYS: SortKey[] = ['inherent', 'created', 'edited', 'title'];
+const SORT_KEYS: SortKey[] = ['inherent', 'created', 'edited', 'title', 'words'];
 
 function clamp(v: unknown, min: number, max: number, fallback: number): number {
   return typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback;

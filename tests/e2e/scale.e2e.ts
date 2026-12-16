@@ -1,7 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
 import { stat } from 'node:fs/promises';
-import { doc, launch, openFile, ROOT, save, type Running } from './helpers';
+import { doc, generateFile, launch, openFile, save, type Running } from './helpers';
 
 let r: Running;
 test.afterEach(async () => {
@@ -14,12 +13,7 @@ test('一万篇文章的文件：打开、浏览、检索、保存都保持流�
   test.setTimeout(240_000);
   r = await launch();
   const { page } = r;
-  const file = r.file('big.jp');
-  execFileSync('npx', ['vitest', 'run', 'tests/unit/generate.test.ts'], {
-    cwd: ROOT,
-    env: { ...process.env, JOURNAL_PAD_GEN_OUT: file, JOURNAL_PAD_GEN_COUNT: String(COUNT) },
-    stdio: 'ignore',
-  });
+  const file = generateFile(r, COUNT);
   const size = (await stat(file)).size;
 
   // 打开
@@ -45,6 +39,25 @@ test('一万篇文章的文件：打开、浏览、检索、保存都保持流�
     el.scrollTop = el.scrollHeight / 2;
   });
   await expect(page.getByTestId('article-row').first()).toBeVisible();
+
+  // 滚到一半时换成按字数排序：从最长的看起，而不是停在中间；换个方向，就从最短的看起
+  const words = async (): Promise<number[]> =>
+    (await page.locator('.row-words').allTextContents()).slice(0, 10).map((text) => Number(text.replace(/\D/g, '')));
+  await page.getByTestId('sort-key').selectOption('words');
+  await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBe(0);
+  const longest = await words();
+  expect(longest).toEqual([...longest].sort((a, b) => b - a));
+  await list.evaluate((el) => {
+    el.scrollTop = el.scrollHeight / 2;
+  });
+  await expect.poll(async () => (await words())[0]!).toBeLessThan(longest[0]!);
+  await page.getByTestId('sort-dir').click();
+  await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBe(0);
+  const shortest = await words();
+  expect(shortest).toEqual([...shortest].sort((a, b) => a - b));
+  expect(shortest[0]!).toBeLessThan(longest[0]!);
+  await page.getByTestId('sort-dir').click();
+  await page.getByTestId('sort-key').selectOption('inherent');
 
   // 检索：罕见词只在一篇里
   const search = page.getByTestId('search-input');
@@ -73,6 +86,17 @@ test('一万篇文章的文件：打开、浏览、检索、保存都保持流�
   const filterMs = Date.now() - t;
   await page.getByTestId('nav-tag-旅游').click();
 
+  // 整个文件的统计：两种看法都马上出来
+  t = Date.now();
+  await page.getByTestId('list-foot').click();
+  await expect(page.getByTestId('stats-longest').locator('button')).toHaveCount(5);
+  const statsMs = Date.now() - t;
+  t = Date.now();
+  await page.getByTestId('stats-basis-writing').click();
+  await expect(page.getByTestId('stats-year-total')).toContainText('写了');
+  const writingMs = Date.now() - t;
+  await page.keyboard.press('Escape');
+
   // 改一篇并保存
   await page.getByTestId('article-row').first().click();
   await doc(r).click();
@@ -84,11 +108,13 @@ test('一万篇文章的文件：打开、浏览、检索、保存都保持流�
   const mem = await r.app.evaluate(() => Math.round(process.memoryUsage().rss / 1e6));
   console.log(
     `[scale] 文件 ${(size / 1e6).toFixed(1)}MB；打开 ${openMs}ms；检索 罕见词 ${rareMs}ms / 常见词 ${commonMs}ms（${summary}）/ 单字 ${singleMs}ms；` +
-      `标签筛选 ${filterMs}ms；保存 ${saveMs}ms；主进程内存 ${mem}MB`,
+      `标签筛选 ${filterMs}ms；统计 ${statsMs}ms / 按实际动笔 ${writingMs}ms；保存 ${saveMs}ms；主进程内存 ${mem}MB`,
   );
   expect(openMs).toBeLessThan(5000);
   expect(saveMs).toBeLessThan(3000);
   expect(singleMs).toBeLessThan(5000);
+  expect(statsMs).toBeLessThan(1000);
+  expect(writingMs).toBeLessThan(1000);
 
   // 重开确认改动落盘
   await r.close();

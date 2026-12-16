@@ -1,7 +1,7 @@
 import { Editor } from '@tiptap/core';
 import { EditorState } from '@tiptap/pm/state';
-import { ArrowDown, ArrowUp, Eye, EyeOff, Pencil, Plus, Trash2, X } from 'lucide-react';
-import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { ArrowDown, ArrowUp, Eye, EyeOff, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { APP_NAME, FILE_EXTENSION } from '../../../shared/brand';
 import { formatInstant } from '../../../shared/time';
 import type { ArticleHistory, DocJson } from '../../../shared/types';
@@ -32,111 +32,12 @@ import { availableCuratedFonts, choiceLabel, fontLabel, namedSizes, NUMERIC_SIZE
 import { Rich, useT } from '../i18n';
 import { imeKey } from '../ime';
 import { citeTarget, closeDialog, openDialog, useStore, type DialogState } from '../store';
+import { Modal } from './Modal';
+import { StatsDialog } from './StatsDialog';
 
 // ---------------------------------------------------------------------------
 // 基础部件
 // ---------------------------------------------------------------------------
-
-/** 第一个对话框打开之前，焦点在页面的哪里。全部对话框关掉之后放回去。 */
-let focusBeforeDialogs: HTMLElement | null = null;
-
-const FOCUSABLE = 'button, [href], input, select, textarea, [tabindex]';
-
-/**
- * 模态对话框。打开期间，后面的页面是“惰性”的（App.tsx 给它加了 inert）：点不到、Tab 不到，
- * 键盘输入也不会落到后面的文章里——焦点一定在对话框之内。
- */
-function Modal(props: {
-  title: string;
-  children: ReactNode;
-  footer?: ReactNode;
-  onClose?: () => void;
-  width?: number;
-  testId?: string;
-}): React.JSX.Element {
-  const { onClose } = props;
-  const t = useT();
-  const boxRef = useRef<HTMLDivElement>(null);
-
-  // 在渲染阶段记下焦点原来的位置（早于对话框里的 autoFocus，也早于后面的页面变成惰性）。
-  useState(() => {
-    const active = document.activeElement;
-    if (active instanceof HTMLElement && active !== document.body && !active.closest('.modal-overlay')) {
-      focusBeforeDialogs = active;
-    }
-    return null;
-  });
-
-  useEffect(() => {
-    const box = boxRef.current;
-    // 对话框里没有自己要焦点的控件时，让对话框本身拿到焦点。
-    if (box && !box.contains(document.activeElement)) box.focus();
-    return () => {
-      // 只是换成了另一个对话框：焦点先不还。
-      if (document.querySelector('.modal-overlay')) return;
-      const back = focusBeforeDialogs;
-      focusBeforeDialogs = null;
-      if (back?.isConnected) back.focus();
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!onClose) return;
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape' && !imeKey(e)) {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
-  /** Tab 只在对话框里面转。 */
-  const onTab = (e: React.KeyboardEvent): void => {
-    if (e.key !== 'Tab') return;
-    const box = boxRef.current;
-    if (!box) return;
-    const items = [...box.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
-      (el) => el.tabIndex >= 0 && !el.hasAttribute('disabled') && el.offsetParent !== null,
-    );
-    const first = items[0];
-    const last = items[items.length - 1];
-    const active = document.activeElement;
-    if (!first || !last) {
-      e.preventDefault();
-      box.focus();
-    } else if (e.shiftKey ? active === first || active === box : active === last) {
-      e.preventDefault();
-      (e.shiftKey ? last : first).focus();
-    }
-  };
-
-  return (
-    <div className="modal-overlay" onKeyDown={onTab}>
-      <div
-        className="modal"
-        ref={boxRef}
-        tabIndex={-1}
-        style={{ width: props.width ?? 440 }}
-        role="dialog"
-        aria-modal="true"
-        data-testid={props.testId}
-      >
-        <div className="modal-head">
-          <h2>{props.title}</h2>
-          {onClose && (
-            <button className="icon-btn subtle" onClick={onClose} title={t.common.close}>
-              <X size={16} />
-            </button>
-          )}
-        </div>
-        <div className="modal-body">{props.children}</div>
-        {props.footer && <div className="modal-foot">{props.footer}</div>}
-      </div>
-    </div>
-  );
-}
 
 function PasswordField(props: {
   value: string;
@@ -795,11 +696,8 @@ function DocPreview({ doc }: { doc: DocJson | null }): React.JSX.Element {
   return <div className="history-doc" ref={ref} />;
 }
 
-type HistoryEntry =
-  | { key: string; kind: 'unsaved'; t: number }
-  | { key: string; kind: 'current'; t: number }
-  | { key: string; kind: 'version'; t: number; title: string; words: number }
-  | { key: string; kind: 'thinned'; t: number };
+/** 一次修改。内容还在的，words 是那一版的字数，delta 是比前一版（内容还在的那一版）多了几个字；最早的一版没有 delta。 */
+type HistoryEntry = { key: string; kind: 'unsaved' | 'current' | 'version' | 'thinned'; t: number; words: number | null; delta: number | null };
 
 function HistoryDialog({ articleId }: { articleId: string }): React.JSX.Element | null {
   const t = useT();
@@ -825,17 +723,23 @@ function HistoryDialog({ articleId }: { articleId: string }): React.JSX.Element 
 
   const entries = useMemo<HistoryEntry[]>(() => {
     if (!history || !meta) return [];
-    const out: HistoryEntry[] = [];
-    if (meta.dirty) out.push({ key: 'unsaved', kind: 'unsaved', t: meta.editedAt });
+    const make = (kind: HistoryEntry['kind'], key: string, time: number, words: number | null): HistoryEntry => ({ kind, key, t: time, words, delta: null });
     const versionTimes = new Set(history.versions.map((v) => v.t));
-    const lastSaved = history.modified.length ? history.modified[history.modified.length - 1]! : null;
-    if (lastSaved !== null) out.push({ key: 'current', kind: 'current', t: lastSaved });
-    const rest: HistoryEntry[] = history.versions.map((v) => ({ key: `v${v.t}`, kind: 'version', t: v.t, title: v.title, words: v.words }));
-    for (const time of history.modified.slice(0, -1)) {
-      if (!versionTimes.has(time)) rest.push({ key: `m${time}`, kind: 'thinned', t: time });
+    const lastSaved = history.modified.at(-1);
+    // 从旧到新排好，顺着算出每一版比前一版多了几个字，再倒过来显示
+    const out = [
+      ...history.versions.map((v) => make('version', `v${v.t}`, v.t, v.words)),
+      ...history.modified.slice(0, -1).filter((time) => !versionTimes.has(time)).map((time) => make('thinned', `m${time}`, time, null)),
+    ].sort((a, b) => a.t - b.t);
+    if (lastSaved !== undefined) out.push(make('current', 'current', lastSaved, history.savedWords));
+    if (meta.dirty) out.push(make('unsaved', 'unsaved', meta.editedAt, meta.words));
+    let before: number | null = null;
+    for (const e of out) {
+      if (e.words === null) continue;
+      if (before !== null) e.delta = e.words - before;
+      before = e.words;
     }
-    rest.sort((a, b) => b.t - a.t);
-    return [...out, ...rest];
+    return out.reverse();
   }, [history, meta]);
 
   useEffect(() => {
@@ -915,10 +819,12 @@ function HistoryDialog({ articleId }: { articleId: string }): React.JSX.Element 
                   data-kind={e.kind}
                 >
                   <span className="history-time">{label(e)}</span>
+                  {(e.kind === 'current' || e.kind === 'unsaved') && (
+                    <span className="history-sub">{t.history.modifiedAt(formatInstant(e.t, true))}</span>
+                  )}
                   <span className="history-sub">
-                    {e.kind === 'version' && t.history.versionSub(e.words)}
-                    {e.kind === 'thinned' && t.history.thinnedSub}
-                    {(e.kind === 'current' || e.kind === 'unsaved') && t.history.modifiedAt(formatInstant(e.t, true))}
+                    {e.words === null ? t.history.thinnedSub : t.history.words(e.words, e.delta)}
+                    {e.kind === 'version' && ` · ${t.history.restorable}`}
                   </span>
                 </button>
               </li>
@@ -1187,6 +1093,8 @@ export function DialogHost(): React.JSX.Element | null {
       return <DeleteCategoryDialog key={dialog.id} id={dialog.id} />;
     case 'history':
       return <HistoryDialog key={dialog.articleId} articleId={dialog.articleId} />;
+    case 'stats':
+      return <StatsDialog dialog={dialog} />;
     case 'time-range':
       return <TimeRangeDialog />;
     case 'defaults':

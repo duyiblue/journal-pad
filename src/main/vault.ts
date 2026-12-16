@@ -15,12 +15,13 @@ import { randomBytes } from 'node:crypto';
 import { JournalPadError } from '../shared/errors';
 import { catalog, LANGS, t, type NameKind } from '../shared/i18n';
 import { countText, DEFAULT_ALIGN, docToText, EMPTY_DOC, LEAF_PLACEHOLDER, makeExcerpt } from '../shared/text';
-import { isValidStamp, toLocalStamp } from '../shared/time';
+import { isValidStamp, stampDay, toLocalStamp } from '../shared/time';
 import type {
   ArticleHistory,
   ArticleMeta,
   ArticlePatch,
   Category,
+  DayWords,
   DocJson,
   FileSettings,
   RecoveryInfo,
@@ -582,6 +583,7 @@ export class Vault {
       createdAt: a.createdAt,
       modified: [...(h?.modified ?? NO_TIMES)],
       versions: (h?.versions ?? NO_VERSIONS).map((v) => ({ t: v.t, title: v.title, words: v.words })),
+      savedWords: this.s.articles.get(id)?.words ?? null,
     };
   }
 
@@ -590,6 +592,42 @@ export class Vault {
     const v = this.hist.get(id)?.versions.find((x) => x.t === time);
     if (!v) throw new JournalPadError('NOT_FOUND', t().errors.versionNotFound);
     return { title: v.title, doc: v.content.parseStrict() };
+  }
+
+  /**
+   * 每天实际写了多少字，只算 ids 这些文章；按日期从旧到新。
+   *
+   * 不另外记账，从历史版本推算：一篇文章先后的样子是各个旧版本、上次保存的那一版、眼前还没保存的这一版，
+   * 每一个比前一个多（少）的字数，算在它最后一次改动的那天。一篇文章同一天里的几次合起来，算净增或净减。
+   * 旧版本会自动精简，但每天最后一个总是留着的（见 retention.ts），所以按天算出来的不受影响。
+   */
+  writingLog(ids: readonly string[]): DayWords[] {
+    const days = new Map<string, DayWords>();
+    for (const id of ids) {
+      const cur = this.w.articles.get(id);
+      if (!cur || this.isBlank(cur)) continue;
+      const saved = this.s.articles.get(id);
+      const states = (this.hist.get(id)?.versions ?? NO_VERSIONS).map((v) => ({ t: v.t, words: v.words }));
+      if (saved) states.push({ t: saved.editedAt, words: saved.words });
+      if (cur !== saved) states.push({ t: cur.editedAt, words: cur.words });
+
+      /** 这篇文章每天净增的字数（减少了就是负的）。 */
+      const net = new Map<string, number>();
+      let before = 0;
+      for (const { t: time, words } of states) {
+        const day = stampDay(toLocalStamp(time));
+        net.set(day, (net.get(day) ?? 0) + words - before);
+        before = words;
+      }
+      for (const [day, n] of net) {
+        const total = days.get(day) ?? { day, added: 0, removed: 0, entries: 0 };
+        if (n > 0) total.added += n;
+        else total.removed -= n;
+        total.entries++;
+        days.set(day, total);
+      }
+    }
+    return [...days.values()].sort((a, b) => (a.day < b.day ? -1 : 1));
   }
 
   // ---- 修改：文章 -----------------------------------------------------------

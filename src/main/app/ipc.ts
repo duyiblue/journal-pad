@@ -331,6 +331,10 @@ export function registerIpc(deps: Deps): void {
       return need(ctx).vault.getVersionDoc(str(id), time);
     },
 
+    getWritingLog(ctx, ids) {
+      return need(ctx).vault.writingLog(strList(ids));
+    },
+
     // ---- 类别与标签 -----------------------------------------------------------
     addCategory(ctx, name) {
       const s = needEditable(ctx);

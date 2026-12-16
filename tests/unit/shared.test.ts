@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { searchVault } from '../../src/main/search';
 import { Vault } from '../../src/main/vault';
 import { compileQuery, countMatches, findAll, makeSnippet } from '../../src/shared/search';
-import { countText, DEFAULT_ALIGN, docToLines, docToText, EMPTY_DOC, isDocEmpty, makeExcerpt } from '../../src/shared/text';
+import { countText, DEFAULT_ALIGN, describeText, docToLines, docToText, EMPTY_DOC, isDocEmpty, makeExcerpt } from '../../src/shared/text';
 import {
   formatStampCompact,
   formatStampDate,
@@ -39,6 +39,52 @@ describe('字数统计', () => {
   it('日文、韩文也按字计', () => {
     expect(countText('こんにちは').words).toBe(5);
     expect(countText('안녕하세요').words).toBe(5);
+  });
+
+  it('字数分成汉字、标点、单词、数字、其他文字五样', () => {
+    const parts = (text: string): number[] => {
+      const s = countText(text);
+      expect(s.words, text).toBe(s.han + s.punct + s.latin + s.numbers + s.other);
+      return [s.han, s.punct, s.latin, s.numbers, s.other];
+    };
+    expect(parts('今天学了 TypeScript 和 React 18。')).toEqual([5, 1, 2, 1, 0]);
+    expect(parts('3.14 约等于 50% 的 A4 纸')).toEqual([5, 0, 1, 2, 0]);
+    expect(parts('人々は「こんにちは」と言う！ＯＫ')).toEqual([3, 3, 0, 0, 10]);
+    expect(parts('a - b 😀😀')).toEqual([0, 2, 2, 0, 0]);
+  });
+
+  it('中文标点每个算 1 字，……和——各算 2；外文行里的引号、破折号跟着单词走', () => {
+    expect(countText('“等等……”他说。')).toMatchObject({ words: 9, punct: 5 });
+    expect(countText('“走吧。”——他转身就走。')).toMatchObject({ words: 13, punct: 6 });
+    expect(countText('“……”')).toMatchObject({ words: 4, punct: 4 });
+    expect(countText('他说“Hello”，然后走了。')).toMatchObject({ words: 11, punct: 4, latin: 1 });
+    expect(countText('这件事don’t panic就好')).toMatchObject({ words: 7, punct: 0, latin: 2 });
+    expect(countText('“Hello,” she said — don’t stop…')).toMatchObject({ words: 6, punct: 1, latin: 5 });
+    // 一行一行分开看
+    expect(countText('“你好”\n“Hello”')).toMatchObject({ words: 5, punct: 2, latin: 1 });
+  });
+
+  it('只有汉字和中文标点时，字数等于字符数', () => {
+    const pool = [...'今天下了雪〇々，。！？、：；（）《》「」“”‘’…—· 　'];
+    let seed = 20261214;
+    const pick = (n: number): number => (seed = (seed * 1664525 + 1013904223) >>> 0) % n;
+    for (let i = 0; i < 300; i++) {
+      const text = Array.from({ length: pick(40) }, () => pool[pick(pool.length)]).join('');
+      const s = countText(text);
+      expect(s.words, text).toBe(s.chars);
+      expect(s.chars + s.spaces, text).toBe([...text].length);
+    }
+  });
+
+  it('计空白的字符数：空格、全角空格、制表符算；换行、看不见的字符、引用的占位符不算', () => {
+    const invisible = String.fromCharCode(0x200b, 0xfeff, 0xfffc);
+    expect(countText(`你 好　吗\t？\n${invisible}是`)).toMatchObject({ chars: 5, spaces: 3 });
+  });
+
+  it('段落和句子：空段落不算，段内换行不另起一段；只有标点的不算一句', () => {
+    const blocks = ['今天下雪了。晚上读书！真的吗？', '', ' 　', '没有句号的一行\n换行之后又一句。', '“……”', '他说：“你好。”然后走了。'];
+    expect(describeText(blocks)).toEqual({ ...countText(blocks.join('\n')), paragraphs: 4, sentences: 7 });
+    expect(describeText([''])).toMatchObject({ words: 0, paragraphs: 0, sentences: 0 });
   });
 });
 

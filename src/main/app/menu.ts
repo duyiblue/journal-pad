@@ -139,6 +139,7 @@ export function buildMenu(config: AppConfig): void {
       { label: m.citeBack, accelerator: 'CmdOrCtrl+[', click: command('citeBack') },
       { type: 'separator' },
       { label: m.history, click: command('showHistory') },
+      { label: m.stats, click: command('showStats') },
       { label: m.trash, click: command('trashArticle') },
       { type: 'separator' },
       { label: m.manage, click: command('manage') },

@@ -3,7 +3,7 @@
  * 英文界面那一遍（tour-en-*）是 README 和 docs/images/ 里的图，中文界面那一遍（tour-*）是 docs/zh-CN/images/ 里的图。
  */
 import { expect, test } from '@playwright/test';
-import { addTag, answerPrompt, createFile, doc, launch, save, spot, writeArticle, type Running } from './helpers';
+import { addTag, answerPrompt, createFile, doc, generateFile, launch, openFile, save, spot, writeArticle, type Running } from './helpers';
 
 /** 把光标移到正文末尾的按键（macOS 上 End 键只滚动、不移动光标）。 */
 const DOC_END = process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End';
@@ -230,3 +230,16 @@ test('界面巡览（英文界面）', async () => {
     '(“A Weekend by the Sea”, Dec 5, 2026)',
   );
 });
+
+for (const [language, name] of [['zh', 'tour'], ['en', 'tour-en']] as const) {
+  // 统计页要有一大批文章才看得出样子：用生成的示例文件
+  test(`界面巡览：整个文件的字数统计（${language}）`, async () => {
+    r = await launch({ language });
+    const { page } = r;
+    await openFile(r, generateFile(r, 3000, language));
+    await page.getByTestId('list-foot').click();
+    await expect(page.getByTestId('stats-longest').locator('button')).toHaveCount(5);
+    await page.locator('[data-day][data-level="4"]').nth(20).hover();
+    await r.shot(`${name}-7-stats`);
+  });
+}

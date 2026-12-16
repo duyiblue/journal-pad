@@ -19,6 +19,8 @@ function count(n: number, one: string, many: string): string {
 }
 const entries = (n: number): string => count(n, 'entry', 'entries');
 const matches = (n: number): string => count(n, 'match', 'matches');
+/** “1 word” / “1,234 words” */
+const words = (n: number): string => `${n.toLocaleString()} ${n === 1 ? 'word' : 'words'}`;
 
 export const en: Messages = {
   language: {
@@ -48,6 +50,7 @@ export const en: Messages = {
     quote: (s) => `“${s}”`,
     colon: (label, detail) => `${label}: ${detail}`,
     shortcut: (label, keys) => `${label} (${keys})`,
+    words,
   },
 
   time: {
@@ -56,6 +59,7 @@ export const en: Messages = {
     yearMonth: (y, m) => `${MONTHS[m - 1]} ${y}`,
     year: (y) => String(y),
     month: (m) => MONTHS[m - 1] ?? String(m),
+    monthShort: (m) => MONTHS_SHORT[m - 1] ?? String(m),
     range: (from, to) => `${from} – ${to}`,
     since: (from) => `From ${from}`,
     until: (to) => `Until ${to}`,
@@ -96,6 +100,7 @@ export const en: Messages = {
     newArticle: 'New Entry',
     citeBack: 'Back to Citation',
     history: 'Version History…',
+    stats: 'Word Count…',
     trash: 'Move to Trash',
     manage: 'Manage Categories & Tags…',
     format: 'Format',
@@ -422,7 +427,7 @@ export const en: Messages = {
     unsyncedDot: 'Changes to this entry couldn’t be synced; for now they exist only in this window',
     dirtyDot: 'Unsaved changes',
     hits: (n, capped) => (capped ? `${n}+ matches` : matches(n)),
-    sort: { inherent: 'By Entry Date', created: 'By Date Created', edited: 'By Date Modified', title: 'By Title' },
+    sort: { inherent: 'By Entry Date', created: 'By Date Created', edited: 'By Date Modified', title: 'By Title', words: 'By Word Count' },
     searchPlaceholder: 'Search all entries',
     searchPlaceholderShort: 'Search',
     searchTitle: 'Exact match in the titles and text of all entries',
@@ -432,6 +437,8 @@ export const en: Messages = {
     sortBy: 'Sort by',
     newestFirst: 'Newest first (click to change)',
     oldestFirst: 'Oldest first (click to change)',
+    mostFirst: 'Most words first (click to change)',
+    fewestFirst: 'Fewest words first (click to change)',
     emptyTrash: 'Empty Trash',
     newArticle: 'New Entry',
     categoryChip: (name) => `Category: ${name}`,
@@ -445,6 +452,8 @@ export const en: Messages = {
     noneMatch: 'No entries match these filters.',
     count: (n) => entries(n),
     trashCount: (n) => `Trash: ${entries(n)}`,
+    total: (n) => words(n),
+    totalTitle: 'See the word count of these entries',
   },
 
   editor: {
@@ -577,9 +586,9 @@ export const en: Messages = {
     dirty: (key) => `Unsaved · ${key} to save`,
     saved: 'Saved',
     savedAt: (time) => `Saved ${time}`,
-    wordsTitle: 'Each Chinese character counts as one word; English is counted by words',
+    wordsTitle: 'Each Chinese character counts as one word; English is counted by words. Click for details',
     words: (total, selected) =>
-      selected > 0 ? `${selected.toLocaleString()} of ${total.toLocaleString()} words` : `${total.toLocaleString()} ${total === 1 ? 'word' : 'words'}`,
+      selected > 0 ? `${selected.toLocaleString()} of ${total.toLocaleString()} words` : words(total),
     charsTitle: 'Characters, not counting spaces',
     chars: (total, selected) =>
       selected > 0
@@ -690,12 +699,58 @@ export const en: Messages = {
     created: (time) => `Created ${time}`,
     loading: 'Loading…',
     neverSaved: 'This entry hasn’t been saved yet.',
-    versionSub: (words) => `${count(words, 'word', 'words')} · Can be restored`,
+    words: (n, delta) => `${words(n)}${delta ? ` (${delta > 0 ? '+' : '−'}${Math.abs(delta).toLocaleString()})` : ''}`,
+    restorable: 'Can be restored',
     thinnedSub: 'Modification recorded; content thinned out',
     modifiedAt: (time) => `Modified ${time}`,
     thinnedNote: 'Only the time of this modification was kept; the content from then has been thinned out automatically.',
     currentNote: 'This is the version saved on disk. To go back to it, undo, or use File › Discard Unsaved Changes.',
     pickNote: 'Select a version on the left to see its content.',
+  },
+
+  stats: {
+    title: 'Word Count',
+    entryTab: 'This Entry',
+    fileTab: 'Whole File',
+
+    whole: 'Entire text',
+    selection: 'Selection',
+    words: 'Words',
+    parts: { han: 'Chinese characters', punct: 'Punctuation and symbols', latin: 'English words', numbers: 'Numbers', other: 'Other characters' },
+    wordsNoPunct: 'Words, not counting punctuation',
+    chars: 'Characters, not counting spaces',
+    charsWithSpaces: 'Characters, counting spaces',
+    paragraphs: 'Paragraphs',
+    sentences: 'Sentences',
+    entryHint:
+      'Each English word and each number counts as one word; so does each Chinese character and each Chinese punctuation mark. The title isn’t included.',
+
+    scope: { all: 'All Entries', list: 'Current List' },
+    entries: 'Entries',
+    total: 'Words',
+    average: 'Average per entry',
+    days: 'Days with entries',
+    previousYear: 'Previous year',
+    nextYear: 'Next year',
+    basis: { date: 'By Entry Date', writing: 'By Day Written' },
+    basisTitle: {
+      date: 'How many words the entries of each day have',
+      writing: 'How many words were actually written each day: what was written in an entry that day, minus what was deleted',
+    },
+    dateSummary: (n, w) => `${entries(n)}, ${words(w)}`,
+    writingSummary: (added, removed) => `${words(added)} written${removed > 0 ? `, ${removed.toLocaleString()} deleted` : ''}`,
+    nothing: 'nothing',
+    nothingWritten: 'Nothing has been written yet.',
+    less: 'Less',
+    more: 'More',
+    dateHint: 'Point at a day to see how much was written.',
+    writingHint:
+      'Worked out from the earlier versions: the words an entry has at the end of a day beyond what it had before count as written that day. Pasted text counts too.',
+    categories: 'Categories',
+    tags: 'Tags',
+    noTags: 'None of these entries has a tag.',
+    longest: 'Longest Entries',
+    empty: 'No entries yet.',
   },
 
   timeRange: {
@@ -725,8 +780,7 @@ export const en: Messages = {
     lastSaved: 'Last saved',
     saveCount: (n) => ` (save #${n})`,
     articles: 'Entries',
-    stats: (total, words, trash) =>
-      `${entries(total)}, ${words.toLocaleString()} ${words === 1 ? 'word' : 'words'}${trash ? `; ${entries(trash)} in the Trash` : ''}`,
+    stats: (total, n, trash) => `${entries(total)}, ${words(n)}${trash ? `; ${entries(trash)} in the Trash` : ''}`,
     showInFolder: 'Show in Folder',
     openBackups: 'Open Backups Folder',
     backupsHint:
@@ -757,6 +811,14 @@ export const en: Messages = {
           `The search box at the top of the list does an exact match across the titles and text of **all entries** ([[${mod}⇧F]]).`,
           `[[${mod}F]] finds and replaces within the **current entry**.`,
           'The sidebar filters by category, tag, and entry date, and the filters can be combined.',
+        ],
+      },
+      {
+        heading: 'Word Count',
+        items: [
+          'Click the word count in the status bar for the details of this entry: how many Chinese characters, punctuation marks, English words and numbers it has, and how many paragraphs and sentences. If some text is selected, the selection is listed separately.',
+          'The Whole File page covers every entry: how much was written in each month, on each day, in each category and tag, and which entries are the longest. The days of a year can be shown by entry date, or by the day you actually did the writing.',
+          'At the bottom of the entry list is the total word count of the entries listed. It follows your filters and search; click it to see the statistics of just those entries.',
         ],
       },
       {
