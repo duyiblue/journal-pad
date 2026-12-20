@@ -25,6 +25,13 @@
     "dist:dmg": "electron-vite build && electron-builder --mac"
   },
   "devDependencies": {
+    "@fontsource-variable/arimo": "5.3.1",
+    "@fontsource-variable/noto-sans-sc": "5.3.2",
+    "@fontsource-variable/noto-serif-sc": "5.3.2",
+    "@fontsource-variable/source-code-pro": "5.3.2",
+    "@fontsource/lxgw-wenkai": "5.3.1",
+    "@fontsource/tinos": "5.3.1",
+    "@free-fonts/zhuque-fangsong": "1.0.0",
     "@playwright/test": "^1.65.1",
     "@tiptap/core": "^3.35.0",
     "@tiptap/extension-text-align": "^3.35.0",

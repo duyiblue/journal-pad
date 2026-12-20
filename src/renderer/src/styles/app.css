@@ -1795,6 +1795,12 @@ body.resizing * {
   margin: 4px 2px;
   background: var(--border);
 }
+/* 一组菜单项上面的小标题（字体菜单：自带字体 / 本机字体）。 */
+.menu-group {
+  padding: 4px 10px 2px;
+  font-size: 11px;
+  color: var(--text-3);
+}
 .menu-empty {
   padding: 10px;
   color: var(--text-3);

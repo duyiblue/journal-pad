@@ -20,13 +20,14 @@ import {
   Underline,
   Undo2,
 } from 'lucide-react';
-import { useMemo, useState, useSyncExternalStore } from 'react';
+import { Fragment, useMemo, useState, useSyncExternalStore } from 'react';
 import { CITE_SHOWS, type CiteStyle } from '../../../shared/types';
 import { citeName, copyCitation, inNativeField, pasteCitation, setCiteStyle } from '../actions';
 import { brief, citeLabel } from '../editor/citation';
 import { controller, type Align, type EditorSnapshot } from '../editor/controller';
 import {
-  availableCuratedFonts,
+  availableLocalFonts,
+  BUNDLED_FONTS,
   choiceLabel,
   choiceMatches,
   familyToValue,
@@ -76,7 +77,7 @@ function FontMenu({ value, disabled }: { value: EditorSnapshot['fontFamily']; di
   const [filter, setFilter] = useState('');
   const [system, setSystem] = useState<string[]>([]);
   const [showAll, setShowAll] = useState(false);
-  const curated = useMemo(() => availableCuratedFonts(), []);
+  const local = useMemo(() => availableLocalFonts(), []);
   const defaultName = fontLabel(defaultFont);
   const label =
     value === 'mixed'
@@ -85,6 +86,13 @@ function FontMenu({ value, disabled }: { value: EditorSnapshot['fontFamily']; di
         ? t.fonts.defaultIs(defaultName === t.fonts.default ? t.fonts.system : defaultName)
         : fontLabel(value);
   const needle = filter.trim().toLowerCase();
+  // 两组：自带的在前，本机的在后；筛选时只留对得上的，一项都不剩的那一组连标题一起不显示
+  const groups = [
+    { title: t.fonts.bundled, fonts: BUNDLED_FONTS },
+    { title: t.fonts.local, fonts: local },
+  ]
+    .map((g) => ({ ...g, fonts: g.fonts.filter((f) => !needle || choiceMatches(f, needle)) }))
+    .filter((g) => g.fonts.length > 0);
   const matchedSystem = needle || showAll ? system.filter((f) => f.toLowerCase().includes(needle)).slice(0, 400) : [];
 
   return (
@@ -133,22 +141,26 @@ function FontMenu({ value, disabled }: { value: EditorSnapshot['fontFamily']; di
                 <div className="menu-sep" />
               </>
             )}
-            {curated
-              .filter((f) => !needle || choiceMatches(f, needle))
-              .map((f) => (
-                <button
-                  key={f.value}
-                  className={`menu-item ${value === f.value ? 'on' : ''}`}
-                  style={{ fontFamily: f.value }}
-                  onMouseDown={keepFocus}
-                  onClick={() => {
-                    controller.setFontFamily(f.value);
-                    close();
-                  }}
-                >
-                  {choiceLabel(f)}
-                </button>
-              ))}
+            {groups.map((group, i) => (
+              <Fragment key={group.title}>
+                {i > 0 && <div className="menu-sep" />}
+                <div className="menu-group">{group.title}</div>
+                {group.fonts.map((f) => (
+                  <button
+                    key={f.value}
+                    className={`menu-item ${value === f.value ? 'on' : ''}`}
+                    style={{ fontFamily: f.value }}
+                    onMouseDown={keepFocus}
+                    onClick={() => {
+                      controller.setFontFamily(f.value);
+                      close();
+                    }}
+                  >
+                    {choiceLabel(f)}
+                  </button>
+                ))}
+              </Fragment>
+            ))}
             {system.length > 0 && !needle && !showAll && (
               <>
                 <div className="menu-sep" />

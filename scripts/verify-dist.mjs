@@ -8,7 +8,7 @@
  *   1. 生成一个用“正式强度”密钥派生（scrypt N = 2^18）加密的示例文件；
  *   2. 启动打包好的应用并让它打开这个文件：第一次打开先选界面语言（这里选英文，顺便确认英文那套文案在包里），
  *      然后错误的密码被拒绝，正确的密码能进去；
- *   3. 新建一篇文章、加粗、保存；确认这期间整个进程树没有任何对外的网络连接；
+ *   3. 新建一篇文章、加粗、保存；确认自带的字体都在包里、读得进来；确认这期间整个进程树没有任何对外的网络连接；
  *   4. 退出后用独立的 Python 解密工具确认改动确实写进了文件，且磁盘上没有明文；
  *   5. 再启动一次：不再问语言，仍是英文界面；从“最近打开”进入，确认内容和格式都在。
  *
@@ -37,6 +37,8 @@ const PASSWORD = 'correct-horse-battery'; // 示例文件的密码（见 tests/u
 const SEEDED = 25;
 const TITLE = '成品验证';
 const BODY = '这一段是在打包后的应用里写下的';
+/** 自带的字体（字体文件在应用里的那几款，见 src/renderer/src/styles/fonts.ts）。 */
+const BUNDLED_FAMILIES = ['Noto Serif SC', 'Noto Sans SC', 'LXGW WenKai', 'Zhuque Fangsong', 'Tinos', 'Arimo', 'Source Code Pro'];
 
 function step(message) {
   console.log(`  ✓ ${message}`);
@@ -216,6 +218,17 @@ async function main() {
     await page.keyboard.press('Meta+s');
     await waitFor('保存完成', async () => !/dirty/.test((await page.getByTestId('save-state').getAttribute('class')) ?? ''));
     step('新建文章、加粗、⌘S 保存（保存之前文件一个字节都没变）');
+
+    // 自带字体：每一款都读得进来（放在查网络连接之前：读字体也不许碰网络）；许可文件带在成品里
+    const faces = await page.evaluate(
+      (families) => Promise.all(families.map(async (family) => (await document.fonts.load(`16px "${family}"`, '永A')).map((face) => face.status))),
+      BUNDLED_FAMILIES,
+    );
+    BUNDLED_FAMILIES.forEach((family, i) => {
+      if (!faces[i].length || faces[i].some((status) => status !== 'loaded')) fail(`自带字体 ${family} 没有读进来（${faces[i].join('、') || '应用里没有它'}）`);
+    });
+    if (!existsSync(join(dirname(bin), '..', 'Resources', 'FONT-LICENSES.txt'))) fail('成品里没有带上字体的许可文件 FONT-LICENSES.txt');
+    step(`自带的 ${BUNDLED_FAMILIES.length} 款字体都读得进来，许可文件带在成品里`);
 
     const external = externalSockets(app.proc.pid);
     if (external.length) fail(`发现对外的网络连接：\n${external.join('\n')}`);

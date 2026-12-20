@@ -260,6 +260,22 @@ These were all learned the hard way; please keep them when changing the interfac
   for the other attribute, and leaves marks with nothing in them when a value is set back to default: `setFont`.
   A `textStyle` mark always carries a font or a size. `setFont` removes the mark when both are back to default, and a pasted `<span>` counts
   only if it really has a font family or an absolute font size (not when it has only a color, say).
+
+- **Seven fonts come with the app; every other font is whatever the computer has.** A document stores a `font-family` value (a list of font names, tried in order), never a font,
+  so text set in a font the computer lacks is drawn in the next name on the list, and the same entry looks different from one computer to the next.
+  The app can’t fetch a font when one is needed (no network), so the only way to make an entry look the same everywhere is to carry the fonts.
+  The fonts under Built-in Fonts in the font menu (`BUNDLED_FONTS` in `editor/fonts.ts`) have their font files inside the app: Songti is Noto Serif SC, Heiti is Noto Sans SC,
+  Kaiti is LXGW WenKai, Fangsong is Zhuque Fangsong, and there is Source Code Pro. The Chinese ones are called by the kind of typeface, as in Word, not by the fonts’ own names
+  (About and the README say which fonts they are). The fonts the computer has are the other group (`LOCAL_FONTS`, shown only when installed, and “all fonts on this computer” from `queryLocalFonts()`).
+  Times New Roman and Arial may not be redistributed, so those two items name the computer’s own copy first and a bundled font with the same letter widths second
+  (Tinos, Arimo: lines break in the same places). None of the three Latin fonts has Chinese characters; their values name the bundled Songti or Heiti next,
+  so the Chinese in such text is the same everywhere as well.
+  The files come from npm packages (devDependencies with locked versions, imported in `styles/fonts.ts`); nothing is fetched at run time, and the font files are not in the repository.
+  Chromium loads them as web fonts from the app’s own files, and only the pieces in use: the large Chinese fonts are cut into about a hundred slices each.
+  `bundledFontStyles` in `electron.vite.config.mts` rewrites the packages’ style sheets on the way in: the family is the font’s real name (that is what documents store,
+  not the “… Variable” the package calls it), nothing else stands in while a font is being read (`font-display: block`), and only the woff2 copy is taken.
+  All seven are under the SIL Open Font License, which requires the copyright notices and the license text to travel with every copy:
+  `build/FONT-LICENSES.txt`, packaged into the app’s resources. `tests/renderer/fonts.test.ts` checks the menu, the imported packages and that file against each other.
 - **The format painter is a mode, and it never paints something the user didn’t select with it.** The rules for what is picked up and what is painted
   are at the top of `editor/painter.ts`; they follow Word (text formatting always, the paragraph’s alignment only when whole paragraphs are involved,
   a click paints the word under the cursor), except that lists are not carried: here a list is document structure, not a paragraph property.
@@ -460,6 +476,9 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   (an inline one must be listed in `INLINE_TYPES`, or the paragraph around it falls apart into several lines), and so must `doc_to_text` in `tools/decrypt.py`; update `docs/FILE_FORMAT.md`.
   The citation node (`editor/citation.ts`) is a worked example of an inline node with attributes.
   The format painter carries every mark automatically; a new paragraph attribute (indentation, spacing) has to be added to it by hand (`PaintFormat` in `editor/painter.ts`). If older versions of the app would lose information when opening such a file, bump `PAYLOAD_VERSION`.
+- **Another built-in font**: add its npm package as a devDependency at an exact version (a license that allows redistribution with software; no install scripts, no dependencies; if it isn’t published by the font’s own project,
+  compare its glyphs with the upstream release first), import its style sheets in `src/renderer/src/styles/fonts.ts`, add it to `BUNDLED_FONTS`, and add its copyright notice to `build/FONT-LICENSES.txt`.
+  `tests/renderer/fonts.test.ts` fails until the three agree. The family name written into documents can’t be changed later without changing how existing entries look.
 - **Binary content such as images**: the content-block area is already “arbitrary bytes + references”, so binary blocks can go there directly, with a reference added to the index.
 - **File-level settings**: the index reserves `settings`.
 - **New IPC calls**: add a line to `InvokeApi` in `src/shared/api.ts`, then implement it in `src/main/app/ipc.ts`; the types force both sides to agree.

@@ -1,5 +1,6 @@
 import { Fragment, Slice, type Mark, type Node as PMNode } from '@tiptap/pm/model';
 import { afterEach, expect, it } from 'vitest';
+import { BUNDLED_FONTS } from '../../src/renderer/src/editor/fonts';
 import { DEFAULT_ALIGN } from '../../src/shared/text';
 import type { DocJson } from '../../src/shared/types';
 import { bootRenderer, caretIn, select, typeText, type Rig } from './harness';
@@ -166,6 +167,21 @@ const pendingStyle = (r: Rig): Style | null => (pending(r).find((mark) => mark.t
 
 const SONG = 'Songti SC';
 const KAI = 'Kaiti SC';
+
+it('自带的每一款字体：选哪一款，文档里存的就是它的值', async () => {
+  rig = await bootRenderer();
+  const { main, actions, controller } = rig;
+  await actions.newArticle();
+  const a = rig.current();
+
+  for (const font of BUNDLED_FONTS) {
+    controller.setFontFamily(font.value);
+    typeText(controller, '字');
+  }
+  await main.settle();
+  expect(styles(main.vault.getDoc(a))[0]!.map(([, style]) => style?.fontFamily)).toEqual(BUNDLED_FONTS.map((font) => font.value));
+  expect(main.reported).toEqual([]);
+});
 
 it('没有选区时把字号改回默认：接着打的字不带 textStyle；这一下只换了“接下来用什么格式”，不动文档', async () => {
   rig = await bootRenderer();

@@ -189,6 +189,21 @@ Marks:
 | `bold` / `italic` / `underline` / `strike` | Bold / italic / underline / strikethrough | |
 | `textStyle` | Font and size | `fontFamily`: a CSS font-family value or `null`; `fontSize`: size in points (a number) or `null`. The app never creates a `textStyle` in which both are `null` |
 
+`fontFamily` is a list of font names, tried in order as in CSS; the file never contains a font. The app’s built-in fonts are written as the values below.
+Their font files are part of the app, not of the file: a reader that doesn’t have a font uses the next name in the list.
+
+| In the font menu | `fontFamily` |
+| --- | --- |
+| Songti (宋体) | `"Noto Serif SC", "Songti SC", SimSun, serif` |
+| Heiti (黑体) | `"Noto Sans SC", "Heiti SC", SimHei, sans-serif` |
+| Kaiti (楷体) | `"LXGW WenKai", "Kaiti SC", KaiTi, serif` |
+| Fangsong (仿宋) | `"Zhuque Fangsong", STFangsong, FangSong, serif` |
+| Times New Roman | `"Times New Roman", Tinos, "Noto Serif SC", serif` |
+| Arial | `Arial, Arimo, "Noto Sans SC", sans-serif` |
+| Source Code Pro | `"Source Code Pro", "Noto Sans SC", monospace` |
+
+Any other value names fonts installed on the computer where it was chosen (for example `"PingFang SC", sans-serif`), or came in with pasted text.
+
 Every paragraph states its alignment; there is no “not set” value. A new entry starts with one empty paragraph in the default alignment (`DEFAULT_ALIGN` in `src/shared/text.ts`, currently `"justify"`).
 Files written by earlier versions may have paragraphs with `"textAlign": null`, and an untouched new entry was a single empty paragraph with no `attrs` at all (`{"type":"paragraph"}`); both meant the default alignment, and readers treat them as the default alignment (currently `"justify"`). The app converts these two spellings once, where stored content is read (`explicitAlign` in `src/main/vault.ts`); nothing else knows about them. Such paragraphs are written out with an explicit value the next time the entry is changed and saved.
 

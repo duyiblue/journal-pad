@@ -57,6 +57,8 @@ End-to-end tests run the build in `out/`: after changing `src/`, run `npm run bu
 - **Files are always written through `writeFileAtomic`**, calling `prepareSave()` first and `commit()` only after the write succeeds.
 - **No plaintext content on disk, ever**: files, recovery journals and backups are all encrypted; `config.json` and the logs must not contain titles, text, tag names or passwords. Logs record only the error type and call stack, never `error.message`.
 - **No network**: don’t add dependencies or features that make requests; the renderer stays sandboxed with its CSP.
+- **Built-in fonts come only from version-locked npm packages** imported in `src/renderer/src/styles/fonts.ts`: licenses that allow redistribution, no install scripts, nothing fetched at run time, no font files committed to the repository.
+  The font menu (`BUNDLED_FONTS` in `editor/fonts.ts`), those packages and `build/FONT-LICENSES.txt` must agree (`tests/renderer/fonts.test.ts`). Section 6 of `docs/ARCHITECTURE.md` has the rationale.
 - Changing the disk format means updating `docs/FILE_FORMAT.md` and `tools/decrypt.py` together (`tests/unit/interop.test.ts` cross-checks against it); a change that would make older versions lose information when reading a file must bump the version number.
 - Cryptography uses only Node’s built-in `crypto`: no hand-written algorithms, no native modules.
 

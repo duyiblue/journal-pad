@@ -265,6 +265,104 @@ test('字体与字号', async () => {
   await expect(doc(r).locator('span[style*="font-family"]')).toHaveText('需要调整的文字');
 });
 
+/** 正文里的字实际是用哪些字体画出来的：[字体名, 是不是应用里带的字体文件]。 */
+async function paintedWith(): Promise<[string, boolean][]> {
+  const cdp = await r.page.context().newCDPSession(r.page);
+  await cdp.send('DOM.enable');
+  await cdp.send('CSS.enable');
+  const { root } = await cdp.send('DOM.getDocument');
+  const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: '.page-body .jp-doc p' });
+  const { fonts } = await cdp.send('CSS.getPlatformFontsForNode', { nodeId });
+  await cdp.detach();
+  return fonts.map((font) => [font.familyName, font.isCustomFont]);
+}
+
+test('自带字体：菜单里单独一组；选了哪一款，字就用应用里带的那款字体文件画出来', async () => {
+  const { page } = r;
+  await writeArticle(r, '自带字体', '永和九年 Journal 123');
+  const pick = async (name: string): Promise<void> => {
+    await selectAll();
+    await page.getByTestId('tb-font').click();
+    await page.getByTestId('font-menu').locator('.menu-item', { hasText: new RegExp(`^${name}$`) }).click();
+    await expect(page.getByTestId('tb-font')).toContainText(name);
+    await page.evaluate(() => document.fonts.ready);
+  };
+
+  // 菜单：“默认字体”下面先是自带的一组七项，再是本机的
+  await page.getByTestId('tb-font').click();
+  const menu = page.getByTestId('font-menu');
+  await expect(menu.locator('.menu-group')).toHaveText(['自带字体', '本机字体']);
+  expect((await menu.locator('.menu-scroll .menu-item').allTextContents()).slice(0, 8)).toEqual([
+    '默认字体',
+    '宋体',
+    '黑体',
+    '楷体',
+    '仿宋',
+    'Times New Roman',
+    'Arial',
+    'Source Code Pro',
+  ]);
+  await page.keyboard.press('Escape');
+
+  // 中文四款：汉字、字母、数字全都出自应用里带的那一款
+  const cjk: [string, RegExp][] = [
+    ['宋体', /^Noto Serif SC/],
+    ['黑体', /^Noto Sans SC/],
+    ['楷体', /^LXGW WenKai/],
+    ['仿宋', /^Zhuque Fangsong/],
+  ];
+  for (const [name, family] of cjk) {
+    await pick(name);
+    expect(await paintedWith(), name).toEqual([[expect.stringMatching(family), true]]);
+  }
+  await expect(doc(r).locator('p span')).toHaveAttribute('style', 'font-family: "Zhuque Fangsong", STFangsong, FangSong, serif;');
+
+  // 西文三款里没有汉字：汉字落到自带的宋体 / 黑体上，不落到本机字体上
+  await pick('Source Code Pro');
+  expect((await paintedWith()).sort()).toEqual([
+    [expect.stringMatching(/^Noto Sans SC/), true],
+    [expect.stringMatching(/^Source Code Pro/), true],
+  ]);
+  // Times New Roman、Arial：字母用本机的那一款，本机没有才用自带的同宽字体
+  const latin: [string, string, RegExp, RegExp][] = [
+    ['Times New Roman', 'Times New Roman', /^Tinos/, /^Noto Serif SC/],
+    ['Arial', 'Arial', /^Arimo/, /^Noto Sans SC/],
+  ];
+  for (const [name, local, standIn, hanzi] of latin) {
+    await pick(name);
+    const fonts = await paintedWith();
+    expect(fonts, name).toHaveLength(2);
+    expect(fonts).toContainEqual([expect.stringMatching(hanzi), true]);
+    expect(fonts.some(([family, bundled]) => (bundled ? standIn.test(family) : family === local))).toBe(true);
+  }
+
+  // 楷体的粗体是另一份字体文件，不是把常规的描粗
+  await pick('楷体');
+  await page.getByTestId('tb-bold').click();
+  await page.evaluate(() => document.fonts.ready);
+  const loaded = await page.evaluate(() => [...document.fonts].filter((f) => f.status === 'loaded').map((f) => `${f.family} ${f.weight}`));
+  expect(loaded.map((face) => face.replaceAll('"', ''))).toContain('LXGW WenKai 700');
+});
+
+test('正文的默认字体也能选自带的：没单独设过字体的文字跟着换', async () => {
+  const { page } = r;
+  await writeArticle(r, '默认字体', '永和九年');
+  expect((await paintedWith()).every(([, bundled]) => !bundled)).toBe(true); // 出厂的默认字体是系统字体
+
+  await page.getByTestId('tb-font').click();
+  await page.getByTestId('font-menu').locator('.menu-item', { hasText: '设置正文默认字体与字号' }).click();
+  const select = page.getByTestId('default-font');
+  await expect(select.locator('optgroup')).toHaveCount(2);
+  expect(await select.locator('optgroup').evaluateAll((groups) => groups.map((g) => (g as HTMLOptGroupElement).label))).toEqual(['自带字体', '本机字体']);
+  await select.selectOption({ label: '楷体' });
+  await page.getByTestId('dlg-defaults').getByRole('button', { name: '完成' }).click();
+  await page.evaluate(() => document.fonts.ready);
+
+  expect(await paintedWith()).toEqual([[expect.stringMatching(/^LXGW WenKai/), true]]);
+  await expect(doc(r).locator('span[style*="font-family"]')).toHaveCount(0); // 文章内容没动
+  await expect(page.getByTestId('tb-font')).toContainText('楷体');
+});
+
 test('项目符号列表与编号列表', async () => {
   const { page } = r;
   await writeArticle(r, '列表', '第一项');

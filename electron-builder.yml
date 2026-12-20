@@ -11,6 +11,10 @@ directories:
 files:
   - out/**/*
   - package.json
+# 自带字体的版权声明和许可全文：字体的许可要求每一份拷贝都带着它们。
+extraResources:
+  - from: build/FONT-LICENSES.txt
+    to: FONT-LICENSES.txt
 asar: true
 npmRebuild: false
 # 不发布、不自动更新。仓库在 GitHub 上：不写这一行的话，打 dmg / zip、Windows 安装包、AppImage 时

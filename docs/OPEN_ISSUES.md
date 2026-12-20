@@ -122,6 +122,11 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
     Entries that were permanently deleted are gone from it, and so is anything in the Trash unless the list is showing the Trash.
 16. **Some counts are conventions or estimates.** Sentences are found by the built-in segmentation rules, which split “Dr. Smith” in two. An emoji joined from several (a family, say) counts as several words.
     Whether “ ” ‘ ’ — … · count on their own depends on whether their line has Chinese characters, so selecting just a few words of a line can give a count that differs from the whole line’s by one or two.
+17. **“The same on every computer” has edges.** Times New Roman and Arial can’t be shipped, so the letters come from the computer’s copy (macOS and Windows have one; the versions differ slightly)
+    or from the bundled stand-in with the same letter widths. Zhuque Fangsong is a preview release with 12,882 characters and a single weight: a character it lacks is drawn in the computer’s own Fangsong,
+    and its bold is the regular weight thickened by Chromium. Kaiti’s bold is LXGW WenKai Medium, lighter than the bold of the other fonts.
+    Text copied into another program carries only font names, so there it is drawn in a built-in font only if that font happens to be installed on the computer.
+    The fonts add about 30 MB to the app.
 
 ## 3. Not yet verified
 
@@ -138,6 +143,9 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
   and ⌘[ in particular depends on the keyboard layout: on layouts where `[` needs a modifier it may not be reachable, and the Back strip or the Entry menu has to be used instead.
 - **Built and tested only on macOS (arm64).** The Windows and Linux packaging configurations have never been run;
   the platform-specific branches in the code (shortcuts, menus, behavior when the last window closes) are written for those two platforms only from the documentation.
+  The built-in fonts have likewise been looked at only on a Mac with a high-resolution display: how they render on a low-resolution Windows screen,
+  and Tinos / Arimo taking the place of Times New Roman / Arial on a computer without those two, haven’t been seen
+  (the tests accept either the computer’s copy or the stand-in, and this Mac has the computer’s copy).
 - The project’s own randomized interleaving test (`tests/renderer/fuzz.test.ts`) covers: typing, changing formatting, the format painter, citations (copy, paste, restyle, follow, back), title changes, switching, creating, deleting, restoring, changing the entry date,
   undo / redo, saving (with fast and slow writes), and, in the chaos rhythm, rejected syncs, failed saves, discards, permanent deletion, emptying the Trash, restoring versions, and find and replace.
   Adding / deleting / renaming categories and tags, Save As, changing the password and closing the file aren’t included (each has dedicated tests).

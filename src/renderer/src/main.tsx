@@ -4,6 +4,7 @@ import { App } from './App';
 import { reportError } from './api';
 import { useT } from './i18n';
 import './styles/app.css';
+import './styles/fonts';
 
 window.addEventListener('error', (e) => reportError('window.error', e.error));
 window.addEventListener('unhandledrejection', (e) => reportError('window.rejection', e.reason));

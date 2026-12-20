@@ -11,6 +11,7 @@ The Chinese name 日本 is taken from 日记本 (“diary”), the English name 
 ![Main window: categories, tags and entry dates on the left, the entry list in the middle, the editor on the right](docs/images/main.png)
 
 - **Write like in Word**: fonts, font sizes, bold, italic, underline, strikethrough, bulleted and numbered lists, alignment, a format painter; undo / redo covers every change, formatting included, and each entry keeps its own complete undo history.
+- **Fonts that come with the app**: Songti, Heiti, Kaiti and Fangsong (four open-source Chinese fonts) and a monospaced font are built in, so an entry looks the same on every computer. Fonts installed on the computer can be used too.
 - **Organized by entries**: each entry has a title, **exactly one category** and any number of **tags**. You create the categories and tags yourself.
 - **Three kinds of time**: when an entry was created, every time it was modified (recorded automatically), and an **entry date** you can change yourself, meaning “which day this entry is about”. When catching up on a diary for past days, just set the entry date to that day. The list is sorted by entry date by default.
 - **Citations**: cite another entry, or one passage in it, from the entry you’re writing. A citation shows the cited entry’s date or title, in parentheses or in the running text; click it to jump to the source, and jump back again.
@@ -106,6 +107,28 @@ To keep files from growing forever, old versions are thinned out automatically: 
 - ⌘F / Ctrl+F: find within the current entry; click the small arrow on the left to show “Replace / Replace All”.
 
 ![Search: the list marks the matching entries and match counts; opening one highlights the matches in the text](docs/images/search.png)
+
+### Fonts
+
+The font menu has two groups.
+
+**Built-in Fonts** come with the app, so text set in them looks the same on whichever computer the file is opened:
+
+| In the menu | The font used |
+| --- | --- |
+| Songti | Noto Serif SC (思源宋体) |
+| Heiti | Noto Sans SC (思源黑体), a modern sans-serif of the same kind as Microsoft YaHei and PingFang |
+| Kaiti | LXGW WenKai (霞鹜文楷) |
+| Fangsong | Zhuque Fangsong (朱雀仿宋). It is still a preview release: the 6,763 everyday characters are all there, and a rarer one it lacks is drawn in the computer’s own Fangsong |
+| Times New Roman | The Times New Roman installed on the computer; where there is none, Tinos |
+| Arial | The Arial installed on the computer; where there is none, Arimo |
+| Source Code Pro | Source Code Pro, a monospaced font of the kind used for code |
+
+Times New Roman and Arial are commercial fonts and can’t be shipped with the app. macOS and Windows both come with them; on a computer without them, the built-in stand-ins have exactly the same letter widths, so lines break in the same places. Chinese characters in text set in one of the three Latin fonts are drawn in the built-in Songti or Heiti.
+
+**On This Computer** lists fonts installed on this computer, and “All fonts on this computer” below it lists every one of them. On a computer that doesn’t have such a font, text set in it is shown in another font.
+
+All built-in fonts are open source; see [License](#license).
 
 ### Format painter
 
@@ -250,3 +273,5 @@ To change the code, start with [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 ## License
 
 MIT. Open-source components used: Electron, ProseMirror / TipTap, React, zustand, lucide icons.
+
+The built-in fonts (Noto Serif SC, Noto Sans SC, LXGW WenKai, Zhuque Fangsong, Tinos, Arimo, Source Code Pro) are licensed under the SIL Open Font License 1.1. Their copyright notices and the full license are in [build/FONT-LICENSES.txt](build/FONT-LICENSES.txt), which is packaged into the app (`Contents/Resources/FONT-LICENSES.txt` on macOS). The font files are not in this repository: `npm install` fetches them as npm packages at the versions recorded in `package-lock.json`, and the build puts them inside the app. The app never downloads anything when it runs.

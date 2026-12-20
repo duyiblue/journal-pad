@@ -28,7 +28,7 @@ import { api, errorCode, errorMessage } from '../api';
 import { buildCounts } from '../derive';
 import { buildDoc, controller } from '../editor/controller';
 import { createExtensions } from '../editor/extensions';
-import { availableCuratedFonts, choiceLabel, fontLabel, namedSizes, NUMERIC_SIZES } from '../editor/fonts';
+import { availableLocalFonts, BUNDLED_FONTS, choiceLabel, fontLabel, namedSizes, NUMERIC_SIZES } from '../editor/fonts';
 import { Rich, useT } from '../i18n';
 import { imeKey } from '../ime';
 import { citeTarget, closeDialog, openDialog, useStore, type DialogState } from '../store';
@@ -922,8 +922,14 @@ function TimeRangeDialog(): React.JSX.Element {
 function DefaultsDialog(): React.JSX.Element {
   const t = useT();
   const prefs = useStore((s) => s.prefs);
-  const fonts = useMemo(() => availableCuratedFonts(), []);
-  const known = prefs.defaultFontFamily === '' || fonts.some((f) => f.value === prefs.defaultFontFamily);
+  const groups = useMemo(
+    () => [
+      { title: t.fonts.bundled, fonts: BUNDLED_FONTS },
+      { title: t.fonts.local, fonts: availableLocalFonts() },
+    ],
+    [t],
+  );
+  const known = prefs.defaultFontFamily === '' || groups.some((g) => g.fonts.some((f) => f.value === prefs.defaultFontFamily));
   const sizes = useMemo(() => {
     const all = new Map<number, string>();
     for (const s of namedSizes()) all.set(s.pt, t.fonts.namedPoints(s.label, s.pt));
@@ -953,10 +959,14 @@ function DefaultsDialog(): React.JSX.Element {
         onChange={(e) => updatePrefs({ defaultFontFamily: e.target.value })}
       >
         <option value="">{t.fonts.system}</option>
-        {fonts.map((f) => (
-          <option key={f.value} value={f.value}>
-            {choiceLabel(f)}
-          </option>
+        {groups.map((group) => (
+          <optgroup key={group.title} label={group.title}>
+            {group.fonts.map((f) => (
+              <option key={f.value} value={f.value}>
+                {choiceLabel(f)}
+              </option>
+            ))}
+          </optgroup>
         ))}
         {!known && <option value={prefs.defaultFontFamily}>{fontLabel(prefs.defaultFontFamily)}</option>}
       </select>
@@ -1032,6 +1042,9 @@ function AboutDialog(): React.JSX.Element {
           </p>
         </>
       )}
+      <p className="hint" data-testid="about-fonts">
+        {t.about.fonts}
+      </p>
     </Modal>
   );
 }

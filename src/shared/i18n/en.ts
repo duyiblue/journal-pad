@@ -481,6 +481,8 @@ export const en: Messages = {
   },
 
   fonts: {
+    bundled: 'Built-in Fonts',
+    local: 'On This Computer',
     song: 'Songti',
     hei: 'Heiti',
     pingfang: 'PingFang',
@@ -785,6 +787,8 @@ export const en: Messages = {
     openBackups: 'Open Backups Folder',
     backupsHint:
       'Automatic backups: before the first save each day, the old file is kept as it was (still encrypted); the latest 7 are kept. To use a backup, first **copy it to another folder**, then open the copy with the password from that time.',
+    fonts:
+      'Built-in fonts: Songti is Noto Serif SC, Heiti is Noto Sans SC, Kaiti is LXGW WenKai and Fangsong is Zhuque Fangsong; Tinos, Arimo and Source Code Pro are included as well. All are distributed with the app under the SIL Open Font License 1.1.',
   },
 
   help: {
@@ -819,6 +823,14 @@ export const en: Messages = {
           'Click the word count in the status bar for the details of this entry: how many Chinese characters, punctuation marks, English words and numbers it has, and how many paragraphs and sentences. If some text is selected, the selection is listed separately.',
           'The Whole File page covers every entry: how much was written in each month, on each day, in each category and tag, and which entries are the longest. The days of a year can be shown by entry date, or by the day you actually did the writing.',
           'At the bottom of the entry list is the total word count of the entries listed. It follows your filters and search; click it to see the statistics of just those entries.',
+        ],
+      },
+      {
+        heading: 'Fonts',
+        items: [
+          'The fonts under Built-in Fonts in the font menu come with the app: an entry looks the same on whichever computer it is opened. Songti, Heiti, Kaiti and Fangsong are four open-source fonts (About lists which ones).',
+          'Times New Roman and Arial use the copy installed on the computer; where there is none, a built-in font with the same letter widths takes its place, so lines break in the same places.',
+          'On This Computer lists fonts installed on this computer. On a computer without one of them, text that uses it is shown in another font.',
         ],
       },
       {

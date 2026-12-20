@@ -29,11 +29,32 @@ function devContentSecurityPolicy(): Plugin {
   };
 }
 
+/**
+ * 自带字体的样式表来自几个 npm 包（名单见 src/renderer/src/styles/fonts.ts）。读进来时改三处：
+ *
+ * - 字体族名去掉包自己加的“ Variable”后缀：文章里存的是字体本来的名字；
+ * - 字体还没读进来的那一瞬间先空着，不拿别的字体顶一下再换（font-display: block）；
+ * - 只留 woff2 那一份文件，不然同一款字体会带两份进应用。
+ */
+function bundledFontStyles(): Plugin {
+  return {
+    name: 'journal-pad-bundled-fonts',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!/[\\/]node_modules[\\/](@fontsource(-variable)?|@free-fonts)[\\/].*\.css$/.test(id.split('?')[0]!)) return null;
+      return code
+        .replace(/(font-family: '[^']*) Variable'/g, "$1'")
+        .replace(/font-display: swap/g, 'font-display: block')
+        .replace(/, url\([^)]*\.woff\) format\('woff'\)/g, '');
+    },
+  };
+}
+
 export default defineConfig({
   main: {},
   preload: {},
   renderer: {
-    plugins: [react(), devContentSecurityPolicy()],
+    plugins: [react(), devContentSecurityPolicy(), bundledFontStyles()],
     build: {
       // 所有界面资源都打包进应用，运行时不从任何地方下载东西。
       assetsInlineLimit: 0,
