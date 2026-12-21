@@ -3,6 +3,7 @@
  * 渲染进程运行在沙箱里，没有任何 Node 能力；碰磁盘、碰密钥的事都在主进程做。
  */
 
+import type { ImageInfo, ImageType } from './assets';
 import type { Lang } from './i18n';
 import type {
   ArticleFull,
@@ -22,6 +23,7 @@ import type {
   SearchResponse,
   SessionInfo,
   SessionState,
+  TableOp,
   Tag,
 } from './types';
 
@@ -36,6 +38,8 @@ export interface InvokeApi {
   reportError(info: { source: string; name: string; stack: string }): void;
   /** 原生确认框。返回被点中的按钮下标。 */
   confirm(opts: ConfirmOptions): number;
+  /** 在正文里点右键：弹出原生的右键菜单（选中的那一项作为命令发回来，见 Command）。 */
+  contextMenu(spec: ContextMenuSpec): void;
 
   // ---- 文件 ----
   /** 弹出“新建文件”保存对话框；选定路径后由主进程发 request-create 事件。 */
@@ -75,6 +79,15 @@ export interface InvokeApi {
   discardBlankDraft(id: string): Change;
   getHistory(id: string): ArticleHistory;
   getVersion(id: string, t: number): { title: string; doc: DocJson };
+
+  // ---- 图片 ----
+  /** 放进一张图片（粘贴、拖进来的）：认格式，HEIC 先转成 JPEG，存进文件里；返回它的 id。 */
+  addImage(bytes: Uint8Array): ImageInfo;
+  /** 弹出“插入图片”对话框，把选中的图片一张张放进来（出问题的那几张写在 failed 里：文件名和原因）。用户取消就是空的。 */
+  chooseImages(): { added: (ImageInfo & { name: string })[]; failed: { name: string; message: string }[] };
+  getImage(id: string): { type: ImageType; bytes: Uint8Array };
+  /** “图片另存为…”：弹出保存对话框，把图片原样存出去。返回是否存了。 */
+  saveImage(id: string): boolean;
   /** ids 这些文章每天实际写了多少字（从历史版本推算），按日期从旧到新；没动笔的日子不在里面。 */
   getWritingLog(ids: string[]): DayWords[];
 
@@ -93,6 +106,18 @@ export interface InvokeApi {
 }
 
 export type InvokeMethod = keyof InvokeApi;
+
+/** 正文里的右键菜单上有哪些项（界面看着右键点在哪儿定下来，主进程照着弹出原生菜单）。 */
+export interface ContextMenuSpec {
+  /** 剪切、复制、粘贴能不能用。 */
+  cut: boolean;
+  copy: boolean;
+  paste: boolean;
+  /** 点在图片上：多一项“图片另存为…”。 */
+  image: boolean;
+  /** 点在表格里：表格的那些操作，以及哪几项能用（只读的文章里是 null）。 */
+  table: { header: boolean; merge: boolean; split: boolean; deleteRow: boolean; deleteColumn: boolean } | null;
+}
 
 export interface ConfirmOptions {
   message: string;
@@ -136,6 +161,10 @@ export type Command =
   | 'copyCitation'
   | 'pasteCitation'
   | 'citeBack'
+  | 'insertImage'
+  | 'insertTable'
+  | 'saveImage'
+  | `table:${TableOp}`
   | 'zoomIn'
   | 'zoomOut'
   | 'zoomReset'

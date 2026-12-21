@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { crc32, deflateSync } from 'node:zlib';
 
 export const ROOT = resolve(__dirname, '..', '..');
 /** 截图放在 Playwright 不会自动清理的目录里。 */
@@ -21,6 +22,12 @@ export interface Running {
   /** 之后弹出的“保存到…”对话框依次选中这些路径。 */
   queueSave: (...paths: (string | null)[]) => Promise<void>;
   queueOpen: (...paths: (string | null)[]) => Promise<void>;
+  /** 之后弹出的“插入图片”对话框依次选中这些文件（每次可以选好几个；空数组是取消）。 */
+  queueImages: (...choices: string[][]) => Promise<void>;
+  /** 之后弹出的“图片另存为”对话框依次选中这些路径。 */
+  queueImageSave: (...paths: (string | null)[]) => Promise<void>;
+  /** 到目前为止界面要求弹出过的右键菜单（测试模式下并不真的弹出）：每一项的名字、能不能点、点了发什么命令。 */
+  menus: () => Promise<{ label: string; enabled: boolean; checked?: boolean; command?: string }[][]>;
   /** 之后弹出的消息框依次点这些按钮（下标）。 */
   queueAnswer: (...buttons: number[]) => Promise<void>;
   /** 到目前为止弹出过的消息框。 */
@@ -61,7 +68,7 @@ export async function launch(opts: { dir?: string; args?: string[]; language?: '
   const page = await app.firstWindow();
   await page.waitForSelector('.welcome, .workspace, .modal', { timeout: 20_000 });
 
-  const push = (key: 'savePaths' | 'openPaths' | 'messageResponses') =>
+  const push = (key: 'savePaths' | 'openPaths' | 'messageResponses' | 'imagePaths' | 'imageSavePaths') =>
     async (...values: unknown[]): Promise<void> => {
       await app.evaluate(
         (_electron, arg) => {
@@ -80,6 +87,9 @@ export async function launch(opts: { dir?: string; args?: string[]; language?: '
     file: (name = '日记.jp') => join(dir, name),
     queueSave: push('savePaths') as Running['queueSave'],
     queueOpen: push('openPaths') as Running['queueOpen'],
+    queueImages: push('imagePaths') as Running['queueImages'],
+    queueImageSave: push('imageSavePaths') as Running['queueImageSave'],
+    menus: () => app.evaluate(() => (globalThis as unknown as { __journalPadTest: { menus: never } }).__journalPadTest.menus),
     queueAnswer: push('messageResponses') as Running['queueAnswer'],
     shownMessages: () =>
       app.evaluate(() => (globalThis as unknown as { __journalPadTest: { shown: Running extends never ? never : { message: string; detail?: string; buttons: string[] }[] } }).__journalPadTest.shown),
@@ -110,6 +120,38 @@ export async function launch(opts: { dir?: string; args?: string[]; language?: '
       await rm(dir, { recursive: true, force: true }).catch(() => undefined);
     },
   };
+}
+
+/**
+ * 写一张 PNG 图片：width × height，每个像素的颜色由 paint(x, y) 给出（[r, g, b]，0–255）。返回写进去的字节。
+ */
+export async function writePng(path: string, width: number, height: number, paint: (x: number, y: number) => [number, number, number]): Promise<Buffer> {
+  const raw = Buffer.alloc((width * 3 + 1) * height);
+  for (let y = 0; y < height; y++) {
+    const row = y * (width * 3 + 1);
+    for (let x = 0; x < width; x++) raw.set(paint(x, y), row + 1 + x * 3);
+  }
+  const chunk = (type: string, data: Buffer): Buffer => {
+    const body = Buffer.concat([Buffer.from(type, 'latin1'), data]);
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(body));
+    return Buffer.concat([len, body, crc]);
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(width, 0);
+  head.writeUInt32BE(height, 4);
+  head[8] = 8; // 每个分量 8 位
+  head[9] = 2; // RGB
+  const png = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', head),
+    chunk('IDAT', deflateSync(raw)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+  await writeFile(path, png);
+  return png;
 }
 
 /** 从欢迎页新建一个文件并进入工作区。 */

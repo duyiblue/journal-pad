@@ -10,8 +10,10 @@
 import { Editor } from '@tiptap/core';
 import { closeHistory, redoDepth, undoDepth } from '@tiptap/pm/history';
 import type { Node as PMNode, Schema } from '@tiptap/pm/model';
-import { EditorState, Selection, TextSelection, type Transaction } from '@tiptap/pm/state';
+import { EditorState, NodeSelection, Selection, TextSelection, type Transaction } from '@tiptap/pm/state';
+import type { EditorView } from '@tiptap/pm/view';
 import { type Mappable, Step, StepMap, StepResult } from '@tiptap/pm/transform';
+import type { ContextMenuSpec } from '../../../shared/api';
 import type { SearchOptions } from '../../../shared/search';
 import {
   countText,
@@ -24,7 +26,7 @@ import {
   type Align,
   type TextDetail,
 } from '../../../shared/text';
-import type { ArticleMeta, Change, CiteShow, CiteStyle, DocJson } from '../../../shared/types';
+import type { ArticleMeta, Change, CiteShow, CiteStyle, DocJson, TableOp } from '../../../shared/types';
 import { t } from '../../../shared/i18n';
 import { api, errorCode, errorMessage, reportError } from '../api';
 import {
@@ -42,8 +44,23 @@ import {
   type CiteTarget,
 } from './citation';
 import { createExtensions, normalizePt, sanitizeFontFamily, setFont } from './extensions';
+import {
+  dispatchStep,
+  figureAt,
+  inCaption,
+  insertFigures,
+  isFigureAlign,
+  markPending,
+  pendingAt,
+  stripPending,
+  unmarkPending,
+  type FigureAlign,
+} from './figure';
 import { clearFind, getFindState, replaceActive, replaceAll, selectActiveMatch, setFind, stepFind, stripFind } from './find';
+import { relabelImages } from './image';
+import { resetImages } from './images';
 import { paintTransaction, pickFormat, type PaintFormat } from './painter';
+import { tableFigure, tableState, tableTransaction, type TableState } from './table';
 
 export type { Align };
 export type ToggleCommand = 'bold' | 'italic' | 'underline' | 'strike' | 'bulletList' | 'orderedList';
@@ -83,6 +100,13 @@ export interface EditorSnapshot {
   cite: { count: number; target: string; show: CiteShow | 'mixed'; paren: boolean | 'mixed' } | null;
   /** “复制为引用”记下的那一处（引的是哪篇文章、其中哪段话）；还没有复制过是 null。 */
   heldCite: CiteSource | null;
+  /**
+   * 选区所在（或者选中的）物体：主体是哪一种（image、table），怎么对齐，是不是整个选中了，光标是不是在它的题注里。
+   * 不在物体里是 null。
+   */
+  figure: { kind: string; align: FigureAlign; selected: boolean; caption: boolean } | null;
+  /** 光标在表格里：表格菜单上哪几项能用。不在表格里是 null。 */
+  table: TableState | null;
   findQuery: string;
   findCount: number;
   findActive: number;
@@ -92,16 +116,29 @@ const SYNC_DELAY_MS = 350;
 const SYNC_MAX_WAIT_MS = 1200;
 const STASH_LIMIT = 120;
 
-/** 选区里的段落是什么对齐方式（工具栏上亮哪个按钮）；各段不一样时为 null。 */
+/**
+ * 选区里的段落是什么对齐方式（工具栏上亮哪个按钮）；各段不一样时为 null。
+ * 选中了物体、或者光标在题注里：是这个物体的对齐方式。选区整个盖住的物体也算在内（和 setTextAlign 改的范围一样）。
+ */
 function selectionAlign(state: EditorState): Align | null {
-  const { from, to } = state.selection;
+  const sel = state.selection;
+  const fig = figureAt(sel);
+  if (fig && (sel instanceof NodeSelection || inCaption(sel))) return isFigureAlign(fig.node.attrs.align) ? fig.node.attrs.align : 'center';
   const seen = new Set<Align>();
-  state.doc.nodesBetween(from, to, (node) => {
-    if (node.type.name !== 'paragraph') return true;
-    if (isAlign(node.attrs.textAlign)) seen.add(node.attrs.textAlign);
-    return false;
-  });
+  for (const { $from, $to } of sel.ranges) {
+    state.doc.nodesBetween($from.pos, $to.pos, (node, pos) => {
+      if (node.type.name === 'figure' && pos >= $from.pos && pos + node.nodeSize <= $to.pos && isFigureAlign(node.attrs.align)) seen.add(node.attrs.align);
+      if (node.type.name !== 'paragraph') return true;
+      if (isAlign(node.attrs.textAlign)) seen.add(node.attrs.textAlign);
+      return false;
+    });
+  }
   return seen.size === 1 ? [...seen][0]! : null;
+}
+
+/** 选中的文字（选中了表格里的几个格子时，是这几格里的文字，一格接一格）。 */
+function selectedText(doc: PMNode, selection: Selection): string {
+  return selection.ranges.map((r) => plainText(doc, r.$from.pos, r.$to.pos)).join('\n');
 }
 
 /** 正文里 from 到 to 的纯文字，和主进程数字数用的是同一种（shared/text.ts 的 docToText）：一个文本块一行，硬换行也是换行。 */
@@ -154,6 +191,12 @@ interface Unsynced {
 }
 
 type ChangeSink = (change: Change) => void;
+
+/** 一次还没放完的图片插入（见 beginInsert）：是在哪一篇、哪一次打开里开始的。 */
+interface PendingInsert {
+  articleId: string;
+  epoch: number;
+}
 type ErrorSink = (message: string) => void;
 
 /** “复制为引用”的结果：引了选中的那段话 / 引了整篇文章 / 这篇文章还是空的，没有可引的 / 屏幕上没有文章。 */
@@ -263,6 +306,13 @@ export class EditorController {
   /** 最近一次“把正文滚到某个地方”是第几次：后来的取代先前的（见 scrollTo）。 */
   private scrollToken = 0;
 
+  /** 还没放完的图片插入（号码见 beginInsert）。 */
+  private readonly inserts = new Map<number, PendingInsert>();
+  private insertSeq = 0;
+  /** 粘贴、拖进正文的图片文件交给谁；正文里点了右键之后怎么办（由应用层注入，见 connectFigures）。 */
+  private onFiles: (files: File[], at?: number) => void = () => undefined;
+  private onContextMenu: (spec: ContextMenuSpec) => void = () => undefined;
+
   private readonly listeners = new Set<() => void>();
   private snapshot: EditorSnapshot;
   private emitScheduled = false;
@@ -277,10 +327,11 @@ export class EditorController {
     this.host.className = 'jp-editor-host';
     this.editor = new Editor({
       element: this.host,
-      extensions: createExtensions(
-        { lookup: (id) => this.citeLookup(id), follow: (cite, after) => this.citeClicked(cite, after) },
-        { press: () => this.painterPress(), release: () => this.painterRelease() },
-      ),
+      extensions: createExtensions({
+        cite: { lookup: (id) => this.citeLookup(id), follow: (cite, after) => this.citeClicked(cite, after) },
+        painter: { press: () => this.painterPress(), release: () => this.painterRelease() },
+        images: { insertFiles: (files, at) => this.onFiles(files, at) },
+      }),
       content: EMPTY_DOC,
       editable: false,
       injectCSS: false,
@@ -289,6 +340,7 @@ export class EditorController {
       enablePasteRules: false,
       editorProps: {
         attributes: { class: 'jp-doc', spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off' },
+        handleDOMEvents: { contextmenu: (view, event) => this.contextMenu(view, event) },
       },
     });
     this.editor.on('update', () => this.markDocPending());
@@ -335,10 +387,16 @@ export class EditorController {
     const view = this.editor.view;
     view.dispatch(view.state.tr.setMeta('addToHistory', false));
     refreshCitations();
+    relabelImages();
   }
 
   get articleId(): string | null {
     return this.currentId;
+  }
+
+  /** 内容整体换过几次（文件关闭、放弃全部修改、恢复；见 reset）。只是看：两次看到的不一样，说明这期间屏幕上的内容整个换掉了。 */
+  get contentEpoch(): number {
+    return this.epoch;
   }
 
   // ---- 状态订阅 -------------------------------------------------------------
@@ -377,7 +435,7 @@ export class EditorController {
     let selWords = 0;
     let selChars = 0;
     if (!selection.empty) {
-      const s = countText(plainText(doc, selection.from, selection.to));
+      const s = countText(selectedText(doc, selection));
       selWords = s.words;
       selChars = s.chars;
     }
@@ -393,21 +451,23 @@ export class EditorController {
         fontSize = (mark?.attrs.fontSize as number | null | undefined) ?? null;
       } else {
         let seen = 0;
-        doc.nodesBetween(selection.from, selection.to, (node) => {
-          if (!node.isText) return seen < 4000;
-          const mark = styleType.isInSet(node.marks);
-          const ff = (mark?.attrs.fontFamily as string | null | undefined) ?? null;
-          const fs = (mark?.attrs.fontSize as number | null | undefined) ?? null;
-          if (seen === 0) {
-            fontFamily = ff;
-            fontSize = fs;
-          } else {
-            if (fontFamily !== ff) fontFamily = 'mixed';
-            if (fontSize !== fs) fontSize = 'mixed';
-          }
-          seen++;
-          return false;
-        });
+        for (const { $from, $to } of selection.ranges) {
+          doc.nodesBetween($from.pos, $to.pos, (node) => {
+            if (!node.isText) return seen < 4000;
+            const mark = styleType.isInSet(node.marks);
+            const ff = (mark?.attrs.fontFamily as string | null | undefined) ?? null;
+            const fs = (mark?.attrs.fontSize as number | null | undefined) ?? null;
+            if (seen === 0) {
+              fontFamily = ff;
+              fontSize = fs;
+            } else {
+              if (fontFamily !== ff) fontFamily = 'mixed';
+              if (fontSize !== fs) fontSize = 'mixed';
+            }
+            seen++;
+            return false;
+          });
+        }
       }
     }
 
@@ -423,6 +483,14 @@ export class EditorController {
         if (cite.paren !== style.paren) cite.paren = 'mixed';
       }
     }
+
+    const fig = figureAt(selection);
+    const figure: EditorSnapshot['figure'] = fig && {
+      kind: fig.node.firstChild!.type.name,
+      align: isFigureAlign(fig.node.attrs.align) ? fig.node.attrs.align : 'center',
+      selected: selection instanceof NodeSelection,
+      caption: inCaption(selection),
+    };
 
     const find = getFindState(state);
     return {
@@ -450,6 +518,8 @@ export class EditorController {
       selChars,
       cite,
       heldCite: this.heldCite,
+      figure,
+      table: tableState(state),
       findQuery: find.query,
       findCount: find.matches.length,
       findActive: find.active,
@@ -595,7 +665,9 @@ export class EditorController {
     if (id === null) return;
     this.stash.delete(id);
     // 查找高亮属于查找条，不跟着文章走：暂存之前去掉。跳到原文时标出的那段话也一样，下次打开不该还标着。
-    this.stash.set(id, { state: stripPassage(stripFind(this.editor.state)), scrollTop: this.scroller?.scrollTop ?? 0 });
+    // 还没放进来的图片的标记也一样：那些图片不会再放进这一篇了，转一圈回来也不会（finishInsert 找不到它们，就说“换了一篇文章”）。
+    this.stash.set(id, { state: stripPending(stripPassage(stripFind(this.editor.state))), scrollTop: this.scroller?.scrollTop ?? 0 });
+    for (const [token, pending] of this.inserts) if (pending.articleId === id) this.inserts.delete(token);
     if (this.stash.size <= STASH_LIMIT) return;
     for (const key of [...this.stash.keys()]) {
       if (this.stash.size <= STASH_LIMIT) break;
@@ -736,6 +808,9 @@ export class EditorController {
     // 复制的引用同样作废：它指着的文章、那段话都可能不在了。连同文字一起复制出去的那些引用也一样（见 citation.ts 的 carry）。
     this.heldCite = null;
     dropCarried();
+    // 图片：页面上缓存的那些、复制出去还没粘贴的那些，都属于刚才那份内容（见 images.ts）。
+    resetImages();
+    this.inserts.clear();
     this.swap(this.emptyState(), false);
   }
 
@@ -1095,6 +1170,114 @@ export class EditorController {
     view.dispatch(closeHistory(view.state.tr));
   }
 
+  // ---- 物体：图片、表格（规则见 figure.ts） ---------------------------------
+
+  /** 由应用层注入：粘贴、拖进正文的图片文件交给谁；正文里点了右键之后弹出什么菜单。 */
+  connectFigures(onFiles: (files: File[], at?: number) => void, onContextMenu: (spec: ContextMenuSpec) => void): void {
+    this.onFiles = onFiles;
+    this.onContextMenu = onContextMenu;
+  }
+
+  /**
+   * 开始往正文里放图片。图片要先交给主进程存好、量出大小，这期间先在 at（省略就是光标处；选中了一个物体就是它后面）
+   * 放一个“正在放入图片…”的标记。返回一个号码，放的时候凭它找回位置；这篇文章现在不能改就是 null。
+   */
+  beginInsert(at?: number): number | null {
+    if (!this.canEdit) return null;
+    const view = this.editor.view;
+    const sel = view.state.selection;
+    const fig = sel instanceof NodeSelection ? figureAt(sel) : null;
+    const pos = Math.max(0, Math.min(at ?? (fig ? fig.pos + fig.node.nodeSize : sel.from), view.state.doc.content.size));
+    const token = ++this.insertSeq;
+    this.inserts.set(token, { articleId: this.currentId!, epoch: this.epoch });
+    view.dispatch(markPending(view.state.tr, token, pos));
+    return token;
+  }
+
+  /**
+   * 把图片放进去（独立成一步撤销），放在标记现在所在的地方——这期间的编辑会挪动它；标记没了（那里的字被删掉了）就放在光标处。
+   * 返回 moved：屏幕上已经换了一篇文章（或者文件换了内容）；readonly：这篇文章现在不能改。这两种都不放。
+   */
+  finishInsert(token: number, images: readonly { id: string; width: number; height: number }[]): 'done' | 'moved' | 'readonly' {
+    const pending = this.inserts.get(token);
+    this.inserts.delete(token);
+    const view = this.editor.view;
+    const at = pendingAt(view.state, token);
+    if (at !== null) view.dispatch(unmarkPending(view.state.tr, token));
+    if (!pending || pending.epoch !== this.epoch || pending.articleId !== this.currentId) return 'moved';
+    if (!this.canEdit) return 'readonly';
+    if (!images.length) return 'done';
+    const { figure, image, caption } = this.editor.schema.nodes;
+    const figures = images.map(({ id, width, height }) => figure!.create(null, [image!.create({ src: id, width, height }), caption!.create()]));
+    dispatchStep(view, insertFigures(view.state, figures, at ?? undefined).tr);
+    this.editor.commands.focus();
+    return 'done';
+  }
+
+  /** 不放了（用户在对话框里点了取消，或者一张都没放成）：去掉标记。 */
+  cancelInsert(token: number): void {
+    this.inserts.delete(token);
+    const view = this.editor.view;
+    if (pendingAt(view.state, token) !== null) view.dispatch(unmarkPending(view.state.tr, token));
+  }
+
+  /** 在光标处放一个 rows 行、cols 列的空表格（独立成一步撤销），光标放进第一格。 */
+  insertTable(rows: number, cols: number): void {
+    if (!this.canEdit) return;
+    const view = this.editor.view;
+    const { tr, at } = insertFigures(view.state, [tableFigure(this.editor.schema, rows, cols)]);
+    const first = Selection.findFrom(tr.doc.resolve(at + 1), 1, true);
+    if (first) tr.setSelection(first);
+    dispatchStep(view, tr);
+    this.editor.commands.focus();
+  }
+
+  /** 对光标所在的表格做一种操作（独立成一步撤销）。返回做了没有。 */
+  tableCommand(op: TableOp): boolean {
+    if (!this.canEdit) return false;
+    const view = this.editor.view;
+    const tr = tableTransaction(view.state, op);
+    if (!tr) return false;
+    dispatchStep(view, tr);
+    this.editor.commands.focus();
+    return true;
+  }
+
+  /** 选中的那张图片（它在文件里的 id）；选中的不是一张图片就是 null。只是看，只读的文章里也可以（另存为）。 */
+  selectedImage(): string | null {
+    const sel = this.editor.state.selection;
+    const body = sel instanceof NodeSelection && sel.node.type.name === 'figure' ? sel.node.firstChild : null;
+    return body?.type.name === 'image' ? String(body.attrs.src) : null;
+  }
+
+  /**
+   * 正文里点了右键。点在图片上：先选中它（菜单里的“图片另存为…”说的就是它）；点在选区外面：光标先挪过去
+   * （表格的那些操作说的是光标所在的格子）。然后弹出右键菜单，只读的文章里改东西的那几项是灰的。
+   */
+  private contextMenu(view: EditorView, event: MouseEvent): boolean {
+    if (this.currentId === null) return false;
+    const { state } = view;
+    const hit = view.posAtCoords({ left: event.clientX, top: event.clientY });
+    if (hit) {
+      const onImage = hit.inside >= 0 && state.doc.nodeAt(hit.inside)?.type.name === 'image';
+      const fig = onImage ? figureAt(TextSelection.near(state.doc.resolve(hit.inside))) : null;
+      if (fig) view.dispatch(state.tr.setSelection(NodeSelection.create(state.doc, fig.pos)));
+      else if (!state.selection.ranges.some((r) => hit.pos >= r.$from.pos && hit.pos <= r.$to.pos)) {
+        view.dispatch(state.tr.setSelection(TextSelection.near(state.doc.resolve(hit.pos))));
+      }
+    }
+    event.preventDefault();
+    const sel = view.state.selection;
+    this.onContextMenu({
+      cut: this.canEdit && !sel.empty,
+      copy: !sel.empty,
+      paste: this.canEdit,
+      image: this.selectedImage() !== null,
+      table: this.canEdit ? tableState(view.state) : null,
+    });
+    return true;
+  }
+
   // ---- 查找 ----------------------------------------------------------------
 
   find(query: string, options: SearchOptions, activeIndex?: number): void {
@@ -1125,9 +1308,10 @@ export class EditorController {
   /** 全文和选中部分的细分统计（没有选中文字时 selection 是 null）。打开“字数统计”时才算，平时打字用不着。 */
   textDetail(): { all: TextDetail; selection: TextDetail | null } {
     const { doc, selection } = this.editor.state;
-    const detail = (node: PMNode): TextDetail => describeText(docToLines(node.toJSON() as DocJson));
-    const picked = selection.empty ? null : detail(doc.cut(selection.from, selection.to));
-    return { all: detail(doc), selection: picked && picked.chars > 0 ? picked : null };
+    const lines = (node: PMNode): string[] => docToLines(node.toJSON() as DocJson);
+    // 选中了表格里的几个格子：一格一段，拼在一起算
+    const picked = selection.empty ? null : describeText(selection.ranges.flatMap((r) => lines(doc.cut(r.$from.pos, r.$to.pos))));
+    return { all: describeText(lines(doc)), selection: picked && picked.chars > 0 ? picked : null };
   }
 
   // ---- 选中的文字 ----------------------------------------------------------

@@ -3,7 +3,7 @@
 This document fully describes the on-disk format of `.jp` files. The format is public: with the password, the content can be extracted without this app.
 [`tools/decrypt.py`](../tools/decrypt.py) is a standalone Python implementation (about 150 lines) written only from this document, and the automated tests use it to cross-check the files the app writes.
 
-Current versions: container version **1**, payload version **1**. All multi-byte integers are **big-endian**.
+Current versions: container version **1**, payload version **2**. All multi-byte integers are **big-endian**.
 
 ---
 
@@ -93,14 +93,16 @@ The padding length is the smallest non-negative value that makes the total file 
 ```
 offset  length  content
 0       4       magic, ASCII "JPDB"
-4       4       payload version (uint32, currently 1)
+4       4       payload version (uint32, currently 2)
 8       4       index length L (uint32)
 12      4       reserved, all zeros
 16      L       index: UTF-8 encoded JSON
-16+L    …       content-block area: the text of every entry and of its earlier versions, back to back
+16+L    …       content-block area: the text of every entry and of its earlier versions, and the images, back to back
 ```
 
-The index holds all the metadata; the text isn’t in the index but is referenced through “content references” pointing into the content-block area. So opening a file only requires parsing the index, and text is read on demand; when saving, unchanged text is copied over as is.
+The index holds all the metadata; the text and the images aren’t in the index but are referenced through “content references” pointing into the content-block area. So opening a file only requires parsing the index, and text is read on demand; when saving, unchanged text is copied over as is.
+
+A reader must refuse any other payload version. Version 2 added images (`assets` below); this app doesn’t read version 1.
 
 ### 3.1 Content references
 
@@ -112,13 +114,13 @@ The index holds all the metadata; the text isn’t in the index but is reference
 | 1 | UTF-8 text compressed with raw DEFLATE (RFC 1951, no zlib/gzip header) |
 
 The decoded text is JSON: the document tree of the entry’s text (see section 4). Several references may point to the same block (for example, a version where only the title changed).
-Files containing any other codec value are refused.
+Files containing any other codec value are refused. Images are always stored with codec 0: the block is the image file’s bytes, unchanged.
 
 ### 3.2 Index
 
 ```jsonc
 {
-  "v": 1,                      // payload version
+  "v": 2,                      // payload version
   "app": "0.1.0",              // version of the app that wrote the file (for troubleshooting only)
   "fileId": "…",               // random identifier of the file, fixed after creation
   "createdAt": 1796738400000,  // when the file was created (epoch milliseconds)
@@ -144,10 +146,14 @@ Files containing any other codec value are refused.
       "excerpt": "The first few words…",   // excerpt shown in the list (cached value)
       "modified": [1796739000000, …],      // every modification time (complete record)
       "blob": [0, 812, 1],                 // content reference of the current text
+      "assets": ["…"],                     // optional: ids of the images the current text uses (see below)
       "versions": [                        // earlier versions whose full content is still kept, old → new
-        { "t": 1796739000000, "title": "The title back then", "words": 900, "blob": [812, 640, 1] }
+        { "t": 1796739000000, "title": "The title back then", "words": 900, "blob": [812, 640, 1], "assets": ["…"] }
       ]
     }
+  ],
+  "assets": [                              // every image in the file, each stored once
+    { "id": "Qm3x…", "type": "image/jpeg", "blob": [1452, 2481152, 0] }
   ]
 }
 ```
@@ -158,8 +164,18 @@ Notes:
 - **modified** is appended to on each save: an item is recorded only if the title or the text actually changed (the time is when the content was last edited). Changing only the category, tags or entry date doesn’t count as a modification.
 - **versions** holds the “previous version” replaced at each save. To limit file size they’re thinned out automatically: all are kept within 24 hours; between 24 hours and 30 days, the last one in each whole hour is kept; beyond 30 days, the last one of each calendar day is kept. `modified` isn’t affected by thinning.
 - The order of categories and tags is the array order (the user can rearrange it).
+- **assets** holds the images. An image’s `id` is the first 16 bytes of the SHA-256 of its bytes, in base64url (22 characters), so the same image used any number of times,
+  in any number of entries and versions, is stored once. `type` is one of `image/jpeg`, `image/png`, `image/gif`, `image/webp`, `image/avif`
+  (images in other formats, such as HEIC, are converted to JPEG before they are stored). The text refers to an image by its id (the `image` node, section 4.2).
+- The optional **assets** list of an entry or a version names the images its text uses, among those in the file; it is omitted when there are none.
+  It is derived from the text, like `words`, and lets a save write only the images that are still used without decompressing every text:
+  an image that no entry or kept version uses any more is not written again. A text may refer to an image that isn’t in the file
+  (it couldn’t be recovered after a crash, for example); such an image is not listed, and readers show it as missing.
 
-When reading, the index is validated field by field (types, out-of-range references, whether categories/tags exist, duplicate ids…), and the file is refused if anything is invalid.
+When reading, the index is validated field by field (types, out-of-range references, whether categories/tags/images exist, duplicate ids…), and the file is refused if anything is invalid.
+
+**Size.** A file is read into memory and decrypted in one piece, so it can be at most 2 GiB − 64 KiB; the app refuses to write a larger file rather than write one it couldn’t open.
+To keep within that, the images in a file can total at most 1.75 GiB (`ASSET_LIMIT_BYTES` in `src/shared/assets.ts`), each at most 50 MiB.
 
 **Compatibility rule**: when this app saves again, it writes out only the fields it knows, and unknown fields are dropped. So from now on, adding any field whose loss would cause problems requires bumping the payload version.
 
@@ -173,7 +189,7 @@ Nodes:
 
 | type | Description | Attributes |
 | --- | --- | --- |
-| `doc` | Root node; its children are blocks | |
+| `doc` | Root node; its children are blocks and objects (`figure`) | |
 | `paragraph` | Paragraph | `textAlign`: `"left"` / `"center"` / `"right"` / `"justify"` (see below) |
 | `bulletList` | Bulleted list; its children are `listItem` | |
 | `orderedList` | Numbered list; its children are `listItem` | `start` (starting number), `type` |
@@ -181,6 +197,12 @@ Nodes:
 | `hardBreak` | Line break within a paragraph | |
 | `text` | Text; the content is in the `text` field, the formatting in the `marks` array | |
 | `citation` | A citation: an inline link to another entry of the same file, or to a passage in it (see below). It has no content of its own; like text, it can carry `marks` | `target`, `quote`, `before`, `after`, `show`, `paren` |
+| `figure` | An object on a line of its own: its body, then its caption (section 4.2). Only a child of `doc` | `align`, `width` |
+| `image` | The body of an image figure: refers to an image in `assets` | `src`, `width`, `height` |
+| `table` | The body of a table figure; its children are `tableRow` | `widths` |
+| `tableRow` | A row of a table; its children are `tableHeader` and `tableCell` | |
+| `tableHeader` / `tableCell` | A cell (a header cell is drawn bold, on a light background); its children are paragraphs | `colspan`, `rowspan` |
+| `caption` | The caption of a figure: inline content like a paragraph’s, empty when there is no caption | |
 
 Marks:
 
@@ -205,7 +227,6 @@ Their font files are part of the app, not of the file: a reader that doesn’t h
 Any other value names fonts installed on the computer where it was chosen (for example `"PingFang SC", sans-serif`), or came in with pasted text.
 
 Every paragraph states its alignment; there is no “not set” value. A new entry starts with one empty paragraph in the default alignment (`DEFAULT_ALIGN` in `src/shared/text.ts`, currently `"justify"`).
-Files written by earlier versions may have paragraphs with `"textAlign": null`, and an untouched new entry was a single empty paragraph with no `attrs` at all (`{"type":"paragraph"}`); both meant the default alignment, and readers treat them as the default alignment (currently `"justify"`). The app converts these two spellings once, where stored content is read (`explicitAlign` in `src/main/vault.ts`); nothing else knows about them. Such paragraphs are written out with an explicit value the next time the entry is changed and saved.
 
 Example:
 
@@ -218,7 +239,7 @@ Example:
       { "type": "bold" } ] } ] } ] }
 ```
 
-When node types such as tables and images are added later, the payload version will be bumped if older versions of the app can’t handle them safely; an older app that meets a higher version refuses to open the file and asks for an upgrade, rather than risk rewriting it.
+Images and tables were added in payload version 2: an app that knows only version 1 refuses to open such a file and asks for an upgrade, rather than open it and drop the images when saving.
 
 ### 4.1 Citations
 
@@ -248,9 +269,32 @@ A `citation` node says which entry is cited and how the citation is displayed; i
   take the one whose surrounding text agrees best with `before` / `after`. If the passage has since been changed, it is simply not found: the citation then leads to the entry as a whole.
 - **In plain text a citation is one U+FFFC**: it counts for no words or characters, can’t be found by search, and leaves a gap in the excerpt.
   It is content all the same: an entry containing nothing but a citation is not empty.
-- **Compatibility.** Citations were added without bumping the payload version. A version of the app that doesn’t know the node opens an entry containing one read-only
-  (“contains content this version doesn’t recognize”), and the stored content stays as it is unless the user explicitly chooses to edit it anyway, in which case the citations in that entry are dropped;
-  every other entry is unaffected.
+
+### 4.2 Objects: images and tables
+
+An object is a `figure` node: a body (an `image` or a `table`), then a `caption`. It stands on a line of its own and is only ever a child of `doc` (never inside a list or a table).
+
+```json
+{ "type": "figure", "attrs": { "align": "center", "width": null }, "content": [
+  { "type": "image", "attrs": { "src": "Qm3xV8tPq0Lr7c2YkJd4hA", "width": 4032, "height": 3024 } },
+  { "type": "caption", "content": [ { "type": "text", "text": "The sea at dusk" } ] } ] }
+```
+
+| Attribute | Type | Meaning |
+| --- | --- | --- |
+| `figure.align` | string | `"left"`, `"center"` or `"right"`: where the body sits in the text column. The caption is aligned the same way |
+| `figure.width` | number or `null` | The body’s width in CSS pixels at 100 % zoom, as the user dragged it; `null`: the automatic width (an image’s own width, a table as wide as the text). Either way the body is never wider than the text column |
+| `image.src` | string | The `id` of the image in the index’s `assets` (section 3.2). An image that isn’t there is shown as missing |
+| `image.width`, `image.height` | number | The image’s size in pixels, with any orientation recorded in the image already applied; used to lay the page out before the image is loaded |
+| `table.widths` | array of numbers or `null` | The share of each column, in percent (they add up to about 100); `null`, or a list whose length isn’t the number of columns: all columns equally wide |
+| `tableCell.colspan`, `rowspan` | number | How many columns and rows a merged cell spans (1 when not merged). Same on `tableHeader` |
+
+- A table’s rows all span the same number of columns once `colspan` and `rowspan` are counted; each cell holds one or more paragraphs (no lists, images or tables).
+  The header row is the first row made of `tableHeader` cells.
+- **Plain text** (word count, search, excerpts, citations, section 4.1): an image is a line of its own holding one U+FFFC, so it counts for no words; every paragraph in a table cell is a line,
+  row by row, and the caption is a line after the body. An entry containing nothing but an image or an empty table is not empty.
+- `tools/decrypt.py --text` writes an image as `〔图片 <id>.<ext>：caption〕`, a table as one line per row with the cells separated by ` | `, followed by `〔表格：caption〕` when it has a caption;
+  `--images DIR` writes out the images themselves.
 
 ---
 
@@ -291,11 +335,19 @@ The plaintext is again `uint64_be(length) ‖ content ‖ padding`, with the tot
       "created": 0, "edited": 0, "deleted": null, "words": 0, "chars": 0, "excerpt": "…",
       "doc": "{…JSON string of the document tree…}" }   // doc is omitted when the text didn’t change
   ],
-  "purged": ["id of a permanently deleted entry", "…"]
+  "purged": ["id of a permanently deleted entry", "…"],
+  "assets": [ { "id": "…", "type": "image/png" } ]   // present only if the texts above use images the .jp file doesn’t have yet
 }
 ```
 
 Since the key comes from the same password and salt, the journal can’t be read without the password either.
+
+**Images beside the journal.** The images listed in `assets` aren’t in the journal itself (it is rewritten every few seconds while the user types, and images can be large).
+Each one is a file of its own next to the journal, in the same container (magic `JPJRNL`, journal key), whose plaintext is the image’s bytes; it is padded to a multiple of 65536 bytes, like the `.jp` file.
+Its name is the journal’s name without `.jpj`, a dot, the first 32 hex characters of SHA-256(`"journal-pad-journal-image:" + fileId + ":" + image id`), and `.jpa`:
+it shows which journal it belongs to, but not which image it holds. An image file is written once, before the first journal that lists it, and removed once no journal lists it;
+it is moved to the new key along with the journal when the password changes, and removed together with the journal.
+When recovering, an image whose file is missing or doesn’t match its id (SHA-256 of the bytes) is left out: the text that uses it shows it as missing.
 
 **File name**: `<A>.<B>.jpj`, where
 
@@ -309,7 +361,7 @@ Both parts mix in `fileId` (which exists only inside the encrypted content), so 
 - **A journal belongs to “a particular file at a particular location”.** Copying a file, or saving it under another name, gives two independent files, each with its own journal (the same goes for automatic backups, see section 6).
 - **After a file is moved or renamed**, its journal is still filed under the old path. When a file being opened has no journal under its own name, the app looks in the recovery folder for a journal “that this key can decrypt and that has the same `fileId`”; it claims that journal as long as the `path` recorded in it doesn’t hold a file with the same key (the same salt).
 - **Old journals left over after a save no longer trigger a prompt.** If the journal’s `session` equals the index’s `writer` and `seq` ≤ `wseq`, the session that wrote the journal later saved successfully, so everything in the journal is already in the file (this happens if the power goes out after a successful save but before the journal has been deleted); the journal is simply discarded. It’s also discarded when its content matches the file exactly.
-- **Changing the password**: first write the journal under the name for the “new salt”, with the new key; then replace the `.jp` file; and finally delete the journal under the old name. Whichever step the power goes out at, there’s always a journal on disk under the same key as the file; if the new journal can’t be written, the whole password change is abandoned.
+- **Changing the password**: first write the journal (with its images) under the name for the “new salt”, with the new key; then replace the `.jp` file; and finally delete the journal (with its images) under the old name. Whichever step the power goes out at, there’s always a journal on disk under the same key as the file; if the new journal can’t be written, the whole password change is abandoned.
 
 ---
 

@@ -3,7 +3,8 @@
  * 英文界面那一遍（tour-en-*）是 README 和 docs/images/ 里的图，中文界面那一遍（tour-*）是 docs/zh-CN/images/ 里的图。
  */
 import { expect, test } from '@playwright/test';
-import { addTag, answerPrompt, createFile, doc, generateFile, launch, openFile, save, spot, writeArticle, type Running } from './helpers';
+import { join } from 'node:path';
+import { addTag, answerPrompt, createFile, doc, generateFile, launch, openFile, save, spot, writeArticle, writePng, type Running } from './helpers';
 
 /** 把光标移到正文末尾的按键（macOS 上 End 键只滚动、不移动光标）。 */
 const DOC_END = process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End';
@@ -56,6 +57,62 @@ async function citationShots(name: string, cited: string, passage: string, citin
   await expect(page.getByTestId('cite-back')).toBeVisible();
   await page.mouse.move(700, 640);
   await r.shot(`${name}-6-cited`);
+}
+
+/** 一张画出来的照片：傍晚的天空、太阳、海、沙滩。 */
+function sunset(width: number, height: number): (x: number, y: number) => [number, number, number] {
+  const mix = (a: number[], b: number[], t: number): [number, number, number] => [0, 1, 2].map((i) => Math.round(a[i]! + (b[i]! - a[i]!) * t)) as [number, number, number];
+  return (x, y) => {
+    const v = y / height;
+    const sun = Math.hypot(x - width * 0.7, y - height * 0.5) < width * 0.06;
+    if (v < 0.56) return sun ? [255, 236, 190] : mix([118, 160, 214], [247, 196, 150], v / 0.56);
+    if (v < 0.8) {
+      const glint = Math.abs(x - width * 0.7) < width * 0.05 * (1 - (v - 0.56) * 2) && Math.sin(x / 3 + y * 1.7) > 0.3;
+      return glint ? [250, 214, 170] : mix([46, 96, 140], [70, 130, 160], (v - 0.56) / 0.24 + 0.08 * Math.sin(x / 9 + y));
+    }
+    return mix([226, 206, 166], [206, 182, 140], (v - 0.8) / 0.2 + 0.04 * Math.sin(x * y));
+  };
+}
+
+/**
+ * 图片和表格：新写一篇，放一张带题注的照片和一个带标题行的表格，截一张图（name-8-figures）。
+ * words：标题、开头一句、照片的题注、表格（第一行是标题行）、表格的题注、末尾一句。
+ */
+async function figureShots(name: string, words: { title: string; lead: string; photo: string; table: string[][]; tableCaption: string; tail: string }): Promise<void> {
+  const { page } = r;
+  // 上一步留下的“返回”条关掉，免得出现在这张图里
+  await page.getByTestId('cite-dismiss').click();
+  await expect(page.getByTestId('cite-trail')).toHaveCount(0);
+  await writeArticle(r, words.title, words.lead);
+  const path = join(r.dir, 'sunset.png');
+  await writePng(path, 400, 225, sunset(400, 225));
+  await r.queueImages([path]);
+  await page.getByTestId('tb-image').click();
+  await expect(doc(r).locator('.jp-image img')).toHaveAttribute('src', /^blob:/);
+  await doc(r).locator('.jp-image').click();
+  await doc(r).locator('figcaption').click();
+  await page.keyboard.type(words.photo);
+  await doc(r).locator('p').last().click();
+  await page.getByTestId('tb-table').click();
+  await page.getByTestId(`grid-${words.table.length}-${words.table[0]!.length}`).click();
+  for (const [i, row] of words.table.entries()) {
+    for (const [j, cell] of row.entries()) {
+      await page.keyboard.type(cell);
+      if (i < words.table.length - 1 || j < row.length - 1) await page.keyboard.press('Tab');
+    }
+  }
+  // 光标还在表格里：它的题注露着“添加题注”，点一下就能写
+  await doc(r).locator('figcaption').nth(1).click();
+  await page.keyboard.type(words.tableCaption);
+  await doc(r).locator('p').last().click();
+  await page.keyboard.type(words.tail);
+  await expect(doc(r).locator('figcaption')).toHaveText([words.photo, words.tableCaption]);
+  await save(r);
+  // 从头看起：标题、开头那句、图片、表格都在一屏里；鼠标离开表格之后，它左上角的小方块要过一会儿才完全隐去
+  await page.locator('.editor-scroll').evaluate((el) => (el.scrollTop = 0));
+  await page.mouse.move(700, 760);
+  await page.waitForTimeout(300);
+  await r.shot(`${name}-8-figures`);
 }
 
 test('界面巡览', async () => {
@@ -138,6 +195,20 @@ test('界面巡览', async () => {
 
   // 引用
   await citationShots('tour', '周末去了海边', '听了一下午的海浪', '冬夜读书', '下雪天这样安静，让我想起在海边的那个下午', '（《周末去了海边》，2026年12月5日）');
+
+  // 图片和表格
+  await figureShots('tour', {
+    title: '海边的照片',
+    lead: '翻到那个周末在海边拍的照片，挑了一张放在这里。',
+    photo: '傍晚的海边',
+    table: [
+      ['时间', '地点', '天气'],
+      ['上午', '栈道', '阴'],
+      ['下午', '海边', '小雨'],
+    ],
+    tableCaption: '那天的行程',
+    tail: '下次想挑一个晴天再去。',
+  });
 });
 
 test('界面巡览（英文界面）', async () => {
@@ -229,6 +300,20 @@ test('界面巡览（英文界面）', async () => {
     'The quiet of a snowy day reminds me of that afternoon by the sea ',
     '(“A Weekend by the Sea”, Dec 5, 2026)',
   );
+
+  // 图片和表格
+  await figureShots('tour-en', {
+    title: 'Photos from the Sea',
+    lead: 'I went through the photos from that weekend by the sea and picked one for this entry.',
+    photo: 'The sea at dusk',
+    table: [
+      ['Time', 'Place', 'Weather'],
+      ['Morning', 'Boardwalk', 'Cloudy'],
+      ['Afternoon', 'Beach', 'Light rain'],
+    ],
+    tableCaption: 'How the day went',
+    tail: 'Next time I’ll pick a sunny day.',
+  });
 });
 
 for (const [language, name] of [['zh', 'tour'], ['en', 'tour-en']] as const) {

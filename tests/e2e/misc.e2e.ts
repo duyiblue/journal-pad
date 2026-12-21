@@ -27,7 +27,7 @@ test.afterEach(async () => {
   await r?.cleanup();
 });
 
-test('从 Word / 网页粘贴：常见格式保留，不支持的内容只留文字，不执行脚本、不加载外部资源', async () => {
+test('从 Word / 网页粘贴：常见格式保留，表格成为表格，不支持的内容只留文字，不执行脚本、不加载外部资源', async () => {
   r = await launch();
   await createFile(r);
   const { page } = r;
@@ -57,13 +57,16 @@ test('从 Word / 网页粘贴：常见格式保留，不支持的内容只留文
   await expect(doc(r).locator('u')).toHaveText('下划线');
   await expect(doc(r).locator('ul > li')).toHaveText(['项目一', '项目二']);
   await expect(doc(r)).toContainText('一个链接');
-  await expect(doc(r)).toContainText('表格里的字');
-  await expect(doc(r).locator('a, img, table, script')).toHaveCount(0);
+  // 表格是正文里的一个物体：成为表格（没有题注），里面的字照样在
+  await expect(doc(r).locator('figure[data-kind="table"] td')).toHaveText(['表格里的字']);
+  await expect(doc(r).locator('figcaption')).toHaveClass(/is-empty/);
+  await expect(doc(r).locator('a, img, script')).toHaveCount(0);
   await expect(doc(r).locator('p', { hasText: '相对字号会被忽略' }).locator('span[style]')).toHaveCount(0);
   // 只带颜色之类别的样式的 <span>：不算字体字号，粘贴进来就是没有格式的字（不留一个什么都没设的 <span>）
   await expect(doc(r).locator('p', { hasText: '只有颜色' })).toHaveText('只有颜色和背景加相对字号');
   await expect(doc(r).locator('p', { hasText: '只有颜色' }).locator('span')).toHaveCount(0);
-  await expect(doc(r).locator('span:not([style])')).toHaveCount(0);
+  // （只看段落里的字：表格左上角的小方块、四角的把手也是 <span>，它们是表格自己的控件）
+  await expect(doc(r).locator('p span:not([style])')).toHaveCount(0);
   // 套了几层的 <span>：外层的字体、里层的字号都留着
   await expect(doc(r).locator('span[style*="font-family: KaiTi"][style*="font-size: 14pt"]')).toHaveText('套了三层');
   expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined();

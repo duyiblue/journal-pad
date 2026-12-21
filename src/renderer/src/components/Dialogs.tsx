@@ -696,7 +696,7 @@ function DocPreview({ doc }: { doc: DocJson | null }): React.JSX.Element {
     if (!el || !doc) return;
     const editor = new Editor({
       element: el,
-      extensions: createExtensions({ lookup: citeTarget }),
+      extensions: createExtensions({ cite: { lookup: citeTarget } }),
       editable: false,
       injectCSS: false,
       editorProps: { attributes: { class: 'jp-doc' } },

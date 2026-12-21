@@ -7,6 +7,9 @@
  *     程序崩溃、断电后再打开同一个文件，可以选择恢复；正常保存或选择“不保存”关闭后，日志即被删除；
  *   - 自动备份：每个自然日第一次覆盖保存前，把旧文件原样留一份。
  *
+ * 恢复日志用到、文件里却还没有的图片，一张一个文件，放在日志旁边（名字以日志的名字开头，见 imagePathFor），
+ * 和日志一起写、一起删、一起跟着换密钥。
+ *
  * 恢复日志和备份属于“某个位置上的某个文件”：它们的名字由文件标识 **和路径** 一起决定。
  * 把文件拷贝一份（或者另存为）得到的是两个各自独立的文件，互不共用恢复日志和备份。
  *
@@ -16,6 +19,7 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, realpath } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import type { ImageInfo } from '../shared/assets';
 import { JournalPadError } from '../shared/errors';
 import { t } from '../shared/i18n';
 import { toLocalStamp } from '../shared/time';
@@ -23,20 +27,23 @@ import type { RecoveryInfo, SessionInfo } from '../shared/types';
 import {
   backupDaily,
   cleanStaleTemps,
+  cleanStaleTempsIn,
   clearBackups,
   readHead,
   removeIfExists,
   writeFileAtomic,
 } from './storage/atomic';
-import { decodePayload, unpackJson } from './storage/codec';
+import { decodeParts, unpackJson } from './storage/codec';
 import {
   DEFAULT_KDF,
   deriveKeys,
   FILE_HEADER_SIZE,
+  FILE_PAD_BLOCK,
   keysEqual,
   newKeyMaterial,
   openFile,
   openJournal,
+  opensTo,
   parseFileHeader,
   sealFile,
   sealJournal,
@@ -45,7 +52,7 @@ import {
   type KeyMaterial,
   type Keys,
 } from './storage/container';
-import { parseJournal, Vault, type FreshBlob, type JournalData } from './vault';
+import { assetId, parseJournal, Vault, type FreshBlob, type JournalData, type PlacedAsset } from './vault';
 
 export const MIN_PASSWORD_LENGTH = 6;
 const MAX_PASSWORD_LENGTH = 1024;
@@ -128,14 +135,25 @@ async function assertOutsideAppData(path: string, env: SessionEnv): Promise<void
   }
 }
 
-/** 保存前的最后一道保险：把即将写入的字节当场解密、解析一遍，确认将来一定打得开、读得出。 */
-function selfCheck(bytes: Buffer, km: KeyMaterial, expect: { articleCount: number; fresh: readonly FreshBlob[] }): void {
+/**
+ * 保存前的最后一道保险：确认即将写入的字节将来一定打得开、读得出。
+ * 先当场解密一遍，确认解出来正好就是要写的这份 payload（一块一块地比，不再占一份和文件一样大的内存）；
+ * 再把这份 payload 读一遍：索引合法，这次新写的每一块正文、每一张图片都在索引说的地方，一字不差。
+ */
+function selfCheck(
+  bytes: Buffer,
+  km: KeyMaterial,
+  expect: { parts: readonly Buffer[]; articleCount: number; fresh: readonly FreshBlob[]; assets: readonly PlacedAsset[] },
+): void {
   try {
-    const { index, blobArea } = decodePayload(openFile(bytes, km.keys));
+    if (!opensTo(bytes, km.keys, expect.parts)) throw new Error('ciphertext mismatch');
+    const { index, blob } = decodeParts(expect.parts);
     if (index.articles.length !== expect.articleCount) throw new Error('article count mismatch');
-    // 这次新写的每一块正文：从“文件里”读回来，必须和原来一字不差。
     for (const { ref, json } of expect.fresh) {
-      if (unpackJson(blobArea.subarray(ref[0], ref[0] + ref[1]), ref[2]) !== json) throw new Error('content mismatch');
+      if (unpackJson(blob(ref), ref[2]) !== json) throw new Error('content mismatch');
+    }
+    for (const { ref, bytes: original } of expect.assets) {
+      if (!blob(ref).equals(original)) throw new Error('image mismatch');
     }
   } catch {
     throw new JournalPadError('INTERNAL', t().errors.selfCheckFailed);
@@ -151,6 +169,8 @@ export class FileSession {
   /** 我们上一次读到/写下的文件头，用来发现“文件被别的程序改过”。 */
   private diskHead: Buffer | null;
   private pendingRecovery: JournalData | null = null;
+  /** 待处理的恢复数据用到的图片（从日志旁边读回来的）：用户决定恢复时交给 vault。 */
+  private pendingImages = new Map<string, Buffer>();
   /**
    * 待处理的恢复数据如果是从“别的名字”下找回来的（文件被移动、改名过），这里记着那个旧日志文件。
    * 等我们自己的日志写好（或用户决定放弃）之后再删掉它。
@@ -227,9 +247,9 @@ export class FileSession {
       env,
     );
     await session.loadRecovery();
-    // 上次如果在“写临时文件”的半路上崩溃，会留下没用的临时文件（文件旁边、恢复日志旁边各有可能）。
+    // 上次如果在“写临时文件”的半路上崩溃，会留下没用的临时文件（文件旁边、恢复目录里各有可能）。
     void cleanStaleTemps(real);
-    void cleanStaleTemps(session.journalPath);
+    void cleanStaleTempsIn(env.recoveryDir);
     return session;
   }
 
@@ -258,6 +278,30 @@ export class FileSession {
     return this.journalPathFor(this.km.salt);
   }
 
+  /**
+   * 日志旁边的一张图片：名字是日志的名字（去掉扩展名）接上一段由文件标识和图片 id 算出来的散列，
+   * 所以光看名字看不出是哪张图，却一眼看得出属于哪份日志。
+   */
+  private imagePathFor(journal: string, id: string): string {
+    return join(dirname(journal), `${basename(journal, '.jpj')}.${hashName('journal-image', this.vault.fileId, id)}.jpa`);
+  }
+
+  /** 这份日志旁边现在有的图片文件（文件名）。 */
+  private async imagesBeside(journal: string): Promise<Set<string>> {
+    const prefix = `${basename(journal, '.jpj')}.`;
+    try {
+      return new Set((await readdir(dirname(journal))).filter((n) => n.startsWith(prefix) && n.endsWith('.jpa')));
+    } catch {
+      return new Set();
+    }
+  }
+
+  /** 删掉一份日志，连同它旁边的图片。 */
+  private async removeJournal(journal: string): Promise<void> {
+    await removeIfExists(journal);
+    for (const name of await this.imagesBeside(journal)) await removeIfExists(join(dirname(journal), name));
+  }
+
   private backupDirFor(path: string): string {
     return join(this.env.backupRoot, hashName('backup', this.vault.fileId, path));
   }
@@ -274,6 +318,7 @@ export class FileSession {
       fileCreatedAt: this.vault.createdAt,
       savedAt: this.vault.savedAt,
       saveCount: this.vault.saveCount,
+      imageBytes: this.vault.assetBytes(),
     };
   }
 
@@ -348,7 +393,7 @@ export class FileSession {
         const oldJournal = this.journalPath;
         await this.writeVault(target, { skipDiskCheck: true, backup: true });
         // 改动已经存进新文件了：旧位置名下的恢复日志不再有意义（旧文件保持它上次保存的样子）。
-        if (this.journalPath !== oldJournal) await removeIfExists(oldJournal).catch(this.background('journal'));
+        if (this.journalPath !== oldJournal) await this.removeJournal(oldJournal).catch(this.background('journal'));
       } catch (err) {
         this.saveFailures++;
         throw err;
@@ -489,7 +534,7 @@ export class FileSession {
         }
         await writeFileAtomic(this.path, bytes);
       } catch (err) {
-        if (wroteJournal) await removeIfExists(newJournal).catch(() => undefined);
+        if (wroteJournal) await this.removeJournal(newJournal).catch(() => undefined);
         zeroKeys(next.keys);
         throw err;
       }
@@ -500,7 +545,7 @@ export class FileSession {
       this.diskHead = Buffer.from(bytes.subarray(0, FILE_HEADER_SIZE));
       if (!this.pendingRecovery) this.journaledAt = mark;
 
-      await removeIfExists(oldJournal).catch(this.background('journal'));
+      await this.removeJournal(oldJournal).catch(this.background('journal'));
       await this.dropForeignJournal();
       await clearBackups(this.backupDir).catch(this.background('backup'));
       this.lastBackupKey = '';
@@ -534,11 +579,26 @@ export class FileSession {
     if (!data) return;
     // 日志里的东西其实都已经在文件里了（保存成功之后、日志还没删干净就断电）：不必打扰用户。
     if (this.vault.journalIsNoop(data) || this.vault.isJournalSuperseded(data)) {
-      await removeIfExists(from).catch(() => undefined);
+      await this.removeJournal(from).catch(() => undefined);
       return;
     }
     this.pendingRecovery = data;
+    this.pendingImages = await this.readJournalImages(from, data);
     this.foreignJournal = from === own ? null : from;
+  }
+
+  /** 读回一份日志旁边的图片。读不到、解不开、和 id 对不上的就算了：那张图恢复出来显示成“图片缺失”。 */
+  private async readJournalImages(journal: string, data: JournalData): Promise<Map<string, Buffer>> {
+    const out = new Map<string, Buffer>();
+    for (const { id } of data.assets ?? []) {
+      try {
+        const bytes = openJournal(await readFile(this.imagePathFor(journal, id)), this.km.keys);
+        if (assetId(bytes) === id) out.set(id, bytes);
+      } catch {
+        /* 这一张找不回来了 */
+      }
+    }
+    return out;
   }
 
   /**
@@ -579,8 +639,9 @@ export class FileSession {
     this.assertOpen();
     const data = this.pendingRecovery;
     if (!data) throw new JournalPadError('NOT_FOUND', t().errors.nothingToRecover);
-    const result = this.vault.applyJournal(data, this.now());
+    const result = this.vault.applyJournal(data, this.now(), this.pendingImages);
     this.pendingRecovery = null;
+    this.pendingImages = new Map();
     this.noteMutation();
     return result;
   }
@@ -589,8 +650,9 @@ export class FileSession {
   discardRecovery(): Promise<void> {
     return this.enqueue(async () => {
       this.pendingRecovery = null;
+      this.pendingImages = new Map();
       this.journaledAt = this.vault.mutationCount;
-      await removeIfExists(this.journalPath);
+      await this.removeJournal(this.journalPath);
       await this.dropForeignJournal();
     });
   }
@@ -619,11 +681,35 @@ export class FileSession {
     return this.enqueue(() => this.syncJournal(false));
   }
 
+  /**
+   * 写一份恢复日志：先把它用到的图片写在旁边（已经在的不再写：一张图只写一次），再写日志本身，最后删掉旁边不再用到的图片。
+   * 这个顺序保证任何时候断电，磁盘上的日志用到的图片都在。
+   */
   private async writeJournalData(data: JournalData, keys: Keys = this.km.keys, target = this.journalPath): Promise<void> {
     await mkdir(this.env.recoveryDir, { recursive: true, mode: 0o700 });
+    const present = await this.imagesBeside(target);
+    const wanted = new Set<string>();
+    for (const { id } of data.assets ?? []) {
+      const path = this.imagePathFor(target, id);
+      wanted.add(basename(path));
+      const bytes = present.has(basename(path)) ? undefined : this.imageBytes(id);
+      if (bytes) await writeFileAtomic(path, sealJournal(bytes, keys, FILE_PAD_BLOCK), { verify: false });
+    }
     const body: JournalData = { ...data, path: this.path };
     const sealed = sealJournal(Buffer.from(JSON.stringify(body), 'utf8'), keys);
     await writeFileAtomic(target, sealed, { verify: false });
+    for (const name of present) if (!wanted.has(name)) await removeIfExists(join(dirname(target), name));
+  }
+
+  /** 日志要用的一张图片：还没决定要不要恢复时在 pendingImages 里，否则在 vault 里；都没有（早就丢了）就是 undefined。 */
+  private imageBytes(id: string): Buffer | undefined {
+    const pending = this.pendingImages.get(id);
+    if (pending) return pending;
+    try {
+      return this.vault.getAsset(id).bytes;
+    } catch {
+      return undefined;
+    }
   }
 
   private async syncJournal(force: boolean): Promise<void> {
@@ -631,7 +717,7 @@ export class FileSession {
     const mark = this.vault.mutationCount;
     if (!force && mark === this.journaledAt && !this.foreignJournal) return;
     if (this.vault.isDirty) await this.writeJournalData(this.vault.exportJournal(this.now()));
-    else await removeIfExists(this.journalPath);
+    else await this.removeJournal(this.journalPath);
     this.journaledAt = mark;
     await this.dropForeignJournal();
   }
@@ -641,7 +727,7 @@ export class FileSession {
     const foreign = this.foreignJournal;
     if (!foreign) return;
     this.foreignJournal = null;
-    await removeIfExists(foreign).catch(this.background('journal'));
+    await this.removeJournal(foreign).catch(this.background('journal'));
   }
 
   // ---- 关闭 ----------------------------------------------------------------
@@ -670,7 +756,7 @@ export class FileSession {
         } else if (keep && this.vault.isDirty) {
           await this.syncJournal(false);
         } else {
-          await removeIfExists(this.journalPath);
+          await this.removeJournal(this.journalPath);
           await this.dropForeignJournal();
         }
       } catch (err) {

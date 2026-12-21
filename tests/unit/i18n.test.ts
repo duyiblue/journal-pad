@@ -87,7 +87,10 @@ const SAMPLES: Record<string, unknown[][]> = {
   'time.month': [[1], [12]],
   'time.monthShort': [[1], [12]],
   'common.words': [[0], [1], [12345]],
+  'common.bytes': [[3 * 1024 * 1024], [1.5 * 1024 ** 3]],
+  'figure.tableSize': [[1, 1], [3, 4]],
   'errors.passwordTooShort': [[6]],
+  'errors.imageTooLarge': [[50 * 1024 * 1024]],
   'errors.nameInvalid': [['category'], ['tag']],
   'errors.nameEmpty': [['category'], ['tag']],
   'errors.nameTooLong': [

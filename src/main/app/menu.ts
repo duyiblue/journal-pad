@@ -4,11 +4,12 @@
  */
 
 import { app, Menu, type MenuItemConstructorOptions } from 'electron';
-import type { Command } from '../../shared/api';
+import type { Command, ContextMenuSpec } from '../../shared/api';
 import { getLang, LANGS, LANGUAGE_NAMES, languageMenuLabel, setLang, t, type Lang } from '../../shared/i18n';
+import type { TableOp } from '../../shared/types';
 import type { AppConfig } from './config';
 import { isAsking, pickOpenPath, pickSavePath } from './dialogs';
-import { allContexts, createWindow, refresh, requestCreate, requestOpen, sendEvent, showInfo, targetCtx } from './windows';
+import { allContexts, createWindow, refresh, requestCreate, requestOpen, sendEvent, showInfo, targetCtx, type WindowCtx } from './windows';
 
 const isMac = process.platform === 'darwin';
 
@@ -132,6 +133,14 @@ export function buildMenu(config: AppConfig): void {
   });
 
   template.push({
+    label: m.insert,
+    submenu: [
+      { label: m.insertImage, click: command('insertImage') },
+      { label: m.insertTable, click: command('insertTable') },
+    ],
+  });
+
+  template.push({
     label: m.article,
     submenu: [
       { label: m.newArticle, accelerator: 'CmdOrCtrl+N', click: command('newArticle') },
@@ -215,4 +224,57 @@ export function buildMenu(config: AppConfig): void {
   });
 
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+/**
+ * 正文里的右键菜单。弹出哪些项由界面看着右键点在哪儿定（spec）；点了之后，和菜单栏上的命令一样发回给界面执行。
+ * 测试模式下不真的弹出（自动化测试点不了原生菜单），只把菜单上有哪些项记下来。
+ */
+export function popupEditorMenu(ctx: WindowCtx, spec: ContextMenuSpec): void {
+  const m = t().menu;
+  const f = t().figure;
+  const send = (cmd: Command) => () => {
+    if (!isAsking(ctx.win)) sendEvent(ctx, 'command', cmd);
+  };
+  const items: (MenuItemConstructorOptions & { command?: Command })[] = [
+    { label: m.cut, role: 'cut', enabled: spec.cut },
+    { label: m.copy, role: 'copy', enabled: spec.copy },
+    { label: m.paste, role: 'paste', enabled: spec.paste },
+    { label: m.pastePlain, role: 'pasteAndMatchStyle', enabled: spec.paste },
+    { type: 'separator' },
+    { label: m.selectAll, role: 'selectAll' },
+  ];
+  const add = (label: string, cmd: Command, extra: MenuItemConstructorOptions = {}): void => {
+    items.push({ label, click: send(cmd), command: cmd, ...extra });
+  };
+  if (spec.image) {
+    items.push({ type: 'separator' });
+    add(f.saveImage, 'saveImage');
+  }
+  const table = spec.table;
+  if (table) {
+    const op = (name: TableOp, enabled = true): void => add(f.tableOps[name], `table:${name}`, { enabled });
+    items.push({ type: 'separator' });
+    op('rowAbove');
+    op('rowBelow');
+    op('columnLeft');
+    op('columnRight');
+    items.push({ type: 'separator' });
+    op('deleteRow', table.deleteRow);
+    op('deleteColumn', table.deleteColumn);
+    items.push({ type: 'separator' });
+    op('merge', table.merge);
+    op('split', table.split);
+    add(f.tableOps.headerRow, 'table:headerRow', { type: 'checkbox', checked: table.header });
+    items.push({ type: 'separator' });
+    op('deleteTable');
+  }
+  const hooks = globalThis.__journalPadTest;
+  if (hooks) {
+    hooks.menus.push(
+      items.filter((i) => i.label).map((i) => ({ label: i.label!, enabled: i.enabled !== false, checked: i.checked, command: i.command })),
+    );
+    return;
+  }
+  if (!ctx.win.isDestroyed()) Menu.buildFromTemplate(items).popup({ window: ctx.win });
 }

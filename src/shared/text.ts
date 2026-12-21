@@ -8,7 +8,7 @@ import type { DocJson } from './types';
 /**
  * 行内叶子节点在纯文本里的占位符，保证“文本偏移”与“文档位置”一一对应。
  * 引用（citation）就是这样一个节点：它显示的字（被引文章的标题、日期）不是这篇文章自己的文字，
- * 所以不计入字数、检索不到，在摘要里只留下一个空当。
+ * 所以不计入字数、检索不到，在摘要里只留下一个空当。图片也用它（自成一行，见 BLOCK_LEAF_TYPES）。
  */
 export const LEAF_PLACEHOLDER = String.fromCharCode(0xfffc);
 
@@ -21,6 +21,12 @@ function isInline(node: DocJson): boolean {
 /** 已知的块级容器。其余没有块级子节点的节点一律当作文本块（一行）。 */
 const CONTAINER_TYPES = new Set(['doc', 'bulletList', 'orderedList', 'listItem', 'blockquote']);
 
+/**
+ * 块级的叶子节点（图片）：在纯文本里自成一行，这一行只有一个占位符——和编辑器里 textBetween 给出的一样。
+ * 它不计字数、检索不到；题注、表格里的字是普通的文本块，照常算。
+ */
+const BLOCK_LEAF_TYPES = new Set(['image']);
+
 function inlineText(node: DocJson): string {
   if (node.type === 'text') return typeof node.text === 'string' ? node.text : '';
   if (node.type === 'hardBreak') return '\n';
@@ -28,6 +34,10 @@ function inlineText(node: DocJson): string {
 }
 
 function collectLines(node: DocJson, out: string[]): void {
+  if (BLOCK_LEAF_TYPES.has(node.type)) {
+    out.push(LEAF_PLACEHOLDER);
+    return;
+  }
   const children = Array.isArray(node.content) ? node.content : [];
   const isContainer = CONTAINER_TYPES.has(node.type) || children.some((c) => !isInline(c));
   if (!isContainer) {
@@ -53,8 +63,17 @@ export function docToText(doc: DocJson | null | undefined): string {
   return docToLines(doc).join('\n');
 }
 
-export function isDocEmpty(doc: DocJson | null | undefined): boolean {
-  return docToLines(doc).every((line) => line.trim() === '');
+/** 只是用来排文字的节点：正文里光有它们（加上空白），就等于什么都没写。 */
+const TEXT_STRUCTURE = new Set(['doc', 'paragraph', 'text', 'hardBreak', 'bulletList', 'orderedList', 'listItem']);
+
+/**
+ * 正文里有没有“东西”：有字（空白、空行不算），或者有引用、图片、表格这样的对象——它们不计字数，但它们是内容。
+ * 主进程认“空白草稿”（vault.ts）和界面认“这篇还是空的”（复制为引用时）用的都是它。
+ */
+export function hasContent(node: DocJson): boolean {
+  if (!TEXT_STRUCTURE.has(node.type)) return true;
+  if (node.type === 'text') return typeof node.text === 'string' && countText(node.text).chars > 0;
+  return Array.isArray(node.content) && node.content.some((child) => !!child && typeof child === 'object' && hasContent(child));
 }
 
 // ---------------------------------------------------------------------------

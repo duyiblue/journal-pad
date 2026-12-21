@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { searchVault } from '../../src/main/search';
 import { Vault } from '../../src/main/vault';
 import { compileQuery, countMatches, findAll, makeSnippet } from '../../src/shared/search';
-import { countText, DEFAULT_ALIGN, describeText, docToLines, docToText, EMPTY_DOC, isDocEmpty, makeExcerpt } from '../../src/shared/text';
+import { countText, DEFAULT_ALIGN, describeText, docToLines, docToText, EMPTY_DOC, hasContent, makeExcerpt } from '../../src/shared/text';
 import {
   formatStampCompact,
   formatStampDate,
@@ -127,9 +127,9 @@ describe('文档 → 纯文本', () => {
   });
 
   it('空文档与异常输入', () => {
-    expect(isDocEmpty(doc())).toBe(true);
-    expect(isDocEmpty(doc('', '  '))).toBe(true);
-    expect(isDocEmpty(doc('x'))).toBe(false);
+    expect(hasContent(doc())).toBe(false);
+    expect(hasContent(doc('', '  '))).toBe(false);
+    expect(hasContent(doc('x'))).toBe(true);
     expect(docToText(null)).toBe('');
     expect(docToText({ type: 'doc' })).toBe('');
   });
@@ -151,7 +151,7 @@ describe('文档 → 纯文本', () => {
     expect(countText(text)).toMatchObject({ words: 9, chars: 9 });
     expect(makeExcerpt(text)).toBe('见 那一篇里的关键词');
     // 只有一处引用的正文不是空的
-    expect(isDocEmpty({ type: 'doc', content: [{ type: 'paragraph', content: [cite] }] })).toBe(false);
+    expect(hasContent({ type: 'doc', content: [{ type: 'paragraph', content: [cite] }] })).toBe(true);
 
     const v = Vault.createEmpty(0);
     const cat = v.addCategory('日记', 0).id;

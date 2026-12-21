@@ -25,9 +25,9 @@ import type { Node as PMNode } from '@tiptap/pm/model';
 import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state';
 import { Decoration, DecorationSet, type NodeView } from '@tiptap/pm/view';
 import { t } from '../../../shared/i18n';
-import { countText, isSpace, LEAF_PLACEHOLDER, makeExcerpt } from '../../../shared/text';
+import { hasContent, isSpace, LEAF_PLACEHOLDER, makeExcerpt } from '../../../shared/text';
 import { formatStampDate } from '../../../shared/time';
-import { CITE_SHOWS, type CiteShow, type CiteStyle } from '../../../shared/types';
+import { CITE_SHOWS, type CiteShow, type CiteStyle, type DocJson } from '../../../shared/types';
 
 /** 引的是什么：哪篇文章，其中哪段话（整篇则没有）。 */
 export interface CiteSource {
@@ -125,19 +125,26 @@ export function citeTip(cite: CiteSource, target: CiteTarget | null): string {
 
 /**
  * 把正文拼成一个字符串，规则和 shared/text.ts 的 docToText 一样（一个文本块一行，硬换行也是换行，
- * 别的行内节点占一个占位符）；at[i] 是第 i 个字符在文档里的位置（换行符记在它后面那个文本块的开头）。
+ * 别的行内节点占一个占位符，图片这样的块级叶子节点自成一行、只有一个占位符）；
+ * at[i] 是第 i 个字符在文档里的位置（换行符记在它后面那个文本块的开头）。
  */
 export function flatten(doc: PMNode): { text: string; at: number[] } {
   let text = '';
   const at: number[] = [];
   let first = true;
   doc.descendants((node, pos) => {
-    if (!node.isTextblock) return true;
+    const blockLeaf = node.isBlock && node.isLeaf;
+    if (!node.isTextblock && !blockLeaf) return true;
     if (!first) {
       text += '\n';
       at.push(pos);
     }
     first = false;
+    if (blockLeaf) {
+      at.push(pos);
+      text += LEAF_PLACEHOLDER;
+      return false;
+    }
     node.forEach((child, offset) => {
       const start = pos + 1 + offset;
       if (child.isText) {
@@ -155,12 +162,11 @@ export function flatten(doc: PMNode): { text: string; at: number[] } {
 }
 
 /**
- * 正文里什么都没有：没有字（空白、空行不算），也没有引用这样的行内对象。
- * 和主进程认“空白草稿”用的是同一个标准（见 vault.ts 的 hasInk）。
+ * 正文里什么都没有：没有字（空白、空行不算），也没有引用、图片、表格这样的对象。
+ * 和主进程认“空白草稿”用的是同一个标准（shared/text.ts 的 hasContent）。
  */
 export function isBlankDoc(doc: PMNode): boolean {
-  const { text } = flatten(doc);
-  return countText(text).chars === 0 && !text.includes(LEAF_PLACEHOLDER);
+  return !hasContent(doc.toJSON() as DocJson);
 }
 
 function isHighSurrogate(code: number): boolean {

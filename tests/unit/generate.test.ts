@@ -11,6 +11,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { FileSession } from '../../src/main/fileSession';
+import { DEFAULT_ALIGN } from '../../src/shared/text';
 import { toLocalStamp } from '../../src/shared/time';
 import type { DocJson } from '../../src/shared/types';
 import { FAST_KDF } from './helpers';
@@ -78,7 +79,7 @@ function makeDoc(i: number): DocJson {
     const n = 2 + Math.floor(rand() * 6);
     let text = '';
     for (let k = 0; k < n; k++) text += pick(TEXT.sentences);
-    const node: DocJson = { type: 'paragraph', attrs: { textAlign: null }, content: [{ type: 'text', text }] };
+    const node: DocJson = { type: 'paragraph', attrs: { textAlign: DEFAULT_ALIGN }, content: [{ type: 'text', text }] };
     if (p === 0 && i % 5 === 0) {
       node.content = [
         { type: 'text', text: text.slice(0, 6), marks: [{ type: 'bold' }] },
@@ -87,7 +88,7 @@ function makeDoc(i: number): DocJson {
     }
     content.push(node);
   }
-  if (i === 7777) content.push({ type: 'paragraph', attrs: { textAlign: null }, content: [{ type: 'text', text: TEXT.needle }] });
+  if (i === 7777) content.push({ type: 'paragraph', attrs: { textAlign: DEFAULT_ALIGN }, content: [{ type: 'text', text: TEXT.needle }] });
   return { type: 'doc', content };
 }
 

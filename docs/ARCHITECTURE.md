@@ -7,7 +7,7 @@ This document is for whoever changes the code next (including my future self). I
 | Layer | Choice | Why |
 | --- | --- | --- |
 | Desktop shell | Electron | Cross-platform; Chromium has the most mature support for Chinese input methods and rich-text editing; Playwright can drive the real app for end-to-end tests |
-| Rich-text editing | TipTap 3 (built on ProseMirror) | The document is a tree with a schema, and undo/redo covers every change (formatting included); ready-made extensions exist for adding tables and images later |
+| Rich-text editing | TipTap 3 (built on ProseMirror) | The document is a tree with a schema, and undo/redo covers every change (formatting included); tables come from `prosemirror-tables`, which ships with TipTap |
 | Interface | React + zustand + hand-written CSS | Few dependencies, simple state |
 | Encryption | Node’s built-in `crypto` (scrypt, AES-256-GCM, HMAC-SHA-256) | No cryptographic algorithm implemented by hand, no native modules |
 | Build / test | electron-vite, vitest, Playwright, electron-builder | |
@@ -74,7 +74,7 @@ when the user leaves it (switches to another entry), the interface asks the main
 or any changed metadata, it’s an ordinary new entry, **and stays one even if all the text is deleted later**: it has undo history,
 the user most likely just wants to rewrite it, and it mustn’t be wiped out together with its undo history while they glance at another entry.
 (Content consisting only of spaces, empty lines or empty lists doesn’t count as “having had content”.
-A citation does: it counts for no words, but an entry holding nothing else is not blank; `hasInk` in `vault.ts`.)
+A citation, an image or a table does: they count for no words, but an entry holding nothing else is not blank; `hasContent` in `src/shared/text.ts`, used by both processes.)
 
 ## 4. From keystroke to disk
 
@@ -344,6 +344,61 @@ These were all learned the hard way; please keep them when changing the interfac
   The easy mistake is to forget the last saved state: it isn’t among the versions until the next save replaces it (`tests/unit/writing-log.test.ts` guards this).
   The charts use a single hue: length in the bars, depth in the calendar. The calendar’s four steps split the year’s writing days into quarters instead of scaling to the busiest day,
   so one exceptional day doesn’t wash out all the others. The month bars sit on the calendar’s own columns, so each bar stands above its month.
+- **Objects share one wrapper; each kind only brings its body.** An image or a table is a `figure` node (`editor/figure.ts`): a body (`image.ts`, `table.ts`, the `figureBody` group)
+  followed by a `caption`. Everything users have to learn is decided once, in the wrapper, for every kind: an object stands on a line of its own and only at the top level
+  of the document (`Doc` allows `(block | figure)+`; lists and table cells can’t hold one), so there is no text wrapping and no anchoring to get wrong;
+  it is aligned left, center or right with the paragraph alignment buttons (justify means nothing for it), with the caption following;
+  its width is automatic (an image’s own width, a table as wide as the text) or what the user dragged a corner to, and CSS caps it at the text column, so no window size or zoom can push it out;
+  it is selected as a whole (a click on an image, or the small square at a table’s top left), and then deleted, copied or dragged with its caption.
+  The caption is an ordinary text block, so it is formatted, searched and counted like any other text; an empty one is not shown at all, except as an “Add a caption” prompt
+  while its object is selected or being edited. Word’s captions are separate paragraphs that the user has to keep next to the picture; here the caption cannot come apart from it.
+  A future kind (a formula, a gallery) is another node in `figureBody` with its own view; see section 11.
+  *Inserting* follows one rule (`insertFigures`): in the middle of a paragraph the paragraph is split at the cursor and the object goes between the halves, with the cursor at the start of the second half,
+  so what comes next is what was after the cursor; at the start of a paragraph the object goes before it; at its end, or on an empty line, after it, with the cursor on an empty line below
+  (the existing one if there is one). Inside a list, the list is split. With the cursor inside an object, or an object selected, the new one goes after that object.
+  *Keys* (`figureKeys`): an arrow key that would move into an object selects it first; from a selected object, down or right goes in (a table’s first cell, an image’s caption), up or left goes out;
+  going back out of the first text in an object selects the object again. Enter on a selected object, or in a caption, starts a paragraph below it.
+  Backspace at the start of a caption or a cell, and Delete at the end, do nothing: left to the browser, they would delete through the object’s structure.
+  *Dragging handles* (corner handles, a table’s column lines) live in the bodies’ node views. They change only the page while the pointer moves and dispatch one transaction on release
+  (one undo step, `dispatchStep`). They check `view.editable`, which is what `canEdit` checks besides “an entry is open” (with no entry open there are no node views);
+  a change made while editing isn’t allowed would not be synced anyway (section 4).
+  The page is scaled with CSS `zoom`, so pointer distances are divided by `currentCSSZoom` before they become widths.
+- **An image is stored once, and saved only while something uses it.** Images live next to the entries in the file (`assets` in the index, see `FILE_FORMAT.md`),
+  identified by a hash of their bytes, so pasting the same photo three times stores it once. Text refers to an image by that id; the image itself never travels through the sync of an entry.
+  Adding an image (`Vault.addImage`) is not a change: the entry that starts using it is. A save writes exactly the images that the entries and their kept versions use,
+  which each record lists, so nothing has to be decompressed to find them; an image that was inserted and then undone, or whose last version was thinned away, is simply not written again.
+  The recovery journal is rewritten every few seconds and must stay small, so it lists the images that aren’t in the file yet, and each of them is an encrypted file of its own next to it,
+  written once, before the first journal that lists it, and removed with it (`writeJournalData`). Changing the password re-encrypts them along with the journal.
+  The interface gets an image’s bytes from the main process only when the image comes near the visible part of the page, turns them into a `blob:` URL (`editor/images.ts`),
+  and lets go of images no node uses once they take more than 256 MB.
+  *Formats.* JPEG, PNG, GIF, WebP and AVIF are stored exactly as they came. HEIC photos (from an iPhone) are converted to JPEG at full size, with their orientation applied,
+  by macOS’s own image library: `osascript` runs a small script that reads the photo on standard input and writes the JPEG on standard output (`main/app/images.ts`).
+  Electron can’t decode HEIC itself (`createThumbnailFromPath` stops at 1024 pixels), and `sips` writes a temporary file: either way the photo would end up unencrypted on disk.
+  *Size.* A file is read and decrypted in one piece, so it can’t pass 2 GiB (`MAX_FILE_BYTES`); images can add up to 1.75 GiB (`ASSET_LIMIT_BYTES`), each at most 50 MiB,
+  and from 1 GB on the status bar says so. Measured on an Apple-silicon Mac with 200 photos of 5 MB (a 0.98 GiB file): opening takes 0.3 s plus the key derivation,
+  saving 0.7 s (1.1 s with the day’s first backup copy), and memory peaks at about three times the file’s size. That is after the pre-save self-check and the read-back after writing
+  were made to compare in chunks (`opensTo`, `decodeParts`, `sameContent`) instead of holding the whole file a third and fourth time.
+  *Copying.* The clipboard carries an image as its id only. A paste is accepted only for images copied in this window since the file was opened (`carryImage` / `claimImage`,
+  like a citation’s passage); from another window or after a restart the image is dropped and its caption becomes a line of text, rather than leaving a “missing image” behind.
+  Images in HTML from other applications are dropped too (the app can’t fetch them); image *files* on the clipboard or dropped on the page are inserted when there is no text with them.
+  In plain text an object is its caption, a table row by row with tabs between the cells (`figureText`), so it pastes into a spreadsheet cell by cell.
+- **An image takes a moment to arrive; the spot it goes to moves with the text.** Inserting one means handing the bytes to the main process (converting a HEIC photo) and measuring it.
+  Meanwhile the user keeps typing, so `beginInsert` marks the spot with a decoration that follows every edit (“Inserting image…”, not part of the document), and `finishInsert`
+  puts the images where the mark is by then, as one undo step. If the entry on screen has changed in between, or it can’t be edited any more, nothing is inserted and the user is told.
+  Leaving the entry gives up its pending images even if the user comes back before they arrive (`stashCurrent` drops them, and strips the mark from the stashed state like find highlights),
+  so an image never appears at a cursor the user has since moved on from. An image that arrives after a click on another entry but before that entry’s content does
+  still goes into the entry on screen, like typing in that gap (section 4). If the whole content is replaced meanwhile (the file closed, changes discarded, a recovery),
+  the images are dropped without a word and the rest aren’t even handed over (`placeImages` compares `contentEpoch`): measuring fails then, because the reset released the page’s images,
+  but saying the image is damaged, or that the entry changed, would be wrong.
+- **A table keeps its column widths as proportions.** `prosemirror-tables` provides cell selection, moving between cells and the row, column, merge and split commands.
+  Its own column resizing stores pixel widths and lets a table grow past the text column; here the table stores each column’s share (`widths`), lays out with `table-layout: fixed`,
+  and dragging a column line moves width from one column to its neighbour, so the table keeps its width. A new column takes the width of the one it was added next to, and the others give way proportionally;
+  a table whose number of columns no longer matches its widths (after a paste) goes back to equal widths. New rows take the alignment of the cells above (or below), new columns that of the cells beside them,
+  because a fresh cell’s paragraph has no alignment yet (`settleCells`). The header row is always the first row (the library’s own toggle works on the row the cursor is in).
+- **The right-click menu in the text is chosen by the interface.** Only the interface knows whether the click was on an image or in a table, so the editor handles `contextmenu` itself:
+  a right-click on an image selects it, one outside the selection moves the cursor there, and then `contextMenu` asks the main process to pop up a native menu with exactly those items
+  (cut, copy and paste always; “Save Image As…”; the table operations, greyed where they can’t apply, none of them in a read-only entry). Its items come back as ordinary commands.
+  In test mode the main process records the menu instead of showing it (`hooks.menus`), and tests send the commands.
 
 ## 7. Interface language
 
@@ -382,8 +437,9 @@ The interface has Chinese and English text, both compiled into the program (the 
 ## 8. Security boundaries
 
 - **Threat model**: someone has the app and a `.jp` file (and the application data folder) but not the password, and doesn’t control your computer while you use it.
-- Files, recovery journals and automatic backups are all ciphertext; the configuration in the application data folder (interface language, paths of recently opened files, interface preferences) and the logs contain no entry content. Logs record only “when, which component, what kind of error, call stack”, never error messages (a message may contain fragments of data).
-- Renderer process: `sandbox`, `contextIsolation`, no `nodeIntegration`; CSP `default-src 'none'`, `connect-src 'none'`; opening new windows and navigating are forbidden (the only exception is reloading the current page).
+- Files, recovery journals (with the images next to them) and automatic backups are all ciphertext; the configuration in the application data folder (interface language, paths of recently opened files, interface preferences) and the logs contain no entry content. Logs record only “when, which component, what kind of error, call stack”, never error messages (a message may contain fragments of data).
+- Renderer process: `sandbox`, `contextIsolation`, no `nodeIntegration`; CSP `default-src 'none'`, `connect-src 'none'`, images only from the app itself, `data:` and `blob:` (the images in the text are `blob:` URLs made in the page); opening new windows and navigating are forbidden (the only exception is reloading the current page).
+- Images that the user saves out (“Save Image As…”) are the only content the app writes unencrypted, and only where the user chose. HEIC photos are converted in memory, never through a temporary file.
 - The interface can’t choose paths to read or write on its own: it can only open / create the path the main process hands it (chosen by the user in a system dialog, double-clicked, or passed on the command line), or name a file from the recent-files list.
 - Network: startup switches turn off Chromium’s various kinds of background networking, all host name resolution fails immediately (`--host-resolver-rules`), and every non-local request is blocked at the session level. No auto-update, crash reporting or analytics.
 - Keys exist only in the main process’s memory and are zeroed when the file is closed. Changing the password changes the salt and the key, rewrites the file, and removes backups encrypted with the old password.
@@ -395,7 +451,7 @@ Not protected against: malware that already controls your computer (key loggers,
 ```
 src/shared/      shared by the main process and the interface: types, text statistics, search matching,
                  entry dates, IPC interface definitions, the app’s names (brand.ts),
-                 the sizing rules of the three columns (layout.ts)
+                 the sizing rules of the three columns (layout.ts), image formats and limits (assets.ts)
   i18n/          the two sets of interface strings: zh.ts (master), en.ts; current language t() / setLang()
 src/main/
   storage/       container.ts encrypted container · codec.ts plaintext layout · atomic.ts atomic writes
@@ -405,10 +461,12 @@ src/main/
   sessionView.ts shapes session state the way the interface wants it (no Electron dependency;
                  the test harness uses it too)
   search.ts      cross-entry search
-  app/           windows.ts · ipc.ts · menu.ts · dialogs.ts · config.ts · language.ts · log.ts
+  app/           windows.ts · ipc.ts · menu.ts · dialogs.ts · config.ts · language.ts · log.ts ·
+                 images.ts (adding images, HEIC conversion)
   index.ts       entry point: offline hardening, single instance, lifecycle
 src/preload/     the narrow bridge to the interface
-src/renderer/    the interface
+src/renderer/    the interface; src/editor/ holds the editor: the document model (extensions.ts),
+                 objects (figure.ts, image.ts, table.ts, images.ts), citations, find, the format painter
 tests/unit/      storage, model, search and more (vitest; includes interoperability tests with the
                  Python decryption tool)
 tests/renderer/  interface-logic tests against a “fake main process”: timing of switching, syncing and
@@ -422,13 +480,15 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
 ## 10. Tests
 
 - `npm test`: unit tests. They cover encryption round trips and tamper detection, index validation, the corner cases of the two states (failed saves, editing during a save, changing content back), recovery journals, password changes, backups, search, word counts and more.
+  `images.test.ts` covers images in storage: format detection, one copy per image, writing only the images still used (including by old versions), the size limits (lowered for the test),
+  the index validation, and the image files next to the recovery journal through crashes, password changes, moves and Save As.
   `writing-log.test.ts` checks “how much was written each day” against a plain ledger kept alongside a hundred days of random writing, with versions being thinned along the way.
   `naming.test.ts` checks that the names in `package.json`, `electron-builder.yml` and `index.html` match `src/shared/brand.ts`.
   `i18n.test.ts` checks the two sets of interface strings, and that no Chinese text has slipped outside the string catalogs in the source (see section 7).
   `layout.test.ts` checks the sizing rules of the three columns (section 6): the limits are consistent with each other and with the window’s minimum width,
   and under random preferences, window widths and drags the splitters stay in order inside the window and no column goes below its minimum.
-  `vault-model.test.ts` is a model test of `Vault`: it performs random modifications (including operations squeezed into the middle of a save, failed saves, and discards),
-  and at every step compares against a naive reference model: the content in memory, the various “changed” markers, what gets written to the file, and “if it crashed right now, could the file plus the recovery journal restore everything exactly”.
+  `vault-model.test.ts` is a model test of `Vault`: it performs random modifications (including operations squeezed into the middle of a save, failed saves, discards, and texts that use images),
+  and at every step compares against a naive reference model: the content in memory, the various “changed” markers, what gets written to the file (every image a saved text uses is in it), and “if it crashed right now, could the file plus the recovery journal (and the images next to it) restore everything exactly”.
   150 seeds by default; run more with `VAULT_SEEDS=4000 VAULT_STEPS=200 npx vitest run tests/unit/vault-model.test.ts`, and replay one with `VAULT_ONLY=<seed>`, which prints the sequence of operations.
 - `npm run test:renderer`: interface-logic tests. The real `actions` / `store` / `EditorController` (with a headless TipTap)
   are wired to a “fake main process” (`tests/renderer/harness.ts`; inside it is a real `FileSession`), with the order and latency of messages controlled by the test,
@@ -437,11 +497,13 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   (what is picked up, where it is painted, when the alignment comes along) and its state (one-shot and kept in hand, across entries, read-only entries, undo).
   `citation.test.ts` covers citations: what is copied and pasted, every display style in both languages, undo, read-only entries, a citation as the only content of a new entry,
   finding the passage again (duplicates, edited text), the trail back, and following a citation while replies are held back or the user goes elsewhere.
+  `figures.test.ts` covers objects: where an insertion goes and where the cursor ends up, one undo step, inserting while the image is still on its way (typing meanwhile, switching entries or going away and back, the image arriving while a switch waits for its content, discarding all changes, the entry becoming read-only, the main process refusing it),
+  the dialog with a file that isn’t an image, alignment, the table operations with their widths and the alignment of new cells, plain text and word counts, blank drafts and read-only entries.
   `stats.test.ts` covers the word count: the details, the status bar and the main process agree for any selection, looking at statistics syncs nothing and changes nothing, and the sums behind the charts are right.
   `save-race.test.ts` holds back (or fails) the “write the .jp file” step
-  to test what happens when other operations arrive while a save is still being written (there’s also a unit test of the same name that tests the session layer). `fuzz.test.ts` is a randomized interleaving test: it mixes typing, formatting, the format painter, citations (copy, paste, restyle, follow, back), title changes, switching, creating, deleting,
+  to test what happens when other operations arrive while a save is still being written (there’s also a unit test of the same name that tests the session layer). `fuzz.test.ts` is a randomized interleaving test: it mixes typing, formatting, the format painter, citations (copy, paste, restyle, follow, back), objects (images that arrive asynchronously, tables and their operations, alignment, captions), title changes, switching, creating, deleting,
   undo and saving in random order and at random intervals (with varying wire latency and write times), checks invariants that should always hold, such as “the content of each entry in the main process is exactly how it last looked on screen”,
-  and finally saves and reads everything back from disk to compare. Three rhythms: `any` (typing may happen at any moment), `human` (at the pace of human hands),
+  and finally saves and reads everything back from disk to compare (including that every image the texts use is in the file). Three rhythms: `any` (typing may happen at any moment), `human` (at the pace of human hands),
   and `chaos` (adding rejected syncs, failed saves, discards, permanent deletion, emptying the Trash, restoring versions, and find and replace).
   20 seeds per rhythm by default; run more with `FUZZ_SEEDS=300 npm run test:renderer -- fuzz`, and replay one with `FUZZ_ONLY=<seed>`, which prints the whole process.
 - `npm run test:e2e`: builds first, then uses Playwright to launch the real app and exercise it step by step: formatting and undo, every branch of saving / closing, recovery after `kill -9`, interface process crashes, categories / tags / entry dates, search and replace, version history, the Trash, password changes, offline verification, performance with ten thousand entries,
@@ -458,13 +520,16 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   It also checks that at the default window size the toolbar still fits on one row.
   It also steps through every zoom level in a narrow and in a default-sized window: the page never needs sideways scrolling, its margins give way before the text column does,
   and everything in the row under the title, the date in particular, stays inside its own frame.
+  `figures.e2e.ts` goes through images and tables in the real app: the dialog, pasting a screenshot, dropping a file, a HEIC photo, clicking, the caption, alignment, dragging a corner and a column line,
+  the arrow keys, Enter and Backspace around objects, typing a caption and table cells with an input method, Tab in a table, the table and right-click menus, copy and paste, saving and reopening with identical image bytes,
+  no plaintext on disk, `kill -9` with an unsaved image, the history preview, a read-only entry, and a narrow window at 300 %.
   `stats.e2e.ts` goes through the word count: the details from the status bar (with a selection, which survives the dialog), closing it with a click outside, the totals in the entry list and how they follow filters and search,
   sorting by word count, the differences in the version history, and the page for the whole file with both ways of looking at a year.
   `guards.e2e.ts` specifically verifies that “what mustn’t happen really doesn’t”: the page behind a dialog can’t be reached, a click outside a dialog doesn’t lose what was typed in it, read-only entries can’t be changed, undo doesn’t leak elsewhere, keys during IME candidate selection aren’t stolen, sync failures are never reported as saved, the page can’t be used until a discard has finished, and so on.
   `launch()` assumes by default that this “computer” has already chosen Chinese (it writes a `config.json` containing only `language` beforehand), and the other tests are written against the Chinese interface;
   `launch({ language: null })` is a first launch with no language chosen yet, which `language.e2e.ts` uses to test the language picker.
   Test mode (`JOURNAL_PAD_TEST=1`) does only two things: it lowers the KDF strength for new files to speed things up, and makes native dialogs take “the user’s choice” from a pre-filled queue. The application data folder is pointed to a temporary location with `JOURNAL_PAD_USER_DATA` (this environment variable can also be used normally, for example to keep the data elsewhere).
-- `npm run test:dist` (run `npm run dist` first): a smoke test of the **packaged app** (`scripts/verify-dist.mjs`). It first checks the app name, identifier and associated file extension in the packaged app’s Info.plist, then launches the app with a fresh application data folder (the language picker appears first; it picks English, which also confirms that the English strings are in the package), opens a sample file using the full-strength key derivation, creates and saves an entry, confirms there are no outgoing connections and no plaintext on disk, cross-decrypts with `tools/decrypt.py`, then relaunches (no language prompt this time, still English) and goes in through the recent-files list. The packaged app has the main process’s debugging entry point turned off, so this step drives the interface only through Chromium’s remote debugging port and doesn’t involve system dialogs.
+- `npm run test:dist` (run `npm run dist` first): a smoke test of the **packaged app** (`scripts/verify-dist.mjs`). It first checks the app name, identifier and associated file extension in the packaged app’s Info.plist, then launches the app with a fresh application data folder (the language picker appears first; it picks English, which also confirms that the English strings are in the package), opens a sample file using the full-strength key derivation, creates and saves an entry, pastes a PNG and a HEIC photo (both must display, the HEIC converted by the packaged app) and saves again, confirms there are no outgoing connections and no plaintext on disk (the image bytes included), cross-decrypts with `tools/decrypt.py` (the PNG must come back byte for byte, the HEIC as a JPEG), then relaunches (no language prompt this time, still English) and goes in through the recent-files list. The packaged app has the main process’s debugging entry point turned off, so this step drives the interface only through Chromium’s remote debugging port and doesn’t involve system dialogs.
 
 ## 11. When adding features
 
@@ -472,13 +537,17 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
 - **Another language**: write a copy in `src/shared/i18n/` modeled on `en.ts`; add it to `Lang`, `LANGS`, `LANGUAGE_NAMES`, `HTML_LANG` and `CATALOGS` in `index.ts`,
   and teach `guessLang` to recognize it; add it to `chromiumLocale` in `main/app/language.ts`; add the matching language pack to `electronLanguages` in `electron-builder.yml`.
   The language picker, the menu and the switch on the welcome page are all listed from `LANGS` and need no changes.
-- **New formats or nodes (color, headings, tables, images)**: add the extension in `src/renderer/src/editor/extensions.ts`; the plain-text extraction in `src/shared/text.ts` must recognize the new node
+- **New formats or nodes (color, headings)**: add the extension in `src/renderer/src/editor/extensions.ts`; the plain-text extraction in `src/shared/text.ts` must recognize the new node
   (an inline one must be listed in `INLINE_TYPES`, or the paragraph around it falls apart into several lines), and so must `doc_to_text` in `tools/decrypt.py`; update `docs/FILE_FORMAT.md`.
   The citation node (`editor/citation.ts`) is a worked example of an inline node with attributes.
   The format painter carries every mark automatically; a new paragraph attribute (indentation, spacing) has to be added to it by hand (`PaintFormat` in `editor/painter.ts`). If older versions of the app would lose information when opening such a file, bump `PAYLOAD_VERSION`.
 - **Another built-in font**: add its npm package as a devDependency at an exact version (a license that allows redistribution with software; no install scripts, no dependencies; if it isn’t published by the font’s own project,
   compare its glyphs with the upstream release first), import its style sheets in `src/renderer/src/styles/fonts.ts`, add it to `BUNDLED_FONTS`, and add its copyright notice to `build/FONT-LICENSES.txt`.
   `tests/renderer/fonts.test.ts` fails until the three agree. The family name written into documents can’t be changed later without changing how existing entries look.
-- **Binary content such as images**: the content-block area is already “arbitrary bytes + references”, so binary blocks can go there directly, with a reference added to the index.
+- **Another kind of object** (a formula, a gallery…): a node in the `figureBody` group with its own node view, registered in `createExtensions`. The wrapper already handles inserting,
+  selecting, aligning, the caption, the keys and dragging (section 6); the body decides what it looks like, whether its automatic width is its own or the text column’s (CSS on its class),
+  how it is inserted (a `controller` method that builds a `figure` and calls `insertFigures`), and, if it holds text, how that text reads as plain text
+  (`figureText` in `figure.ts`, `BLOCK_LEAF_TYPES` in `src/shared/text.ts` for a body without text, and `doc_to_text` in `tools/decrypt.py`). Add its parse rule only for the app’s own clipboard HTML.
+  A body that needs binary data stores it as an asset (`Vault.addImage` is the model: content-addressed, saved only while used); a new kind of asset needs its MIME type accepted in `assets.ts` and `codec.ts`.
 - **File-level settings**: the index reserves `settings`.
 - **New IPC calls**: add a line to `InvokeApi` in `src/shared/api.ts`, then implement it in `src/main/app/ipc.ts`; the types force both sides to agree.

@@ -6,6 +6,7 @@ import {
   Bold,
   Check,
   ChevronDown,
+  ImagePlus,
   IndentDecrease,
   IndentIncrease,
   Italic,
@@ -17,12 +18,13 @@ import {
   Redo2,
   RemoveFormatting,
   Strikethrough,
+  Table2,
   Underline,
   Undo2,
 } from 'lucide-react';
 import { Fragment, useMemo, useState, useSyncExternalStore } from 'react';
-import { CITE_SHOWS, type CiteStyle } from '../../../shared/types';
-import { citeName, copyCitation, inNativeField, pasteCitation, setCiteStyle } from '../actions';
+import { CITE_SHOWS, type CiteStyle, type TableOp } from '../../../shared/types';
+import { citeName, copyCitation, inNativeField, insertImage, pasteCitation, setCiteStyle } from '../actions';
 import { brief, citeLabel } from '../editor/citation';
 import { controller, type Align, type EditorSnapshot } from '../editor/controller';
 import {
@@ -394,6 +396,99 @@ function CiteMenu({ snap, mac }: { snap: EditorSnapshot; mac: boolean }): React.
   );
 }
 
+/** 表格菜单上的操作，null 是分隔线。 */
+const TABLE_OPS: (TableOp | null)[] = ['rowAbove', 'rowBelow', 'columnLeft', 'columnRight', null, 'deleteRow', 'deleteColumn', null, 'merge', 'split', 'headerRow', null, 'deleteTable'];
+/** 插入表格时的格子图有多大。 */
+const GRID_ROWS = 8;
+const GRID_COLS = 8;
+
+/**
+ * 表格按钮。光标在表格里时，菜单里是表格的操作（增删行列、合并拆分、标题行、删除表格）；
+ * 不在表格里时，是一张小格子图：鼠标移到哪一格，就是几行几列，点一下插入。
+ */
+function TableMenu({ snap }: { snap: EditorSnapshot }): React.JSX.Element {
+  const t = useT();
+  const f = t.figure;
+  const [size, setSize] = useState<[number, number]>([0, 0]);
+  const table = snap.editable ? snap.table : null;
+  const usable = (op: TableOp): boolean =>
+    !table || (op === 'merge' ? table.merge : op === 'split' ? table.split : op === 'deleteRow' ? table.deleteRow : op === 'deleteColumn' ? table.deleteColumn : true);
+
+  return (
+    <Popover
+      className="tb-table"
+      onOpen={() => setSize([0, 0])}
+      button={({ toggle }) => (
+        <button
+          className={`tb-btn ${table ? 'on' : ''}`}
+          title={t.toolbar.table}
+          disabled={!snap.editable}
+          onMouseDown={keepFocus}
+          onClick={toggle}
+          data-testid="tb-table"
+          aria-pressed={table !== null}
+        >
+          <Table2 size={16} />
+        </button>
+      )}
+    >
+      {(close) =>
+        table ? (
+          <div className="menu table-menu" data-testid="table-menu">
+            {TABLE_OPS.map((op, i) =>
+              op === null ? (
+                <div key={i} className="menu-sep" />
+              ) : (
+                <button
+                  key={op}
+                  className={`menu-item ${op === 'headerRow' ? `check-item ${table.header ? 'on' : ''}` : ''}`}
+                  disabled={!usable(op)}
+                  onMouseDown={keepFocus}
+                  onClick={() => {
+                    controller.tableCommand(op);
+                    close();
+                  }}
+                  data-testid={`table-${op}`}
+                >
+                  {op === 'headerRow' && <span className="check-box">{table.header ? <Check size={13} /> : null}</span>}
+                  {f.tableOps[op]}
+                </button>
+              ),
+            )}
+          </div>
+        ) : (
+          <div className="menu table-grid" data-testid="table-grid">
+            <div className="grid" onMouseLeave={() => setSize([0, 0])}>
+              {Array.from({ length: GRID_ROWS * GRID_COLS }, (_, i) => {
+                const r = Math.floor(i / GRID_COLS) + 1;
+                const c = (i % GRID_COLS) + 1;
+                return (
+                  <button
+                    key={i}
+                    className={`grid-cell ${r <= size[0] && c <= size[1] ? 'on' : ''}`}
+                    aria-label={f.tableSize(r, c)}
+                    onMouseEnter={() => setSize([r, c])}
+                    onFocus={() => setSize([r, c])}
+                    onMouseDown={keepFocus}
+                    onClick={() => {
+                      controller.insertTable(r, c);
+                      close();
+                    }}
+                    data-testid={`grid-${r}-${c}`}
+                  />
+                );
+              })}
+            </div>
+            <div className="menu-note" data-testid="grid-size">
+              {size[0] ? f.tableSize(size[0], size[1]) : f.tableHint}
+            </div>
+          </div>
+        )
+      }
+    </Popover>
+  );
+}
+
 const ALIGNS: { value: Align; title: 'alignLeft' | 'alignCenter' | 'alignRight' | 'justify'; icon: React.ReactNode }[] = [
   { value: 'left', title: 'alignLeft', icon: <AlignLeft size={16} /> },
   { value: 'center', title: 'alignCenter', icon: <AlignCenter size={16} /> },
@@ -410,6 +505,8 @@ export function Toolbar(): React.JSX.Element {
   const mod = mac ? '⌘' : 'Ctrl+';
   const off = !snap.editable;
   const inList = snap.bulletList || snap.orderedList;
+  // 对齐按钮管的是物体（选中了它，或者光标在它的题注里）：“两端对齐”对物体没有意义。
+  const onFigure = snap.figure !== null && (snap.figure.selected || snap.figure.caption);
 
   return (
     <div className="toolbar" data-testid="toolbar">
@@ -470,7 +567,7 @@ export function Toolbar(): React.JSX.Element {
           key={a.value}
           title={t.toolbar[a.title]}
           active={snap.align === a.value}
-          disabled={off}
+          disabled={off || (onFigure && a.value === 'justify')}
           onClick={() => controller.setAlign(a.value)}
           testId={`tb-align-${a.value}`}
         >
@@ -482,6 +579,10 @@ export function Toolbar(): React.JSX.Element {
         <RemoveFormatting size={16} />
       </TbButton>
       <span className="tb-sep" />
+      <TbButton title={t.toolbar.image} disabled={off} onClick={() => void insertImage()} testId="tb-image">
+        <ImagePlus size={16} />
+      </TbButton>
+      <TableMenu snap={snap} />
       <CiteMenu snap={snap} mac={mac} />
     </div>
   );

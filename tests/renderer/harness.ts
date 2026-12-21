@@ -13,7 +13,7 @@ import { sanitizePrefs } from '../../src/main/app/config';
 import { FileSession } from '../../src/main/fileSession';
 import { searchVault } from '../../src/main/search';
 import { saveResultOf, stateOf } from '../../src/main/sessionView';
-import type { ConfirmOptions, EventMap, EventName } from '../../src/shared/api';
+import type { ConfirmOptions, ContextMenuSpec, EventMap, EventName } from '../../src/shared/api';
 import { toErrorInfo, JournalPadError } from '../../src/shared/errors';
 // 主进程那一侧的“当前语言”：这里静态导入的这一份和 FileSession / Vault 用的是同一份；
 // 界面那一侧的在 bootRenderer 里随界面模块一起重新加载，是另一份——正像真实应用里两个进程各有一份。
@@ -53,6 +53,12 @@ export class FakeMain {
   language: Lang | null = 'zh';
   /** 这台“电脑”上的界面偏好。 */
   prefs: Prefs = { ...DEFAULT_PREFS };
+  /** “插入图片”对话框依次选中的图片（文件名和字节）；用完了就按“取消”算。 */
+  imageChoices: { name: string; bytes: Uint8Array }[][] = [];
+  /** “图片另存为”存出去的图片（id）。 */
+  savedImages: string[] = [];
+  /** 界面要求弹出的右键菜单。 */
+  menus: ContextMenuSpec[] = [];
 
   private readonly listeners = new Map<string, Set<(payload: unknown) => void>>();
   private inTail: Promise<void> = Promise.resolve();
@@ -288,6 +294,30 @@ export class FakeMain {
     getHistory: (id: string) => this.need().vault.getHistory(id),
     getVersion: (id: string, t: number) => this.need().vault.getVersionDoc(id, t),
     getWritingLog: (ids: string[]) => this.need().vault.writingLog(ids),
+
+    // 照着 ipc.ts 的图片那几个调用（这里不转换 HEIC）
+    addImage: (bytes: Uint8Array) => this.need().vault.addImage(bytes),
+    chooseImages: () => {
+      const added: { id: string; type: string; name: string }[] = [];
+      const failed: { name: string; message: string }[] = [];
+      for (const { name, bytes } of this.imageChoices.shift() ?? []) {
+        try {
+          added.push({ ...this.need().vault.addImage(bytes), name });
+        } catch (err) {
+          failed.push({ name, message: toErrorInfo(err).message });
+        }
+      }
+      return { added, failed };
+    },
+    getImage: (id: string) => this.need().vault.getAsset(id),
+    saveImage: (id: string) => {
+      this.need().vault.getAsset(id);
+      this.savedImages.push(id);
+      return true;
+    },
+    contextMenu: (spec: ContextMenuSpec) => {
+      this.menus.push(spec);
+    },
 
     addCategory: (name: string) => {
       const created = this.need().vault.addCategory(name, Date.now());

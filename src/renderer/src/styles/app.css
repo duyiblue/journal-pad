@@ -1652,7 +1652,7 @@ body.resizing * {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 2px;
+  gap: 1px;
   min-height: 40px;
   padding: 5px 8px;
   border-bottom: 1px solid var(--border);
@@ -1668,7 +1668,8 @@ body.resizing * {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
+  /* 比高窄一点：默认大小的窗口里，整排按钮（连同图片、表格、引用）要排得下一行 */
+  width: 26px;
   height: 28px;
   border: none;
   border-radius: 5px;
@@ -2482,4 +2483,247 @@ body.resizing * {
 }
 .history-doc .jp-doc {
   min-height: 0;
+}
+
+/* ---- 物体：图片、表格（见 editor/figure.ts） ----------------------------- */
+
+/*
+ * 物体独占一行。主体（图片、表格）按 data-align 靠左、居中、靠右；题注在主体下面，跟着一样对齐，字小一点、灰一点。
+ * 宽度：--fig-width 是拖成的宽度（没拖过就没有）；没有时图片按原大小（--img-width），表格和正文一样宽。
+ * 不管哪种都不超过正文那一栏：窗口再窄、放大再多，也不会出界。
+ */
+.jp-figure {
+  position: relative;
+  margin: 0.6em 0;
+}
+.jp-figure > .jp-image,
+.jp-figure > .jp-table {
+  position: relative;
+  max-width: 100%;
+}
+.jp-figure[data-align='left'] > :first-child {
+  margin-right: auto;
+}
+.jp-figure[data-align='center'] > :first-child {
+  margin-inline: auto;
+}
+.jp-figure[data-align='right'] > :first-child {
+  margin-left: auto;
+}
+.jp-figure > figcaption {
+  margin-top: 0.4em;
+  font-size: 0.9em;
+  line-height: 1.4;
+  color: var(--text-2);
+  text-align: center;
+}
+.jp-figure[data-align='left'] > figcaption {
+  text-align: left;
+}
+.jp-figure[data-align='right'] > figcaption {
+  text-align: right;
+}
+/* 空着的题注不显示，也不占地方；选中物体（或者光标在它里面）时才露出来，写着“添加题注”。只读的文章里不露。 */
+.jp-figure > figcaption.is-empty {
+  display: none;
+}
+.jp-doc[contenteditable='true'] .jp-figure-active > figcaption.is-empty {
+  display: block;
+}
+.jp-figure > figcaption.is-empty::before {
+  content: attr(data-placeholder);
+  display: block;
+  height: 0;
+  color: var(--text-3);
+  pointer-events: none;
+}
+
+/* 图片：读进来之前按它的大小占好地方，浅色打底。 */
+.jp-image {
+  width: min(var(--fig-width, var(--img-width)), 100%);
+  aspect-ratio: var(--img-ratio);
+  cursor: default;
+}
+.jp-image:has(> img:not([src])) {
+  background: var(--bg-hover);
+}
+.jp-image > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.jp-image-missing {
+  display: none;
+}
+.jp-image.missing {
+  background: var(--bg-hover);
+  outline: 1px dashed var(--border-strong);
+}
+.jp-image.missing > img {
+  display: none;
+}
+.jp-image.missing > .jp-image-missing {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font: 12px var(--ui-font);
+  color: var(--text-3);
+}
+
+/* 选中的物体：主体外面一圈强调色，四个角上是拖动改大小的把手（只读的文章里没有把手）。 */
+.jp-figure.ProseMirror-selectednode {
+  outline: none;
+}
+.jp-figure.ProseMirror-selectednode > .jp-image,
+.jp-figure.ProseMirror-selectednode > .jp-table {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.jp-handle {
+  position: absolute;
+  z-index: 2;
+  display: none;
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--accent);
+  border-radius: 2px;
+  background: var(--bg-page);
+}
+.jp-doc[contenteditable='true'] .jp-figure.ProseMirror-selectednode > * > .jp-handle {
+  display: block;
+}
+.jp-handle-nw {
+  left: -7px;
+  top: -7px;
+  cursor: nwse-resize;
+}
+.jp-handle-ne {
+  right: -7px;
+  top: -7px;
+  cursor: nesw-resize;
+}
+.jp-handle-sw {
+  left: -7px;
+  bottom: -7px;
+  cursor: nesw-resize;
+}
+.jp-handle-se {
+  right: -7px;
+  bottom: -7px;
+  cursor: nwse-resize;
+}
+
+/* 表格：细边框，第一行（标题行）加粗、浅底色。列宽按比例（见 editor/table.ts）。 */
+.jp-table {
+  width: min(var(--fig-width, 100%), 100%);
+}
+.jp-table > table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+.jp-table td,
+.jp-table th {
+  position: relative;
+  padding: 4px 6px;
+  border: 1px solid var(--border-strong);
+  vertical-align: top;
+}
+.jp-table th {
+  font-weight: 700;
+  background: color-mix(in srgb, var(--text-doc) 6%, transparent);
+}
+/* 选中的几个格子（拖着鼠标跨格子选的） */
+.jp-table .selectedCell::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  pointer-events: none;
+}
+.jp-table.col-resize,
+.jp-table.col-resize * {
+  cursor: col-resize !important;
+}
+/* 左上角的小方块：点它选中整个表格（连同题注）。鼠标移到表格上、或者光标在表格里时才显出来。 */
+.jp-grip {
+  position: absolute;
+  left: -16px;
+  top: 0;
+  width: 10px;
+  height: 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 2px;
+  background: var(--bg-page);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.jp-figure:hover .jp-grip,
+.jp-figure-active .jp-grip {
+  opacity: 1;
+}
+.jp-grip:hover {
+  border-color: var(--accent);
+  background: var(--accent-weak);
+}
+.history-doc .jp-grip {
+  display: none;
+}
+
+/* 图片还在交给主进程、量大小的时候，放的地方先有这么一个标记。 */
+.jp-pending {
+  display: inline-block;
+  margin: 0 2px;
+  padding: 0 6px;
+  border-radius: 3px;
+  background: var(--bg-hover);
+  font: 12px/1.6 var(--ui-font);
+  color: var(--text-3);
+  user-select: none;
+}
+
+/* 工具栏上的表格按钮：不在表格里时是选几行几列的格子图，在表格里时是表格的操作。 */
+.table-grid {
+  padding: 8px;
+}
+.table-grid .grid {
+  display: grid;
+  grid-template-columns: repeat(8, 16px);
+  gap: 3px;
+}
+.grid-cell {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 2px;
+  background: var(--bg-page);
+}
+.grid-cell.on {
+  border-color: var(--accent);
+  background: var(--accent-weak);
+}
+.table-grid .menu-note {
+  margin: 8px 0 0 !important;
+  text-align: center;
+}
+.table-menu {
+  width: 210px;
+}
+.table-menu .menu-item:disabled {
+  opacity: 0.4;
+}
+
+/* 状态栏：文件里的图片已经很多了。 */
+.status-images {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  color: var(--warn-text);
 }

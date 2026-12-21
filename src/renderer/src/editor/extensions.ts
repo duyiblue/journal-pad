@@ -1,10 +1,12 @@
 /**
  * 编辑器的文档模型（schema）与行为。
  *
- * 节点：段落、项目符号列表、编号列表、列表项、硬换行、文本、引用（指向另一篇文章的行内节点，见 citation.ts）。
- * 标记：加粗、斜体、下划线、删除线、textStyle（字体、字号）。段落可设对齐方式。
- * 以后要支持表格、图片时，在这里加扩展即可，旧文件不受影响。
+ * 节点：段落、项目符号列表、编号列表、列表项、硬换行、文本、引用（指向另一篇文章的行内节点，见 citation.ts），
+ * 以及物体（图片、表格，独占一行，自带题注，见 figure.ts）。
+ * 标记：加粗、斜体、下划线、删除线、textStyle（字体、字号）。段落可设对齐方式，物体也可以（左、中、右）。
  * 新加的格式要不要跟着格式刷走，见 painter.ts（标记自动跟着走；段落上的属性要在那里写明）。
+ *
+ * 选中了表格里的几个格子时，选区是一格一段（selection.ranges）：改格式、改对齐都要逐段做，不能只看 from、to。
  */
 
 import { commands as builtin, Extension, getMarkType, type Extensions } from '@tiptap/core';
@@ -12,14 +14,17 @@ import TextAlign from '@tiptap/extension-text-align';
 import { TextStyle } from '@tiptap/extension-text-style';
 import { Placeholder } from '@tiptap/extensions';
 import { Fragment, Slice, type Mark, type Node as PMNode, type TagParseRule } from '@tiptap/pm/model';
-import { Plugin, PluginKey, type Transaction } from '@tiptap/pm/state';
+import { NodeSelection, Plugin, PluginKey, type Transaction } from '@tiptap/pm/state';
 import { Mapping } from '@tiptap/pm/transform';
 import StarterKit from '@tiptap/starter-kit';
 import { t } from '../../../shared/i18n';
 import { ALIGNS, DEFAULT_ALIGN, isAlign, type Align } from '../../../shared/text';
 import { Citation, type CiteHost } from './citation';
+import { Caption, Doc, Figure, figureAt, inCaption } from './figure';
 import { findPlugin } from './find';
+import { ImageNode, type ImageHost } from './image';
 import { painterPlugin, type PainterHost } from './painter';
+import { Table, TableCell, TableHeader, TableRoles, TableRow } from './table';
 
 /** 撤销历史的深度：尽可能多地保留每一步。 */
 export const UNDO_DEPTH = 20000;
@@ -102,7 +107,7 @@ export function setFont(tr: Transaction, name: 'fontFamily' | 'fontSize', value:
     const mark = type.create({ ...type.isInSet(marks)?.attrs, [name]: value });
     return Object.values(mark.attrs).some((v) => v !== null) ? mark : null;
   };
-  const { from, to, empty, $from } = tr.selection;
+  const { empty, $from, ranges } = tr.selection;
   if (empty) {
     const pending = tr.storedMarks ?? $from.marks();
     const mark = restyled(pending);
@@ -110,15 +115,19 @@ export function setFont(tr: Transaction, name: 'fontFamily' | 'fontSize', value:
     return true;
   }
   // 改标记不会挪动位置，所以可以一边看一边改；本来就是这样的那一截，不会留下步骤。
-  tr.doc.nodesBetween(from, to, (node, pos) => {
-    if (!node.isInline) return true;
-    const mark = restyled(node.marks);
-    const start = Math.max(pos, from);
-    const end = Math.min(pos + node.nodeSize, to);
-    if (mark) tr.addMark(start, end, mark);
-    else tr.removeMark(start, end, type);
-    return false;
-  });
+  for (const { $from: rf, $to: rt } of ranges) {
+    const from = rf.pos;
+    const to = rt.pos;
+    tr.doc.nodesBetween(from, to, (node, pos) => {
+      if (!node.isInline) return true;
+      const mark = restyled(node.marks);
+      const start = Math.max(pos, from);
+      const end = Math.min(pos + node.nodeSize, to);
+      if (mark) tr.addMark(start, end, mark);
+      else tr.removeMark(start, end, type);
+      return false;
+    });
+  }
   return true;
 }
 
@@ -262,6 +271,8 @@ const AlignExtension = TextAlign.extend({
       ...this.parent?.(),
       /**
        * 把选区碰到的每一段（没有选区就是光标所在的那一段）设成这种对齐方式。本来就是的不动：什么都没变时，不留下撤销的一步。
+       * 物体：选中了它、或者光标在它的题注里，改的是这个物体的对齐（题注跟着它）；选区整个盖住的物体（比如全选之后）也跟着改。
+       * “两端对齐”对物体没有意义，物体不动。
        * 改段落会让 ProseMirror 丢掉“接下来要输入的文字用什么格式”（比如在空行上刚点了斜体、选了字号，还没开始打字）。
        * Word 不会丢，这里也把它带过去。
        */
@@ -271,11 +282,21 @@ const AlignExtension = TextAlign.extend({
           if (!isAlign(align)) return false;
           if (!dispatch) return true;
           const pending = tr.storedMarks;
-          tr.doc.nodesBetween(tr.selection.from, tr.selection.to, (node, pos) => {
-            if (node.type.name !== 'paragraph') return true;
-            if (node.attrs.textAlign !== align) tr.setNodeAttribute(pos, 'textAlign', align);
-            return false;
-          });
+          const setFigure = (pos: number, node: PMNode): void => {
+            if (align !== 'justify' && node.attrs.align !== align) tr.setNodeAttribute(pos, 'align', align);
+          };
+          const fig = figureAt(tr.selection);
+          if (fig && (tr.selection instanceof NodeSelection || inCaption(tr.selection))) setFigure(fig.pos, fig.node);
+          else {
+            for (const { $from, $to } of tr.selection.ranges) {
+              tr.doc.nodesBetween($from.pos, $to.pos, (node, pos) => {
+                if (node.type.name === 'figure' && pos >= $from.pos && pos + node.nodeSize <= $to.pos) setFigure(pos, node);
+                if (node.type.name !== 'paragraph') return true;
+                if (node.attrs.textAlign !== align) tr.setNodeAttribute(pos, 'textAlign', align);
+                return false;
+              });
+            }
+          }
           if (pending) tr.ensureMarks(pending);
           return true;
         },
@@ -327,11 +348,16 @@ function Painter(host: PainterHost): Extension {
 
 /**
  * cite：引用要显示被引文章的标题、日期，由这里提供；点一处引用之后怎么办（follow）只有正文编辑器才给。
- * painter：正文编辑器把格式刷接在这里。只用来显示内容的编辑器（历史版本的预览）不传：文档模型完全一样，只是没有刷子。
+ * painter：正文编辑器把格式刷接在这里。images：粘贴、拖进正文的图片文件交给谁。
+ * 只用来显示内容的编辑器（历史版本的预览）不传这两样：文档模型完全一样，只是没有刷子，也放不进图片。
  */
-export function createExtensions(cite: CiteHost, painter?: PainterHost): Extensions {
+export function createExtensions(host: { cite: CiteHost; painter?: PainterHost; images?: ImageHost }): Extensions {
+  const { cite, painter, images } = host;
   return [
+    Doc,
     StarterKit.configure({
+      // 换成 figure.ts 的 Doc：最外层除了一段段文字，还可以有物体。
+      document: false,
       blockquote: false,
       code: false,
       codeBlock: false,
@@ -354,6 +380,14 @@ export function createExtensions(cite: CiteHost, painter?: PainterHost): Extensi
     // 占位提示每次重画时现取，跟着界面语言变（换语言时见 EditorController.relabel）。
     Placeholder.configure({ placeholder: () => t().editor.placeholder, showOnlyWhenEditable: true }),
     Citation(cite),
+    Figure,
+    Caption,
+    ImageNode(images),
+    Table,
+    TableRow,
+    TableCell,
+    TableHeader,
+    TableRoles,
     ExtraKeys,
     Find,
     ...(painter ? [Painter(painter)] : []),

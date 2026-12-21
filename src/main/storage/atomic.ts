@@ -7,7 +7,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { constants as FS } from 'node:fs';
-import { copyFile, mkdir, open, readdir, readFile, rename, stat, unlink } from 'node:fs/promises';
+import { copyFile, mkdir, open, readdir, rename, stat, unlink } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { FILE_EXTENSION } from '../../shared/brand';
 import { JournalPadError } from '../../shared/errors';
@@ -64,11 +64,8 @@ export async function writeFileAtomic(target: string, data: Buffer, opts: Atomic
     await handle.close();
     handle = undefined;
 
-    if (opts.verify !== false) {
-      const back = await readFile(tmp);
-      if (!back.equals(data)) {
-        throw new JournalPadError('IO', t().errors.verifyFailed);
-      }
+    if (opts.verify !== false && !(await sameContent(tmp, data))) {
+      throw new JournalPadError('IO', t().errors.verifyFailed);
     }
     await renameWithRetry(tmp, target);
   } catch (err) {
@@ -92,15 +89,38 @@ export async function writeFileAtomic(target: string, data: Buffer, opts: Atomic
   }
 }
 
+/** 磁盘上的 path 是不是正好就是 data。一块一块读回来比：大文件不必再占一份同样大的内存。 */
+async function sameContent(path: string, data: Buffer): Promise<boolean> {
+  const handle = await open(path, 'r');
+  try {
+    const chunk = Buffer.allocUnsafe(Math.max(1, Math.min(data.length, 8 * 1024 * 1024)));
+    for (let pos = 0; ; ) {
+      const { bytesRead } = await handle.read(chunk, 0, chunk.length, pos);
+      if (bytesRead === 0) return pos === data.length;
+      if (!chunk.subarray(0, bytesRead).equals(data.subarray(pos, pos + bytesRead))) return false;
+      pos += bytesRead;
+    }
+  } finally {
+    await handle.close();
+  }
+}
+
 /** 清理上次异常退出时残留的临时文件（只删属于同一个目标文件、且已经放了一阵子的）。 */
 export async function cleanStaleTemps(target: string, olderThanMs = 10 * 60_000): Promise<void> {
-  const dir = dirname(target);
-  const base = basename(target);
+  await cleanTemps(dirname(target), (name) => name === basename(target), olderThanMs);
+}
+
+/** 同上，但目录里谁的临时文件都算（恢复目录：日志和它旁边的图片，名字事先不知道）。 */
+export async function cleanStaleTempsIn(dir: string, olderThanMs = 10 * 60_000): Promise<void> {
+  await cleanTemps(dir, () => true, olderThanMs);
+}
+
+async function cleanTemps(dir: string, owner: (target: string) => boolean, olderThanMs: number): Promise<void> {
   try {
     const now = Date.now();
     for (const name of await readdir(dir)) {
       const m = TMP_RE.exec(name);
-      if (!m || m[1] !== base) continue;
+      if (!m || !owner(m[1]!)) continue;
       const p = join(dir, name);
       try {
         if (now - (await stat(p)).mtimeMs > olderThanMs) await unlink(p);

@@ -8,8 +8,9 @@
  *   1. 生成一个用“正式强度”密钥派生（scrypt N = 2^18）加密的示例文件；
  *   2. 启动打包好的应用并让它打开这个文件：第一次打开先选界面语言（这里选英文，顺便确认英文那套文案在包里），
  *      然后错误的密码被拒绝，正确的密码能进去；
- *   3. 新建一篇文章、加粗、保存；确认自带的字体都在包里、读得进来；确认这期间整个进程树没有任何对外的网络连接；
- *   4. 退出后用独立的 Python 解密工具确认改动确实写进了文件，且磁盘上没有明文；
+ *   3. 新建一篇文章、加粗、保存；粘贴一张 PNG 和一张 HEIC 照片（HEIC 由 macOS 自己转成 JPEG），都显示得出来，再保存；
+ *      确认自带的字体都在包里、读得进来；确认这期间整个进程树没有任何对外的网络连接；
+ *   4. 退出后用独立的 Python 解密工具确认改动和图片确实写进了文件（PNG 一字节不差），且磁盘上没有明文（图片的字节也算）；
  *   5. 再启动一次：不再问语言，仍是英文界面；从“最近打开”进入，确认内容和格式都在。
  *
  * 动手之前先核对成品的 Info.plist：应用名、标识、关联的文件扩展名都和配置一致。
@@ -24,11 +25,12 @@
 import { chromium } from '@playwright/test';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { crc32, deflateSync } from 'node:zlib';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 /** 应用名（Electron 用 package.json 的 productName；.app 和可执行文件都叫这个名字）。 */
@@ -160,6 +162,28 @@ async function unlock(page, password) {
   await page.getByTestId('pw-submit').click();
 }
 
+/** 一张 width × height 的 PNG（渐变色，每一行都不一样，压缩之后的字节在别处不会碰巧出现）。 */
+function makePng(width, height) {
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(Buffer.concat([Buffer.from(type), data])));
+    return Buffer.concat([len, Buffer.from(type), data, crc]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header.set([8, 2, 0, 0, 0], 8); // 8 位、RGB
+  const rows = [];
+  for (let y = 0; y < height; y++) {
+    const row = Buffer.alloc(1 + width * 3);
+    for (let x = 0; x < width; x++) row.set([(x * 255) / width, (y * 255) / height, (x * y) % 251], 1 + x * 3);
+    rows.push(row);
+  }
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', header), chunk('IDAT', deflateSync(Buffer.concat(rows))), chunk('IEND', Buffer.alloc(0))]);
+}
+
 async function main() {
   const bin = findApp();
   console.log(`验证打包成品：${bin}`);
@@ -219,6 +243,33 @@ async function main() {
     await waitFor('保存完成', async () => !/dirty/.test((await page.getByTestId('save-state').getAttribute('class')) ?? ''));
     step('新建文章、加粗、⌘S 保存（保存之前文件一个字节都没变）');
 
+    // 图片：粘贴一张 PNG、一张 HEIC 照片（和粘贴截图、复制来的图片走同一条路）。页面要显示得出来：
+    // blob: 网址没有被页面的安全策略挡住；HEIC 由打包后的主进程交给 macOS 转成 JPEG，大小不变。
+    const png = makePng(320, 200);
+    const pngPath = join(tmp, 'photo.png');
+    const heicPath = join(tmp, 'IMG_0001.HEIC');
+    await writeFile(pngPath, png);
+    execFileSync('/usr/bin/sips', ['-s', 'format', 'heic', pngPath, '--out', heicPath], { stdio: 'ignore' });
+    const pasteFile = (bytes, name, type) =>
+      page.locator('.page-body .jp-doc').evaluate(
+        (el, { b64, name, type }) => {
+          const data = new DataTransfer();
+          data.items.add(new File([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], name, { type }));
+          el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+        },
+        { b64: bytes.toString('base64'), name, type },
+      );
+    const shownSizes = () =>
+      page.locator('.page-body .jp-doc .jp-image img').evaluateAll((imgs) => imgs.map((img) => (img.src.startsWith('blob:') && img.complete ? `${img.naturalWidth}x${img.naturalHeight}` : '')));
+    await page.keyboard.press('Meta+ArrowDown');
+    await pasteFile(png, 'photo.png', 'image/png');
+    await waitFor('粘贴的 PNG 显示出来', async () => (await shownSizes()).join() === '320x200');
+    await pasteFile(await readFile(heicPath), 'IMG_0001.HEIC', 'image/heic');
+    await waitFor('粘贴的 HEIC 照片转好、显示出来', async () => (await shownSizes()).join() === '320x200,320x200');
+    await page.keyboard.press('Meta+s');
+    await waitFor('保存完成', async () => !/dirty/.test((await page.getByTestId('save-state').getAttribute('class')) ?? ''));
+    step('粘贴一张 PNG、一张 HEIC 照片：都显示得出来（HEIC 转好了，大小不变），保存');
+
     // 自带字体：每一款都读得进来（放在查网络连接之前：读字体也不许碰网络）；许可文件带在成品里
     const faces = await page.evaluate(
       (families) => Promise.all(families.map(async (family) => (await document.fonts.load(`16px "${family}"`, '永A')).map((face) => face.status))),
@@ -244,12 +295,15 @@ async function main() {
     if (after.equals(before)) fail('保存之后文件没有变化');
     if (after.length % 65536 !== 0 || after[10] !== 18) fail('保存后的文件长度或密钥派生参数不对');
     // config.json 里会有文件路径（含文件名“成品验证”），所以标题那几个字只在文件本体里检查。
-    const secrets = [BODY, PASSWORD, '日记', '今天起得很早'];
+    const secrets = [BODY, PASSWORD, '日记', '今天起得很早'].map((text) => Buffer.from(text));
+    // 图片也是内容：它压缩之后的那段字节不能原样出现在磁盘上
+    const idat = png.subarray(png.indexOf('IDAT') + 4, png.indexOf('IDAT') + 4 + 48);
+    secrets.push(idat);
     const others = await filesUnder(userData);
     for (const p of [file, ...others]) {
       const raw = await readFile(p);
-      for (const secret of p === file ? [TITLE, ...secrets] : secrets) {
-        if (raw.includes(Buffer.from(secret))) fail(`磁盘上出现了明文：${p}`);
+      for (const secret of p === file ? [Buffer.from(TITLE), ...secrets] : secrets) {
+        if (raw.includes(secret)) fail(`磁盘上出现了明文：${p}`);
       }
     }
     step(`文件和应用数据目录（${others.length} 个文件）里都没有明文`);
@@ -269,7 +323,16 @@ async function main() {
         fail(`解密出来的文章数量不对（${data.articles.length} 篇，应为 ${SEEDED + 1}；其中没有标题的 ${untitled} 篇），或者找不到刚写的那一篇（${written ? '找到了' : '没找到'}）`);
       }
       if (!JSON.stringify(written).includes(BODY) || !JSON.stringify(written).includes('bold')) fail('刚写的内容或格式没有写进文件');
-      step(`独立的 Python 工具解密成功：${data.articles.length} 篇，刚写的那一篇内容和格式都在`);
+      const exported = join(tmp, 'images');
+      await mkdir(exported);
+      execFileSync('python3', [join(ROOT, 'tools', 'decrypt.py'), file, '--images', exported], { env: { ...process.env, JOURNAL_PAD_PASSWORD: PASSWORD }, stdio: 'ignore' });
+      const names = (await readdir(exported)).sort();
+      const pngs = names.filter((n) => n.endsWith('.png'));
+      const jpgs = names.filter((n) => n.endsWith('.jpg'));
+      if (names.length !== 2 || pngs.length !== 1 || jpgs.length !== 1) fail(`导出的图片不对：${names.join('、') || '一张都没有'}`);
+      if (!(await readFile(join(exported, pngs[0]))).equals(png)) fail('导出的 PNG 和粘贴进去的不是同一份字节');
+      if ((await readFile(join(exported, jpgs[0]))).subarray(0, 3).toString('hex') !== 'ffd8ff') fail('HEIC 照片存进去的不是 JPEG');
+      step(`独立的 Python 工具解密成功：${data.articles.length} 篇，刚写的那一篇内容和格式都在；两张图片都在（PNG 一字节不差，HEIC 存成了 JPEG）`);
     }
 
     // 5. 再次启动：不再问语言；从“最近打开”进入

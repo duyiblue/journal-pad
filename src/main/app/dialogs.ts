@@ -25,6 +25,12 @@ export interface TestHooks {
   savePaths: (string | null)[];
   /** 依次作为之后各个“打开…”对话框选中的路径。 */
   openPaths: (string | null)[];
+  /** 依次作为之后各个“插入图片”对话框选中的文件（空数组：取消）。 */
+  imagePaths: string[][];
+  /** 依次作为之后各个“图片另存为”对话框选中的路径（null：取消）。 */
+  imageSavePaths: (string | null)[];
+  /** 弹出过的右键菜单（测试模式下并不真的弹出）：每一项的名字、能不能点、点了发给界面的命令。 */
+  menus: { label: string; enabled: boolean; checked?: boolean; command?: string }[][];
   /** 弹出过的所有消息框，供断言。 */
   shown: { message: string; detail?: string; buttons: string[] }[];
   /**
@@ -40,7 +46,16 @@ declare global {
 }
 
 export function enableTestHooks(): void {
-  globalThis.__journalPadTest = { messageResponses: [], savePaths: [], openPaths: [], shown: [], holdWhenEmpty: false };
+  globalThis.__journalPadTest = {
+    messageResponses: [],
+    savePaths: [],
+    openPaths: [],
+    imagePaths: [],
+    imageSavePaths: [],
+    menus: [],
+    shown: [],
+    holdWhenEmpty: false,
+  };
 }
 
 function alive(win: BrowserWindow | null | undefined): win is BrowserWindow {
@@ -140,6 +155,33 @@ export async function pickSavePath(
     if (choice !== 0) return null;
   }
   return finalPath;
+}
+
+/** “插入图片”：可以一次选好几张。取消就是空的。 */
+export async function pickImagePaths(win: BrowserWindow | null | undefined): Promise<string[]> {
+  const hooks = globalThis.__journalPadTest;
+  if (hooks) return hooks.imagePaths.shift() ?? [];
+  const o = {
+    title: t().files.imagesTitle,
+    buttonLabel: t().files.insertButton,
+    filters: [{ name: t().files.imagesFilter, extensions: ['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'heic', 'heif'] }],
+    properties: ['openFile', 'multiSelections'] as ('openFile' | 'multiSelections')[],
+  };
+  const result = alive(win) ? await dialog.showOpenDialog(win, o) : await dialog.showOpenDialog(o);
+  return result.canceled ? [] : result.filePaths;
+}
+
+/** “图片另存为”：name 是默认的文件名（带扩展名）。取消是 null。 */
+export async function pickImageSavePath(win: BrowserWindow | null | undefined, name: string): Promise<string | null> {
+  const hooks = globalThis.__journalPadTest;
+  if (hooks) return hooks.imageSavePaths.shift() ?? null;
+  const o = {
+    title: t().files.saveImageTitle,
+    defaultPath: `${app.getPath('pictures')}/${name}`,
+    properties: ['createDirectory', 'showOverwriteConfirmation'] as ('createDirectory' | 'showOverwriteConfirmation')[],
+  };
+  const result = alive(win) ? await dialog.showSaveDialog(win, o) : await dialog.showSaveDialog(o);
+  return result.canceled || !result.filePath ? null : result.filePath;
 }
 
 export async function pickOpenPath(win: BrowserWindow | null | undefined): Promise<string | null> {

@@ -16,6 +16,25 @@ g.document = {
   querySelector: () => null,
 };
 g.requestAnimationFrame = (cb: (t: number) => void) => setTimeout(() => cb(Date.now()), 0);
+
+/**
+ * 量图片大小用的 <img>（见 editor/images.ts 的 measureImage）。这里不真的解码：图片一律当作 __jpImageSize 那么大；
+ * 测试把它设成 null，就是“这张图片读不出来”。__jpImageDecode 不是 null 时，解码要等它（模拟一张很大、解得很慢的图片）。
+ */
+g.__jpImageSize = { width: 640, height: 480 };
+g.__jpImageDecode = null;
+g.Image = class {
+  src = '';
+  naturalWidth = 0;
+  naturalHeight = 0;
+  async decode(): Promise<void> {
+    await (g.__jpImageDecode as Promise<void> | null);
+    const size = g.__jpImageSize as { width: number; height: number } | null;
+    if (!size) throw new Error('cannot decode');
+    this.naturalWidth = size.width;
+    this.naturalHeight = size.height;
+  }
+};
 g.HTMLInputElement = class {};
 g.HTMLTextAreaElement = class {};
 g.HTMLSelectElement = class {};

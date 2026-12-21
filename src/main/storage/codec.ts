@@ -6,23 +6,24 @@
  *    8..11  索引长度 L（大端 u32）
  *   12..15  保留（0）
  *   16..    索引：L 字节的 UTF-8 JSON
- *   之后    内容块区：各篇文章（及其历史版本）的正文，首尾相接
+ *   之后    内容块区：各篇文章（及其历史版本）的正文、图片，首尾相接
  *
- * 索引里保存所有元数据；正文通过 [偏移, 长度, 编码] 三元组引用内容块区。
+ * 索引里保存所有元数据；正文、图片通过 [偏移, 长度, 编码] 三元组引用内容块区。
  * 这样打开文件时只需解析索引，正文按需解压；保存时未改动的正文原样拷贝，不必重新序列化。
  */
 
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import { JournalPadError } from '../../shared/errors';
+import { isAssetId, isImageType } from '../../shared/assets';
 import { t, type Messages } from '../../shared/i18n';
 import { isValidStamp } from '../../shared/time';
 import type { Category, FileSettings, Tag } from '../../shared/types';
 
 export const PAYLOAD_MAGIC = Buffer.from('JPDB', 'latin1');
-export const PAYLOAD_VERSION = 1;
+export const PAYLOAD_VERSION = 2;
 export const PAYLOAD_HEAD_SIZE = 16;
 
-/** 内容块编码：0 = 原始 UTF-8 JSON；1 = raw deflate 压缩后的 UTF-8 JSON。 */
+/** 内容块编码：0 = 原样（正文是 UTF-8 JSON；图片就是图片文件的字节）；1 = raw deflate 压缩后的 UTF-8 JSON（只用于正文）。 */
 export const CODEC_RAW = 0;
 export const CODEC_DEFLATE = 1;
 
@@ -36,6 +37,8 @@ export interface VersionEntry {
   title: string;
   words: number;
   blob: BlobRef;
+  /** 这一版正文里用到的图片（文件里有的那些）；没有就省略。 */
+  assets?: string[];
 }
 
 export interface ArticleEntry {
@@ -52,7 +55,19 @@ export interface ArticleEntry {
   excerpt: string;
   modified: number[];
   blob: BlobRef;
+  /** 正文里用到的图片（文件里有的那些）；没有就省略。保存时据此只写还用得着的图片，不必解开每一篇正文去找。 */
+  assets?: string[];
   versions: VersionEntry[];
+}
+
+/** 文件里的一份二进制内容（目前只有图片）。 */
+export interface AssetEntry {
+  /** 字节 SHA-256 的前 16 字节，base64url。 */
+  id: string;
+  /** MIME 类型，例如 image/jpeg。 */
+  type: string;
+  /** 编码总是 0：存的就是原来的字节。 */
+  blob: BlobRef;
 }
 
 export interface IndexJson {
@@ -76,6 +91,7 @@ export interface IndexJson {
   categories: Category[];
   tags: Tag[];
   articles: ArticleEntry[];
+  assets: AssetEntry[];
 }
 
 // ---------------------------------------------------------------------------
@@ -117,24 +133,59 @@ export function encodePayload(index: IndexJson, blobs: readonly Buffer[]): Buffe
 }
 
 export function decodePayload(payload: Buffer): { index: IndexJson; blobArea: Buffer } {
-  if (payload.length < PAYLOAD_HEAD_SIZE || !payload.subarray(0, 4).equals(PAYLOAD_MAGIC)) {
+  const end = PAYLOAD_HEAD_SIZE + (payload.length >= PAYLOAD_HEAD_SIZE ? payload.readUInt32BE(8) : 0);
+  const blobArea = payload.subarray(Math.min(end, payload.length));
+  return { index: readIndex(payload.subarray(0, end), blobArea.length), blobArea };
+}
+
+/**
+ * encodePayload 的结果（还没拼成一整块）读回来：保存前自检用，不必为此再拼出一份和整个文件一样大的内存。
+ * blob(ref)：内容块区里 ref 指的那一段。
+ */
+export function decodeParts(parts: readonly Buffer[]): { index: IndexJson; blob: (ref: BlobRef) => Buffer } {
+  const [head, indexBuf, ...blobs] = parts;
+  const starts: number[] = [];
+  let areaLen = 0;
+  for (const b of blobs) {
+    starts.push(areaLen);
+    areaLen += b.length;
+  }
+  const index = readIndex(Buffer.concat([head ?? Buffer.alloc(0), indexBuf ?? Buffer.alloc(0)]), areaLen);
+  const blob = (ref: BlobRef): Buffer => {
+    if (blobs.length === 0) return Buffer.alloc(0);
+    // 正文、图片都是一块一块放进去的：找到 ref 开始的那一块（二分查找）。跨了块的 ref 取出来会短一截，比对时自然对不上。
+    let lo = 0;
+    let hi = starts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (starts[mid]! <= ref[0]) lo = mid;
+      else hi = mid - 1;
+    }
+    const at = ref[0] - starts[lo]!;
+    return blobs[lo]!.subarray(at, at + ref[1]);
+  };
+  return { index, blob };
+}
+
+/** payload 开头的 16 字节加上索引：认出版本，解析并校验索引。blobAreaLen 是后面的内容块区有多长。 */
+function readIndex(start: Buffer, blobAreaLen: number): IndexJson {
+  if (start.length < PAYLOAD_HEAD_SIZE || !start.subarray(0, 4).equals(PAYLOAD_MAGIC)) {
     throw new JournalPadError('CORRUPT', t().errors.payloadUnrecognized);
   }
-  const version = payload.readUInt32BE(4);
+  const version = start.readUInt32BE(4);
   if (version > PAYLOAD_VERSION) {
     throw new JournalPadError('TOO_NEW', t().errors.tooNew);
   }
   if (version !== PAYLOAD_VERSION) throw new JournalPadError('CORRUPT', t().errors.payloadVersionUnknown);
-  const indexLen = payload.readUInt32BE(8);
-  if (PAYLOAD_HEAD_SIZE + indexLen > payload.length) throw new JournalPadError('CORRUPT', t().errors.indexIncomplete);
+  const indexLen = start.readUInt32BE(8);
+  if (PAYLOAD_HEAD_SIZE + indexLen > start.length) throw new JournalPadError('CORRUPT', t().errors.indexIncomplete);
   let parsed: unknown;
   try {
-    parsed = JSON.parse(payload.toString('utf8', PAYLOAD_HEAD_SIZE, PAYLOAD_HEAD_SIZE + indexLen));
+    parsed = JSON.parse(start.toString('utf8', PAYLOAD_HEAD_SIZE, PAYLOAD_HEAD_SIZE + indexLen));
   } catch {
     throw new JournalPadError('CORRUPT', t().errors.indexUnparsable);
   }
-  const blobArea = payload.subarray(PAYLOAD_HEAD_SIZE + indexLen);
-  return { index: validateIndex(parsed, blobArea.length), blobArea };
+  return validateIndex(parsed, blobAreaLen);
 }
 
 // ---------------------------------------------------------------------------
@@ -178,6 +229,13 @@ function checkBlob(v: unknown, areaLen: number): BlobRef {
   return [off, len, codec];
 }
 
+/** 一份正文用到的图片列表：要么没有，要么每一项都是文件里有的图片。 */
+function checkAssetList(v: unknown, known: ReadonlySet<string>, part: IndexPart): string[] | undefined {
+  if (v === undefined) return undefined;
+  if (!Array.isArray(v) || !v.every((id) => typeof id === 'string' && known.has(id))) bad(part);
+  return [...new Set(v as string[])];
+}
+
 function checkNamed(v: unknown, what: 'category' | 'tag'): Category {
   if (!isObj(v) || !isId(v.id) || typeof v.name !== 'string' || v.name.length === 0 || !isTime(v.createdAt)) bad(what);
   return { id: v.id as string, name: v.name as string, createdAt: v.createdAt as number };
@@ -189,7 +247,16 @@ export function validateIndex(raw: unknown, blobAreaLen: number): IndexJson {
   if (!isId(raw.fileId)) bad('fileId');
   if (!isTime(raw.createdAt) || !isTime(raw.savedAt) || !isCount(raw.saveCount)) bad('fileTimes');
   if (typeof raw.rev !== 'string' || raw.rev.length === 0 || raw.rev.length > 64) bad('rev');
-  if (!Array.isArray(raw.categories) || !Array.isArray(raw.tags) || !Array.isArray(raw.articles)) bad('lists');
+  if (!Array.isArray(raw.categories) || !Array.isArray(raw.tags) || !Array.isArray(raw.articles) || !Array.isArray(raw.assets)) bad('lists');
+
+  const assets: AssetEntry[] = raw.assets.map((x) => {
+    if (!isObj(x) || !isAssetId(x.id) || !isImageType(x.type)) bad('asset');
+    const blob = checkBlob(x.blob, blobAreaLen);
+    if (blob[2] !== CODEC_RAW) bad('contentCodec');
+    return { id: x.id as string, type: x.type as string, blob };
+  });
+  const assetIds = new Set(assets.map((x) => x.id));
+  if (assetIds.size !== assets.length) bad('duplicateAsset');
 
   const categories = raw.categories.map((c) => checkNamed(c, 'category'));
   const tags: Tag[] = raw.tags.map((t) => checkNamed(t, 'tag'));
@@ -214,9 +281,12 @@ export function validateIndex(raw: unknown, blobAreaLen: number): IndexJson {
     if (!Array.isArray(a.versions)) bad('articleVersions');
     const versions: VersionEntry[] = a.versions.map((v) => {
       if (!isObj(v) || !isTime(v.t) || typeof v.title !== 'string' || !isCount(v.words)) bad('versionEntry');
-      return { t: v.t as number, title: v.title as string, words: v.words as number, blob: checkBlob(v.blob, blobAreaLen) };
+      const entry: VersionEntry = { t: v.t as number, title: v.title as string, words: v.words as number, blob: checkBlob(v.blob, blobAreaLen) };
+      const used = checkAssetList(v.assets, assetIds, 'versionEntry');
+      if (used) entry.assets = used;
+      return entry;
     });
-    return {
+    const entry: ArticleEntry = {
       id: a.id as string,
       title: a.title as string,
       cat: a.cat as string,
@@ -232,6 +302,9 @@ export function validateIndex(raw: unknown, blobAreaLen: number): IndexJson {
       blob: checkBlob(a.blob, blobAreaLen),
       versions,
     };
+    const used = checkAssetList(a.assets, assetIds, 'articleAssets');
+    if (used) entry.assets = used;
+    return entry;
   });
 
   const index: IndexJson = {
@@ -246,6 +319,7 @@ export function validateIndex(raw: unknown, blobAreaLen: number): IndexJson {
     categories,
     tags,
     articles,
+    assets,
   };
   if (raw.writer !== undefined || raw.wseq !== undefined) {
     if (!isId(raw.writer) || !isCount(raw.wseq)) bad('writer');

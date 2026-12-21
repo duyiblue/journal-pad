@@ -49,6 +49,8 @@ export const zh = {
     /** 按钮提示里带上快捷键：“加粗（⌘B）” */
     shortcut: (label: string, keys: string) => `${label}（${keys}）`,
     words,
+    /** 多少字节，写成 MB 或 GB。 */
+    bytes: (n: number) => (n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(2)} GB` : `${Math.max(1, Math.round(n / 1024 ** 2))} MB`),
   },
 
   time: {
@@ -98,6 +100,9 @@ export const zh = {
     pasteCitation: '粘贴引用',
     find: '在本文中查找…',
     searchAll: '搜索所有文章…',
+    insert: '插入',
+    insertImage: '图片…',
+    insertTable: '表格',
     article: '文章',
     newArticle: '新建文章',
     citeBack: '返回引用处',
@@ -145,6 +150,12 @@ export const zh = {
     replaceQuestion: (name: string) => `“${name}”已经存在。要替换它吗？`,
     replaceDetail: '替换之后，原来那个文件里的内容将无法找回。',
     replace: '替换',
+    imagesTitle: '插入图片',
+    imagesFilter: '图片',
+    insertButton: '插入',
+    saveImageTitle: '图片另存为',
+    /** “图片另存为”时默认的文件名（不带扩展名）。 */
+    imageName: '图片',
   },
 
   /** 主进程弹出的询问框。 */
@@ -244,6 +255,14 @@ export const zh = {
     docInvalid: '文档内容不合法',
     docUnserializable: '文档内容无法序列化',
     docTooLarge: '单篇文章内容过大',
+    // 图片
+    imageUnsupported: '不认识这种图片格式。能放进来的是 JPEG、PNG、GIF、WebP、AVIF 和 HEIC，别的格式请先导出成 JPEG 或 PNG。',
+    imageTooLarge: (max: number) => `这张图片太大了：单张不能超过 ${Math.round(max / 1024 / 1024)} MB`,
+    imagesFull: '这个文件里的图片太多了：再放进来，文件就大到打不开了。可以把一部分文章放到另一个文件里。',
+    imageNotFound: '找不到这张图片',
+    heicFailed: 'HEIC 照片转换失败。请在“照片”或“预览”里把它导出成 JPEG，再放进来。',
+    heicUnsupported: '这台电脑上没法转换 HEIC 照片，请先把它导出成 JPEG。',
+    fileTooLarge: '文件太大了，存下去就再也打不开，所以没有保存（磁盘上的文件没有被改动）。请删掉一些图片再保存。',
     articleNotFound: '找不到这篇文章',
     versionNotFound: '找不到这个历史版本（可能已被自动精简）',
     categoryNotFound: '类别不存在',
@@ -295,6 +314,9 @@ export const zh = {
       articleVersions: '文章历史版本',
       versionEntry: '历史版本',
       writer: '写入者标识',
+      asset: '图片',
+      duplicateAsset: '图片重复',
+      articleAssets: '文章用到的图片',
     },
     kdfParamsInvalid: '文件头中的密钥参数不合法，文件可能已损坏',
     saltLength: '盐的长度不正确',
@@ -356,6 +378,8 @@ export const zh = {
       deleteCategory: '删除类别失败',
       deleteTag: '删除标签失败',
       reorder: '调整顺序失败',
+      insertImage: '插入图片失败',
+      saveImage: '图片没有存出去',
     },
     bootFailed: '启动时出了点问题，请重新打开软件。',
     passwordChanged: '密码已修改。旧密码加密的自动备份已清除。',
@@ -495,6 +519,8 @@ export const zh = {
     alignCenter: '居中',
     alignRight: '右对齐',
     justify: '两端对齐',
+    image: '插入图片',
+    table: '表格',
   },
 
   fonts: {
@@ -628,6 +654,36 @@ export const zh = {
     dismissTrail: '不用返回了',
   },
 
+  /** 物体：图片、表格（见 editor/figure.ts）。 */
+  figure: {
+    addCaption: '添加题注',
+    inserting: '正在放入图片…',
+    missing: '图片缺失',
+    selectTable: '选中整个表格（连同题注）',
+    resizeTip: '拖动改变大小，双击恢复自动大小',
+    unreadable: '这张图片读不出来（文件可能已损坏）',
+    /** 一张图片没放进来：name 是文件名。 */
+    failed: (name: string, reason: string) => `“${name}”没有放进来：${reason}`,
+    notInserted: '图片没有放进去：已经换了一篇文章',
+    notInsertedReadonly: '图片没有放进去：这篇文章现在不能改',
+    /** 表格按钮的格子图上：选中的是几行几列。 */
+    tableSize: (rows: number, cols: number) => `${rows} 行 × ${cols} 列`,
+    tableHint: '拖着选几行几列',
+    tableOps: {
+      rowAbove: '在上方插入行',
+      rowBelow: '在下方插入行',
+      columnLeft: '在左侧插入列',
+      columnRight: '在右侧插入列',
+      deleteRow: '删除行',
+      deleteColumn: '删除列',
+      merge: '合并单元格',
+      split: '拆分单元格',
+      headerRow: '标题行',
+      deleteTable: '删除表格',
+    },
+    saveImage: '图片另存为…',
+  },
+
   status: {
     saving: '正在保存…',
     stuckHere: '修改没能存进后台 · 点这里重试',
@@ -654,6 +710,8 @@ export const zh = {
     zoomOut: '缩小',
     zoomReset: '恢复 100%',
     zoomIn: '放大',
+    images: (size: string) => `图片 ${size}`,
+    imagesTitle: (limit: string) => `这个文件里的图片已经不少了：文件越大，打开、保存就越慢。一个文件里的图片最多 ${limit}。`,
   },
 
   password: {
@@ -887,6 +945,15 @@ export const zh = {
           '字体菜单里“自带字体”那一组的字体文件就在软件里：同一篇文章在哪台电脑上打开，都是一个样子。宋体、黑体、楷体、仿宋是四款开源字体（哪四款见“关于”）。',
           'Times New Roman 和 Arial 用的是电脑上装着的那一款；电脑上没有时，换成自带的、字宽相同的字体，换行的位置不变。',
           '“本机字体”是这台电脑上装着的字体。换一台没有装它的电脑，用了它的文字会显示成别的字体。',
+        ],
+      },
+      {
+        heading: '图片与表格',
+        items: [
+          '点工具栏上的图片按钮（或者菜单“插入 › 图片…”）选图片，也可以直接粘贴截图、把图片文件拖进正文。图片原样存进文件里（同样是加密的），iPhone 拍的 HEIC 照片会先转成 JPEG。',
+          `表格从工具栏上的表格按钮插入，拖着选几行几列。[[Tab]] 到下一格，在最后一格按 [[Tab]] 加一行。光标在表格里时，同一个按钮（或者右键菜单）里有增删行列、合并拆分单元格、标题行。拖两列之间的线可以调列宽。`,
+          '图片和表格都独占一行。点图片（表格点它左上角的小方块）就选中它，可以删除、复制、拖到别处，用工具栏上的左、中、右对齐；拖四个角改大小，双击角上的把手回到自动大小。',
+          '选中图片或表格时，下面出现“添加题注”，点一下就能写。题注跟着它走，空着就不显示。',
         ],
       },
       {

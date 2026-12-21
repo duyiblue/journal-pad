@@ -1,5 +1,6 @@
 /**
- * 随机交错测试：把打字、改格式、用格式刷、引用（复制、粘贴、点过去、返回）、改标题、切换、新建、删除、还原、撤销、保存……按随机的顺序和间隔混在一起，
+ * 随机交错测试：把打字、改格式、用格式刷、引用（复制、粘贴、点过去、返回）、图片和表格（放图片要等主进程存好，期间别的操作照常）、
+ * 改标题、切换、新建、删除、还原、撤销、保存……按随机的顺序和间隔混在一起，
  * 线路延迟和写盘耗时（保存要多久才写完）也各不相同，然后检查“无论怎么交错都必须成立”的几条：
  *
  *   每一步之后  界面上的“当前文章”和编辑器显示的是同一篇
@@ -7,7 +8,7 @@
  *               有内容的文章一篇都不会少；没人碰过的空白草稿一篇都不会多
  *               界面记着的元数据、“有改动”标记和主进程一致
  *               没有任何报错
- *   最后保存    从磁盘上重新打开文件，读到的就是上面这些内容
+ *   最后保存    从磁盘上重新打开文件，读到的就是上面这些内容，正文用到的每一张图片都在文件里
  *
  * 三种节奏：
  *   any    任何时刻都可能打字（比人手快得多：专门去踩切换途中的空当）
@@ -20,7 +21,8 @@
  * FUZZ_STEPS（每个种子多少步，默认 50）、FUZZ_ONLY（只跑这一个种子，并打印全过程）。
  */
 
-import { TextSelection } from '@tiptap/pm/state';
+import type { Node as PMNode } from '@tiptap/pm/model';
+import { NodeSelection, Selection, TextSelection } from '@tiptap/pm/state';
 import { expect, it, vi } from 'vitest';
 
 // “写 .jp 文件”这一步可以放慢，制造“保存还在写盘”的空当：打字、切换、删除、放弃修改都可能落在里面。
@@ -41,8 +43,9 @@ vi.mock('../../src/main/storage/atomic', async (importOriginal) => {
 import { FileSession } from '../../src/main/fileSession';
 import type { ConfirmOptions } from '../../src/shared/api';
 import { JournalPadError } from '../../src/shared/errors';
+import { docAssets } from '../../src/shared/assets';
 import { docToText } from '../../src/shared/text';
-import type { DocJson } from '../../src/shared/types';
+import type { DocJson, TableOp } from '../../src/shared/types';
 import { bootRenderer, sleep, typeText } from './harness';
 
 function mulberry32(a: number): () => number {
@@ -56,6 +59,12 @@ function mulberry32(a: number): () => number {
 }
 
 type Mode = 'any' | 'human' | 'chaos';
+
+/** 一张“图片”：PNG 的签名加上几个字节（存取不解码；量大小时测试台当它是 640×480，见 setup.ts）。 */
+const fakePng = (n: number): File =>
+  new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...Buffer.from(`图${n}`.repeat(20))])], `图${n}.png`, { type: 'image/png' });
+
+const TABLE_OPS: TableOp[] = ['rowAbove', 'rowBelow', 'columnLeft', 'columnRight', 'deleteRow', 'deleteColumn', 'headerRow', 'deleteTable'];
 
 async function run(seed: number, mode: Mode, steps: number): Promise<{ problems: string[]; trace: string[]; log: string[] }> {
   const rnd = mulberry32(seed);
@@ -126,6 +135,14 @@ async function run(seed: number, mode: Mode, steps: number): Promise<{ problems:
       lastDoc.set(shown, JSON.stringify(controller.editor.getJSON()));
       lastTitle.set(shown, getState().titleDraft);
     }
+  };
+  // 图片是过一会儿才放进来的，放进来的那一刻它就在屏幕上。这一刻可能正赶上点了别的文章、内容还在路上：
+  // 图片放进屏幕上的这一篇，下一步之前屏幕就换走了。所以这一刻也要看一眼，不然会以为它最后在屏幕上时没有这张图。
+  const finishInsert = controller.finishInsert.bind(controller);
+  controller.finishInsert = (token, images) => {
+    const result = finishInsert(token, images);
+    if (result === 'done') observe();
+    return result;
   };
 
   /** chaos 独有的操作。返回 true 表示这一步已经用掉了。 */
@@ -318,7 +335,8 @@ async function run(seed: number, mode: Mode, steps: number): Promise<{ problems:
         // 做完把光标放回原处：改格式不挪动位置，之后打的字还是落在原来的地方。
         if (cur && controller.editor.isEditable && mayType) {
           const view = controller.editor.view;
-          const { anchor, head } = view.state.selection;
+          // 原来的选区原样记下：它也可能是选中的一个物体，或者两个物体之间的那种光标
+          const saved = view.state.selection.toJSON();
           const size = view.state.doc.content.size;
           const selectSome = (): void => {
             const a = Math.floor(rnd() * (size + 1));
@@ -352,7 +370,49 @@ async function run(seed: number, mode: Mode, steps: number): Promise<{ problems:
             if (rnd() < 0.7) controller.stopPainter();
           }
           if (controller.articleId === cur && view.state.doc.content.size === size) {
-            view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, anchor, head)));
+            view.dispatch(view.state.tr.setSelection(Selection.fromJSON(view.state.doc, saved)));
+          }
+        }
+      } else if (r < 0.975) {
+        // 物体：放一张图片（要等主进程存好、量出大小，这期间别的操作照常进行）、放一个表格、对一个表格做一种操作、
+        // 改一个物体的对齐、在一个物体的题注里写字。
+        if (cur && controller.editor.isEditable && mayType) {
+          const view = controller.editor.view;
+          const how = rnd();
+          const figures: { pos: number; node: PMNode }[] = [];
+          view.state.doc.forEach((node, pos) => {
+            if (node.type.name === 'figure') figures.push({ pos, node });
+          });
+          if (how < 0.3 || !figures.length) {
+            if (rnd() < 0.5) {
+              trace.push(`image -> ${cur}`);
+              actions.insertImageFiles([fakePng(n++)]);
+            } else {
+              const rows = 1 + Math.floor(rnd() * 3);
+              const cols = 1 + Math.floor(rnd() * 3);
+              trace.push(`table ${rows}x${cols} -> ${cur}`);
+              controller.insertTable(rows, cols);
+            }
+          } else {
+            const { pos, node } = pick(figures);
+            const what = rnd();
+            if (what < 0.3) {
+              const align = pick(['left', 'center', 'right'] as const);
+              trace.push(`figure-align ${align} -> ${cur}`);
+              view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, pos)));
+              controller.setAlign(align);
+            } else if (what < 0.6 || node.firstChild?.type.name !== 'table') {
+              const tok = `〔${n++}〕`;
+              trace.push(`caption ${tok} -> ${cur}`);
+              view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos + node.nodeSize - 2)));
+              typeText(controller, tok);
+            } else {
+              const op = pick(TABLE_OPS);
+              trace.push(`table-op ${op} -> ${cur}`);
+              const cell = Selection.findFrom(view.state.doc.resolve(pos + 1), 1, true);
+              if (cell) view.dispatch(view.state.tr.setSelection(cell));
+              controller.tableCommand(op);
+            }
           }
         }
       } else {
@@ -434,7 +494,9 @@ async function run(seed: number, mode: Mode, steps: number): Promise<{ problems:
           ),
       )
       // “还原”的回话还没到界面，测试手就又点了“永久删除”：主进程不删（它已经不在回收站里了），界面如实说一句
-      .filter((m) => !(chaos && m.startsWith('没有删除：这篇文章已经不在回收站里了')));
+      .filter((m) => !(chaos && m.startsWith('没有删除：这篇文章已经不在回收站里了')))
+      // 图片还没放好，测试手就换了一篇文章（或者把这篇删了）：图片不放，界面如实说一句
+      .filter((m) => !m.startsWith('图片没有放进去'));
     if (complaints.length) problems.push(`界面报了错：${complaints.join(' | ')}`);
     // 注入了同步故障时，界面会把每次失败记进日志（来源 sync），这是应该的
     const reported = main.reported.filter((x) => !(injected && x.source === 'sync'));
@@ -457,6 +519,13 @@ async function run(seed: number, mode: Mode, steps: number): Promise<{ problems:
           continue;
         }
         if (JSON.stringify(disk.vault.getDoc(a.id)) !== JSON.stringify(vault.getDoc(a.id))) problems.push(`文章 ${a.id}：文件里的正文和内存里的不一样`);
+        for (const image of docAssets(disk.vault.getDoc(a.id))) {
+          try {
+            disk.vault.getAsset(image);
+          } catch {
+            problems.push(`文章 ${a.id} 用到的图片 ${image} 没有写进文件`);
+          }
+        }
         const onDisk = disk.vault.getMeta(a.id);
         if (onDisk.title !== a.title || onDisk.deletedAt !== a.deletedAt || onDisk.inherent !== a.inherent) {
           problems.push(`文章 ${a.id}：文件里的标题 / 回收站状态 / 固有时间和内存里的不一样`);

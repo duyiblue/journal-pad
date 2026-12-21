@@ -1,6 +1,6 @@
 # Known limitations and things not yet verified
 
-Updated 2026-12-14.
+Updated 2026-12-21.
 
 The 16 issues recorded here from the 2026-12-08 code review (“editor ↔ main-process syncing, switching entries, the close flow”) **have all been fixed**.
 Two more independent reviews followed (2026-12-09, archived locally in `.review-repros/round3` and `round4`, not in the repository), and the issues they found were fixed as well; each one is guarded by automated tests.
@@ -115,20 +115,36 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
     Pasted into a *different* file it points at an entry that isn’t there and is shown as “cited entry no longer exists”; it brings none of the first file’s text with it.
 13. **Clicking a citation follows it, also in an entry you are editing.** To put the cursor next to one, click beside it or use the arrow keys (it is skipped like one character);
     a modifier-click is left to the editor as a selection gesture. A second click within half a second on the same spot is the editor’s double-click and isn’t followed again.
-14. **Older versions of the app don’t know citations.** They open an entry that contains one read-only (“contains content this version doesn’t recognize”);
-    choosing to edit it anyway drops the citations from that entry. The payload version wasn’t bumped for this (see `docs/FILE_FORMAT.md`, section 4.1).
-15. **“By day written” knows only what was saved, and when it was last edited.** It’s derived from the version history, so text written before midnight and first saved after more editing the next day
+14. **“By day written” knows only what was saved, and when it was last edited.** It’s derived from the version history, so text written before midnight and first saved after more editing the next day
     counts for the next day; changes made and taken back between two saves leave no trace; pasted text counts as written; and days are those of the computer’s current time zone.
     Entries that were permanently deleted are gone from it, and so is anything in the Trash unless the list is showing the Trash.
-16. **Some counts are conventions or estimates.** Sentences are found by the built-in segmentation rules, which split “Dr. Smith” in two. An emoji joined from several (a family, say) counts as several words.
+15. **Some counts are conventions or estimates.** Sentences are found by the built-in segmentation rules, which split “Dr. Smith” in two. An emoji joined from several (a family, say) counts as several words.
     Whether “ ” ‘ ’ — … · count on their own depends on whether their line has Chinese characters, so selecting just a few words of a line can give a count that differs from the whole line’s by one or two.
-17. **“The same on every computer” has edges.** Times New Roman and Arial can’t be shipped, so the letters come from the computer’s copy (macOS and Windows have one; the versions differ slightly)
+16. **“The same on every computer” has edges.** Times New Roman and Arial can’t be shipped, so the letters come from the computer’s copy (macOS and Windows have one; the versions differ slightly)
     or from the bundled stand-in with the same letter widths. Zhuque Fangsong is a preview release with 12,882 characters and a single weight: a character it lacks is drawn in the computer’s own Fangsong,
     and its bold is the regular weight thickened by Chromium. Kaiti’s bold is LXGW WenKai Medium, lighter than the bold of the other fonts.
     Text copied into another program carries only font names, so there it is drawn in a built-in font only if that font happens to be installed on the computer.
     The fonts add about 30 MB to the app.
 
+17. **Images and tables stand on their own.** They always take a line of their own at the top level of the text: no text flows around them, and none can go inside a list
+    or a table cell (inserting one inside a list splits the list there). Table cells hold text only. There is no cropping, rotating, borders, shading or caption numbering.
+18. **Copying images elsewhere.** Copying an image or a table to another application gives its caption (and a table’s text, a tab between cells), not the picture: “Save Image As…” is the way out.
+    An image copied in one window and pasted in another, or after its file was closed or the app restarted, is left out and its caption becomes a line of text.
+    Images inside HTML from other applications (a web page, Word) are left out as well, since the app fetches nothing; image files pasted or dropped on their own are inserted.
+19. **How big a file can get.** A file can hold at most 1.75 GiB of images, 50 MiB each, because the whole file is read and decrypted in one piece; from 1 GB the status bar says so.
+    Every save rewrites the whole file: with 1 GB of photos a save takes about a second and memory peaks at about three times the file’s size (measured on an Apple-silicon Mac).
+    An image stays in the file as long as a kept old version uses it, even after it was removed from the text; it goes once those versions are thinned or the entry is permanently deleted.
+    Storing images in separately encrypted pieces, so that a save rewrites only what changed and the limit can go, is a project of its own.
+20. **HEIC photos are converted, other images kept byte for byte.** A HEIC photo (iPhone) is turned into a JPEG at full size with its orientation applied, and only on macOS;
+    its capture date, location and other metadata don’t survive. Every other image is stored exactly as it came, metadata included, so it travels with the photo when it is saved out.
+21. **An image recovered after a crash comes from its own file next to the journal.** If that file is gone (deleted by hand), the recovered entry shows “Image missing” in its place.
+
 ## 3. Not yet verified
+
+- **Images and tables** were tested with images the tests generate (PNG, and HEIC files made with `sips`, one of them with an orientation flag), not with photos straight from an iPhone.
+  Dragging files in from Finder and pasting are tested with synthetic events in the page; moving an object by dragging it (the editor’s own drag and drop) isn’t automated.
+  The native right-click menu is recorded instead of shown in test mode, so the menu itself has only been seen in the packaged app.
+  Pasting tables is tested with plain HTML tables, not with what Word, Excel or Numbers actually put on the clipboard.
 
 - **System shortcuts pressed on a real keyboard with the app in front** (⌘S, ⌘Z, ⌘W, ⌘Q…) have never been driven directly by automation.
   They’re verified by sending keystrokes through the debugging interface in end-to-end tests, triggering native menu items in the background, and hands-on walkthroughs of the packaged app.

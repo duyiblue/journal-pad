@@ -3,6 +3,8 @@
  * 每一步都和一个朴素的参照模型对表：内存里的内容、各种“有改动”标记、写进文件的内容，
  * 以及“此刻崩溃，凭上次保存的文件 + 恢复日志能不能原样恢复”。
  *
+ * 正文里也会随机放进图片：保存之后文件里必须有正文用到的每一张，崩溃恢复（文件 + 日志 + 日志旁边的图片）之后也是。
+ *
  * 重点是“空白草稿”规则：
  *   - 空白草稿（新建之后从来没有过内容、标题，也没动过属性的文章）不算改动、不进恢复日志、不写进文件；
  *   - 其余任何改动都必须算改动、必须进恢复日志、保存后必须在文件里。
@@ -13,7 +15,8 @@
 
 import { expect, it } from 'vitest';
 import { parseJournal, Vault } from '../../src/main/vault';
-import { countText, DEFAULT_ALIGN, docToText, LEAF_PLACEHOLDER } from '../../src/shared/text';
+import { docAssets } from '../../src/shared/assets';
+import { DEFAULT_ALIGN, hasContent } from '../../src/shared/text';
 import type { DocJson } from '../../src/shared/types';
 import { doc } from './helpers';
 
@@ -55,11 +58,24 @@ const sameArticle = (a: MArticle, b: MArticle): boolean =>
   a.deletedAt === b.deletedAt &&
   JSON.stringify([...a.tags].sort()) === JSON.stringify([...b.tags].sort());
 
-/** 正文里什么都没有：没有字，也没有引用这样的行内对象（它不计字数，但它是内容）。 */
-const isEmptyDoc = (json: string): boolean => {
-  const text = docToText(JSON.parse(json) as DocJson);
-  return countText(text).chars === 0 && !text.includes(LEAF_PLACEHOLDER);
-};
+/** 正文里什么都没有：没有字，也没有引用、图片这样的对象（它们不计字数，但它们是内容）。 */
+const isEmptyDoc = (json: string): boolean => !hasContent(JSON.parse(json) as DocJson);
+
+/** 一张“图片”：PNG 的签名加上几个字节（存取不解码）。 */
+const fakeImage = (n: number): Buffer => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from(`图片${n}`.repeat(20))]);
+
+/** 一段文字，下面一张图片（题注可以是空的）。 */
+const withImage = (text: string, src: string, caption: string): DocJson => ({
+  type: 'doc',
+  content: [
+    ...(text ? doc(text).content! : []),
+    {
+      type: 'figure',
+      attrs: { align: 'center', width: null },
+      content: [{ type: 'image', attrs: { src, width: 10, height: 10 } }, caption ? { type: 'caption', content: [{ type: 'text', text: caption }] } : { type: 'caption' }],
+    },
+  ],
+});
 
 /** 只有一处引用、一个字都没有的正文。 */
 const citeOnly = (target: string): DocJson => ({
@@ -91,6 +107,20 @@ function run(seed: number, steps: number): string[] {
   const drafts = new Set<string>();
   let lastPayload: Buffer;
   let n = 0;
+  /** 放进来备用的几张图片（放进来不算改动；正文用上了才算）。 */
+  const pics = [1, 2, 3, 4].map((i) => vault.addImage(fakeImage(i)).id);
+  /** 这些正文用到的图片，在 v 里都取得到。 */
+  const imagesThere = (v: Vault, docs: Iterable<string>, what: string): void => {
+    for (const json of docs) {
+      for (const id of docAssets(JSON.parse(json) as DocJson)) {
+        try {
+          v.getAsset(id);
+        } catch {
+          problem(`${what}：少了图片 ${id}`);
+        }
+      }
+    }
+  };
 
   const isBlank = (id: string): boolean => {
     const a = working.articles.get(id);
@@ -160,9 +190,12 @@ function run(seed: number, steps: number): string[] {
     const journal = parseJournal(JSON.parse(JSON.stringify(vault.exportJournal(now))));
     const fresh = Vault.fromPayload(lastPayload);
     if (fresh.journalIsNoop(journal) !== !dirty) problem(`journalIsNoop 是 ${fresh.journalIsNoop(journal)}，但 isDirty 应为 ${dirty}`);
-    const r = fresh.applyJournal(journal, now);
+    // 日志旁边的图片文件（FileSession 照着 journal.assets 写的）
+    const images = new Map((journal.assets ?? []).map((a) => [a.id, vault.getAsset(a.id).bytes]));
+    const r = fresh.applyJournal(journal, now, images);
     if (r.skipped) problem(`恢复时跳过了 ${r.skipped} 篇`);
     diff(withoutBlank(working), readVault(fresh, false), '崩溃恢复');
+    imagesThere(fresh, [...withoutBlank(working).articles.values()].map((a) => a.doc), '崩溃恢复');
     if (fresh.isDirty !== dirty) problem(`恢复之后 isDirty 是 ${fresh.isDirty}，应为 ${dirty}`);
   };
 
@@ -186,6 +219,7 @@ function run(seed: number, steps: number): string[] {
     saved = expectFile;
     for (const id of expectFile.articles.keys()) drafts.delete(id);
     diff(expectFile, readVault(Vault.fromPayload(bytes), false), '写进文件的内容');
+    imagesThere(Vault.fromPayload(bytes), [...expectFile.articles.values()].map((a) => a.doc), '写进文件的内容');
     // touched：相对上一版有出入、并且（保存前或保存后）在文件里的文章。
     const expectTouched = new Set<string>();
     for (const [id, a] of expectFile.articles) {
@@ -233,6 +267,7 @@ function run(seed: number, steps: number): string[] {
           input.doc = s && rnd() < 0.25 ? (JSON.parse(s.doc) as DocJson) : doc(text.trim() ? `${text}${rnd() < 0.5 ? n++ : ''}` : text);
           if (rnd() < 0.3) input.doc = doc(); // 清空
           else if (rnd() < 0.12) input.doc = citeOnly(pick(ids)); // 只放一处引用：字数是 0，但不是空白
+          else if (rnd() < 0.25) input.doc = withImage(rnd() < 0.5 ? '' : text, pick(pics), rnd() < 0.5 ? '' : '题注'); // 放一张图片（可能只有它）
         }
         if (rnd() < 0.4) input.title = rnd() < 0.3 ? '' : `标题${rnd() < 0.5 ? n++ : ''}`;
         trace.push(`update ${id} ${JSON.stringify(input).slice(0, 80)}`);

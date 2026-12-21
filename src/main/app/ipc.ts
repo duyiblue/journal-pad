@@ -2,6 +2,7 @@
 
 import { app, ipcMain, shell } from 'electron';
 import { mkdir } from 'node:fs/promises';
+import { IMAGE_EXTENSIONS, MAX_IMAGE_BYTES } from '../../shared/assets';
 import { resolve } from 'node:path';
 import { IPC_FLUSH_DONE, IPC_INVOKE, type InvokeApi, type InvokeMethod } from '../../shared/api';
 import { toErrorInfo, JournalPadError } from '../../shared/errors';
@@ -10,10 +11,13 @@ import type { BootState, Change, IpcResult } from '../../shared/types';
 import { FileSession } from '../fileSession';
 import { searchVault } from '../search';
 import { saveResultOf, stateOf } from '../sessionView';
+import { writeFileAtomic } from '../storage/atomic';
 import type { AppConfig } from './config';
-import { ensureExtension, pickOpenPath, pickSavePath, showMessage } from './dialogs';
+import { ensureExtension, pickImagePaths, pickImageSavePath, pickOpenPath, pickSavePath, showMessage } from './dialogs';
+import { addImage, addImageFiles } from './images';
 import { systemLanguage } from './language';
 import { logError, logWarn, scrubStack } from './log';
+import { popupEditorMenu } from './menu';
 import {
   attachSession,
   canonicalPath,
@@ -152,6 +156,21 @@ export function registerIpc(deps: Deps): void {
         defaultId: index(opts.defaultId) ?? cancelId,
         cancelId,
         type: opts.type,
+      });
+    },
+
+    contextMenu(ctx, spec) {
+      const flag = (v: unknown): boolean => v === true;
+      const table = spec?.table;
+      popupEditorMenu(ctx, {
+        cut: flag(spec?.cut),
+        copy: flag(spec?.copy),
+        paste: flag(spec?.paste),
+        image: flag(spec?.image),
+        table:
+          table && typeof table === 'object'
+            ? { header: flag(table.header), merge: flag(table.merge), split: flag(table.split), deleteRow: flag(table.deleteRow), deleteColumn: flag(table.deleteColumn) }
+            : null,
       });
     },
 
@@ -333,6 +352,34 @@ export function registerIpc(deps: Deps): void {
 
     getWritingLog(ctx, ids) {
       return need(ctx).vault.writingLog(strList(ids));
+    },
+
+    // ---- 图片 ----------------------------------------------------------------
+    // 放进来的图片还没被正文用上，所以这几个调用都不算修改（不写恢复日志、不刷新“未保存”）：
+    // 界面把图片节点插进正文、同步过来，才算。
+    addImage(ctx, bytes) {
+      const s = needEditable(ctx);
+      if (!(bytes instanceof Uint8Array) || bytes.length > 4 * MAX_IMAGE_BYTES) throw new JournalPadError('INVALID', t().errors.invalidArg);
+      return addImage(s.vault, bytes);
+    },
+
+    async chooseImages(ctx) {
+      needEditable(ctx);
+      const paths = await pickImagePaths(ctx.win);
+      // 对话框开着的时候，文件可能被关掉了：那就不放了。
+      return paths.length ? addImageFiles(needEditable(ctx).vault, paths) : { added: [], failed: [] };
+    },
+
+    getImage(ctx, id) {
+      return need(ctx).vault.getAsset(str(id));
+    },
+
+    async saveImage(ctx, id) {
+      const { type, bytes } = need(ctx).vault.getAsset(str(id));
+      const path = await pickImageSavePath(ctx.win, `${t().files.imageName}.${IMAGE_EXTENSIONS[type]}`);
+      if (!path) return false;
+      await writeFileAtomic(path, bytes);
+      return true;
     },
 
     // ---- 类别与标签 -----------------------------------------------------------

@@ -9,12 +9,16 @@
  * 关闭文件而不保存 = 直接丢掉 working；保存 = 把 working 变成新的 saved。
  *
  * 历史记录（历次修改时间、可恢复的旧版本）只属于 saved 一侧，只在保存时增长。
+ *
+ * 图片另外存放（见 Asset）：每一张按内容认，只存一份。正文里的图片节点只记着它的 id；
+ * 保存时只把还用得着的图片（各篇文章和它们的历史版本里用到的）写进文件。
  */
 
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { ASSET_LIMIT_BYTES, docAssets, isAssetId, isImageType, MAX_IMAGE_BYTES, sniffImage, type ImageInfo, type ImageType } from '../shared/assets';
 import { JournalPadError } from '../shared/errors';
 import { catalog, LANGS, t, type NameKind } from '../shared/i18n';
-import { countText, DEFAULT_ALIGN, docToText, EMPTY_DOC, LEAF_PLACEHOLDER, makeExcerpt } from '../shared/text';
+import { countText, docToText, EMPTY_DOC, hasContent, makeExcerpt } from '../shared/text';
 import { isValidStamp, stampDay, toLocalStamp } from '../shared/time';
 import type {
   ArticleHistory,
@@ -28,6 +32,7 @@ import type {
   Tag,
 } from '../shared/types';
 import {
+  CODEC_RAW,
   decodePayload,
   encodePayload,
   packJson,
@@ -44,46 +49,36 @@ import { thinVersions } from './storage/retention';
 // ---------------------------------------------------------------------------
 
 /**
- * 早先版本存下的正文里，段落可以“没设过对齐方式”，意思是按默认对齐。写法只有两种：
- * 编辑器写出来的 "textAlign":null，和新建后没动过的文章里那个不带 attrs 的空段落。
- * 现在每一段都明确写着对齐方式，所以正文一进来（从文件里读出来、从恢复日志里取出来）就在这里换成默认对齐状态，
- * 别处都不用知道有过这种写法。文件里那一份不动，这篇文章下次改动并保存时才写成新的样子。
- *
- * 直接在 JSON 字符串上换：这两种写法都带引号，而正文文字里的引号是转义过的，不会撞上。
- * 换完的字符串和编辑器对同一篇正文给出的一模一样，所以照常按字符串比较“正文变没变”。
- */
-function explicitAlign(json: string): string {
-  return json
-    .replaceAll('"textAlign":null', `"textAlign":"${DEFAULT_ALIGN}"`)
-    .replaceAll('{"type":"paragraph"}', `{"type":"paragraph","attrs":{"textAlign":"${DEFAULT_ALIGN}"}}`);
-}
-
-/**
  * 一篇文章某一时刻的正文（文档 JSON）。逻辑上不可变；
  * 内部同时可以持有“JSON 字符串”和“压缩后的字节”两种形态，按需互相转换。
- * 不管哪种形态，取出来的 JSON 里每一段都明确写着对齐方式（见上面的 explicitAlign）。
+ * assets 是正文里用到的图片（id）：从文件里读出来的正文，取文件索引里记着的那一份；新写的正文，当场从文档里找出来。
  */
 export class Content {
   private jsonStr: string | undefined;
   private packedBuf: Buffer | undefined;
   private packedCodec = 0;
 
-  private constructor(json: string | undefined, packed: Buffer | undefined, codec: number) {
+  private constructor(
+    json: string | undefined,
+    packed: Buffer | undefined,
+    codec: number,
+    readonly assets: readonly string[],
+  ) {
     this.jsonStr = json;
     this.packedBuf = packed;
     this.packedCodec = codec;
   }
 
-  static fromJson(json: string): Content {
-    return new Content(explicitAlign(json), undefined, 0);
+  static fromJson(json: string, assets: readonly string[]): Content {
+    return new Content(json, undefined, 0, assets);
   }
 
-  static fromPacked(buf: Buffer, codec: number): Content {
-    return new Content(undefined, buf, codec);
+  static fromPacked(buf: Buffer, codec: number, assets: readonly string[]): Content {
+    return new Content(undefined, buf, codec, assets);
   }
 
   get json(): string {
-    return this.jsonStr ?? explicitAlign(unpackJson(this.packedBuf!, this.packedCodec));
+    return this.jsonStr ?? unpackJson(this.packedBuf!, this.packedCodec);
   }
 
   pack(): { buf: Buffer; codec: number } {
@@ -198,6 +193,16 @@ interface Snapshot {
 
 const NO_TIMES: readonly number[] = Object.freeze([]);
 const NO_VERSIONS: readonly VersionState[] = Object.freeze([]);
+const NO_ASSETS: readonly string[] = Object.freeze([]);
+
+/** 恢复日志里的正文（JSON 字符串）用到的图片。 */
+function assetsOfJson(json: string): string[] {
+  try {
+    return docAssets(JSON.parse(json) as DocJson);
+  } catch {
+    return [];
+  }
+}
 
 // ---------------------------------------------------------------------------
 // 恢复日志的数据形态
@@ -237,6 +242,11 @@ export interface JournalData {
   articles: JournalArticle[];
   /** 已从回收站永久删除（但磁盘上那一版里还有）的文章。 */
   purged: string[];
+  /**
+   * 日志里的正文用到、磁盘上那一版文件里却还没有的图片。图片本身不在日志里（太大，不能每隔一两秒就重写一遍），
+   * 而是一张一个文件，放在日志旁边（见 FileSession）。
+   */
+  assets?: ImageInfo[];
 }
 
 /** 这次保存里新打包的一块正文：它在文件里的位置，以及它本来的样子。 */
@@ -245,12 +255,32 @@ export interface FreshBlob {
   json: string;
 }
 
+/** 这次保存写进去的一张图片：它在文件里的位置，以及它本来的字节。 */
+export interface PlacedAsset {
+  ref: BlobRef;
+  bytes: Buffer;
+}
+
+/** 文件里的一张图片。id 由字节算出来（见 assetId），所以同一张图只会有一份。 */
+interface Asset {
+  readonly id: string;
+  readonly type: ImageType;
+  readonly bytes: Buffer;
+}
+
+/** 一份内容的 id：字节 SHA-256 的前 16 字节，base64url。 */
+export function assetId(bytes: Uint8Array): string {
+  return createHash('sha256').update(bytes).digest().subarray(0, 16).toString('base64url');
+}
+
 export interface PreparedSave {
   /** 要加密写入的 payload（分段）。 */
   parts: Buffer[];
   articleCount: number;
   /** 保存前自检时，要逐一确认“从文件里读回来和原来一模一样”的内容。 */
   fresh: FreshBlob[];
+  /** 写进去的图片：自检时同样逐一核对。 */
+  assets: PlacedAsset[];
   /** 这次保存涉及（相对上一版有改动）的文章 id：保存之后它们的“有改动”标记会变。 */
   touched: string[];
   /** 文件成功落盘之后调用，把内存状态切换到“已保存”。 */
@@ -329,14 +359,10 @@ function sameArticle(a: ArticleState, b: ArticleState): boolean {
 }
 
 /**
- * 正文里有没有“东西”：有字，或者有引用这样的行内对象（它们在纯文本里只是一个占位符，不计入字数）。
- * 只放了一处引用的新文章不是空白草稿：离开它的时候不能把它连同那处引用一起清掉。
+ * 界面交来的正文：序列化，并顺便算出纯文本、用到的图片，以及它有没有“东西”（有字，或者有引用、图片、表格；
+ * 只放了一张图片的新文章不是空白草稿，离开它的时候不能把它连同那张图片一起清掉）。
  */
-function hasInk(text: string, chars: number): boolean {
-  return chars > 0 || text.includes(LEAF_PLACEHOLDER);
-}
-
-function serializeDoc(doc: unknown): { json: string; text: string } {
+function serializeDoc(doc: unknown): { json: string; text: string; assets: string[]; ink: boolean } {
   if (!doc || typeof doc !== 'object' || (doc as DocJson).type !== 'doc') {
     throw new JournalPadError('INVALID', t().errors.docInvalid);
   }
@@ -347,7 +373,7 @@ function serializeDoc(doc: unknown): { json: string; text: string } {
     throw new JournalPadError('INVALID', t().errors.docUnserializable);
   }
   if (json.length > MAX_DOC_JSON_CHARS) throw new JournalPadError('INVALID', t().errors.docTooLarge);
-  return { json, text: docToText(doc as DocJson) };
+  return { json, text: docToText(doc as DocJson), assets: docAssets(doc as DocJson), ink: hasContent(doc as DocJson) };
 }
 
 // ---------------------------------------------------------------------------
@@ -382,6 +408,12 @@ export class Vault {
    * 用户离开它时可以悄悄清掉。一旦写了字或改了属性，它就是一篇普通的新文章。
    */
   private readonly drafts = new Set<string>();
+  /** 这个文件里的图片：从文件里读出来的，加上这次打开期间放进来的（哪怕后来又不用了：撤销还可能把它找回来）。 */
+  private readonly assets: Map<string, Asset>;
+  /** 磁盘上那一版文件里有的图片。 */
+  private savedAssets: ReadonlySet<string>;
+  /** assetBytes() 上次算出来的结果，以及那时的 mutationCount（图片只有被正文用上、或者不再用了才会变，而那都是修改）。 */
+  private usage = { at: -1, bytes: 0 };
 
   private constructor(init: {
     fileId: string;
@@ -393,6 +425,7 @@ export class Vault {
     writerSeq: number;
     saved: Snapshot;
     hist: Map<string, HistoryState>;
+    assets: Map<string, Asset>;
   }) {
     this.fileId = init.fileId;
     this.createdAt = init.createdAt;
@@ -409,6 +442,8 @@ export class Vault {
       articles: new Map(init.saved.articles),
     };
     this.hist = init.hist;
+    this.assets = init.assets;
+    this.savedAssets = new Set(init.assets.keys());
   }
 
   static createEmpty(now: number): Vault {
@@ -422,18 +457,23 @@ export class Vault {
       writerSeq: 0,
       saved: { settings: {}, categories: [], tags: [], articles: new Map() },
       hist: new Map(),
+      assets: new Map(),
     });
   }
 
   /** 从解密后的 payload 重建。 */
   static fromPayload(payload: Buffer): Vault {
     const { index, blobArea } = decodePayload(payload);
+    const slice = (ref: BlobRef): Buffer => blobArea.subarray(ref[0], ref[0] + ref[1]);
+    const assets = new Map<string, Asset>();
+    for (const x of index.assets) assets.set(x.id, { id: x.id, type: x.type as ImageType, bytes: slice(x.blob) });
     const contents = new Map<string, Content>();
-    const contentAt = (ref: BlobRef): Content => {
+    // 几处引用同一块正文时（比如只改了标题的那一版），它们用到的图片当然也一样。
+    const contentAt = (ref: BlobRef, used: readonly string[] = NO_ASSETS): Content => {
       const key = `${ref[0]}:${ref[1]}:${ref[2]}`;
       let c = contents.get(key);
       if (!c) {
-        c = Content.fromPacked(blobArea.subarray(ref[0], ref[0] + ref[1]), ref[2]);
+        c = Content.fromPacked(slice(ref), ref[2], used);
         contents.set(key, c);
       }
       return c;
@@ -453,11 +493,11 @@ export class Vault {
         words: a.words,
         chars: a.chars,
         excerpt: a.excerpt,
-        content: contentAt(a.blob),
+        content: contentAt(a.blob, a.assets),
       });
       hist.set(a.id, {
         modified: a.modified,
-        versions: a.versions.map((v) => ({ t: v.t, title: v.title, words: v.words, content: contentAt(v.blob) })),
+        versions: a.versions.map((v) => ({ t: v.t, title: v.title, words: v.words, content: contentAt(v.blob, v.assets) })),
       });
     }
     return new Vault({
@@ -470,6 +510,7 @@ export class Vault {
       writerSeq: index.wseq ?? 0,
       saved: { settings: index.settings, categories: index.categories, tags: index.tags, articles },
       hist,
+      assets,
     });
   }
 
@@ -630,6 +671,51 @@ export class Vault {
     return [...days.values()].sort((a, b) => (a.day < b.day ? -1 : 1));
   }
 
+  // ---- 图片 ----------------------------------------------------------------
+
+  /**
+   * 放进一张图片，返回它的 id 和格式。字节完全一样的图片已经在了，就直接用那一份。
+   * 只认浏览器能直接显示的格式（HEIC 要先转成 JPEG，见 app/images.ts）。
+   * 放进来本身不算改动：正文里用上它（界面插入图片节点，同步过来）才算；一直没用上的不会写进文件。
+   */
+  addImage(data: Uint8Array): ImageInfo {
+    const type = sniffImage(data);
+    if (type === null || type === 'heic') throw new JournalPadError('INVALID', t().errors.imageUnsupported);
+    if (data.length > MAX_IMAGE_BYTES) throw new JournalPadError('INVALID', t().errors.imageTooLarge(MAX_IMAGE_BYTES));
+    const id = assetId(data);
+    if (!this.assets.has(id)) {
+      if (this.assetBytes() + data.length > ASSET_LIMIT_BYTES) throw new JournalPadError('INVALID', t().errors.imagesFull);
+      this.assets.set(id, { id, type, bytes: Buffer.from(data) });
+    }
+    return { id, type };
+  }
+
+  /** 取一张图片（界面显示它、另存为）。 */
+  getAsset(id: string): { type: ImageType; bytes: Buffer } {
+    const asset = isAssetId(id) ? this.assets.get(id) : undefined;
+    if (!asset) throw new JournalPadError('NOT_FOUND', t().errors.imageNotFound);
+    return { type: asset.type, bytes: asset.bytes };
+  }
+
+  /**
+   * 下次保存时文件里的图片大约有多少字节。往多里算：各篇文章现在的正文、上次保存时的正文，以及所有历史版本用到的，
+   * 都算在内（旧版本自动精简掉一些之后，实际会少一点）。
+   */
+  assetBytes(): number {
+    if (this.usage.at === this.mutationCount) return this.usage.bytes;
+    const used = new Set<string>();
+    const add = (c: Content): void => {
+      for (const id of c.assets) used.add(id);
+    };
+    for (const a of this.w.articles.values()) add(a.content);
+    for (const a of this.s.articles.values()) add(a.content);
+    for (const h of this.hist.values()) for (const v of h.versions) add(v.content);
+    let bytes = 0;
+    for (const id of used) bytes += this.assets.get(id)?.bytes.length ?? 0;
+    this.usage = { at: this.mutationCount, bytes };
+    return bytes;
+  }
+
   // ---- 修改：文章 -----------------------------------------------------------
 
   private put(next: ArticleState): ArticleState {
@@ -669,11 +755,11 @@ export class Vault {
     const tagIds = input.tagIds ? this.cleanTagIds(input.tagIds) : [];
     const inherent = input.inherent ?? toLocalStamp(now);
     if (!isValidStamp(inherent)) throw new JournalPadError('INVALID', t().errors.inherentInvalid);
-    const { json, text } = serializeDoc(input.doc ?? EMPTY_DOC);
+    const { json, text, assets, ink } = serializeDoc(input.doc ?? EMPTY_DOC);
     const stats = countText(text);
     let id = newId();
     while (this.w.articles.has(id) || this.s.articles.has(id)) id = newId();
-    const content = Content.fromJson(json);
+    const content = Content.fromJson(json, assets);
     textCache.set(content, text);
     const rec = this.put({
       id,
@@ -690,7 +776,7 @@ export class Vault {
       content,
     });
     // 只有一上来就是空白的才算“空白草稿”；带着内容或标题建出来的，以后清空了也是一篇普通文章。
-    if (rec.title === '' && !hasInk(text, rec.chars)) this.drafts.add(id);
+    if (rec.title === '' && !ink) this.drafts.add(id);
     this.mutationCount++;
     return this.toMeta(rec);
   }
@@ -704,12 +790,12 @@ export class Vault {
       if (title !== cur.title) next = { ...next, title };
     }
     if (input.doc !== undefined) {
-      const { json, text } = serializeDoc(input.doc);
+      const { json, text, assets } = serializeDoc(input.doc);
       if (json !== cur.content.json) {
         const stats = countText(text);
         // 如果正好改回了磁盘上那一版的内容，直接复用同一个对象（省空间，也便于判断“没有改动”）。
         const savedContent = this.s.articles.get(id)?.content;
-        const content = savedContent && savedContent.json === json ? savedContent : Content.fromJson(json);
+        const content = savedContent && savedContent.json === json ? savedContent : Content.fromJson(json, assets);
         textCache.set(content, text);
         next = { ...next, content, words: stats.words, chars: stats.chars, excerpt: makeExcerpt(text) };
       }
@@ -717,7 +803,7 @@ export class Vault {
     if (next === cur) return this.toMeta(cur);
     // 有过内容（或标题）的新文章从此是一篇普通文章。之后即使又被清空，也不再当作可以悄悄清掉的草稿：
     // 界面那边它的撤销历史里还留着那些内容，用户可能回来找。
-    if (this.drafts.has(id) && (next.title !== '' || hasInk(contentText(next.content), next.chars))) this.drafts.delete(id);
+    if (this.drafts.has(id) && (next.title !== '' || hasContent(next.content.parse()))) this.drafts.delete(id);
     const rec = this.put({ ...next, editedAt: now });
     this.mutationCount++;
     return this.toMeta(rec);
@@ -967,6 +1053,7 @@ export class Vault {
       parts: built.parts,
       articleCount: built.articleCount,
       fresh: built.fresh,
+      assets: built.assets,
       touched,
       commit: () => {
         for (const id of articles.keys()) this.drafts.delete(id); // 已经进了文件，就是普通文章了
@@ -990,6 +1077,7 @@ export class Vault {
         if (sameNamedList(this.w.tags, tags)) this.w.tags = tags;
         if (sameSettings(this.w.settings, settings)) this.w.settings = settings;
         for (const c of built.contents) c.releaseJson();
+        this.savedAssets = built.assetIds;
         this.mutationCount++;
       },
     };
@@ -999,7 +1087,7 @@ export class Vault {
    * 把“上次保存的那一版”原样序列化出来。修改密码时使用：
    * 换一把密钥重写磁盘文件，但不把尚未保存的改动带进去。
    */
-  serializeSaved(appVersion: string): { parts: Buffer[]; articleCount: number; fresh: FreshBlob[] } {
+  serializeSaved(appVersion: string): { parts: Buffer[]; articleCount: number; fresh: FreshBlob[]; assets: PlacedAsset[] } {
     const built = this.buildPayload(this.s, this.hist, {
       app: appVersion,
       savedAt: this.savedAt,
@@ -1008,17 +1096,25 @@ export class Vault {
       writer: this.savedWriter,
       writerSeq: this.savedWriterSeq,
     });
-    return { parts: built.parts, articleCount: built.articleCount, fresh: built.fresh };
+    return { parts: built.parts, articleCount: built.articleCount, fresh: built.fresh, assets: built.assets };
   }
 
   private buildPayload(
     snap: Snapshot,
     hist: Map<string, HistoryState>,
     meta: { app: string; savedAt: number; saveCount: number; rev: string; writer: string | null; writerSeq: number },
-  ): { parts: Buffer[]; contents: Content[]; articleCount: number; fresh: FreshBlob[] } {
+  ): {
+    parts: Buffer[];
+    contents: Content[];
+    articleCount: number;
+    fresh: FreshBlob[];
+    assets: PlacedAsset[];
+    assetIds: ReadonlySet<string>;
+  } {
     const blobs: Buffer[] = [];
     const placed = new Map<Content, BlobRef>();
     const fresh: FreshBlob[] = [];
+    const placedAssets = new Map<string, PlacedAsset>();
     let offset = 0;
     const place = (c: Content): BlobRef => {
       let ref = placed.get(c);
@@ -1032,6 +1128,22 @@ export class Vault {
         if (json !== undefined) fresh.push({ ref, json });
       }
       return ref;
+    };
+    /** 把一份正文用到的图片写进去（每张只写一次），返回其中文件里真有的那些；一张也没有就是 undefined（索引里省略）。 */
+    const placeAssets = (ids: readonly string[]): string[] | undefined => {
+      const present: string[] = [];
+      for (const id of ids) {
+        if (!placedAssets.has(id)) {
+          const asset = this.assets.get(id);
+          // 图片不在（比如恢复日志旁边的图片文件丢了）：正文里那个图片节点显示成“图片缺失”，文件里就不提它。
+          if (!asset) continue;
+          placedAssets.set(id, { ref: [offset, asset.bytes.length, CODEC_RAW], bytes: asset.bytes });
+          blobs.push(asset.bytes);
+          offset += asset.bytes.length;
+        }
+        present.push(id);
+      }
+      return present.length ? present : undefined;
     };
 
     const entries: ArticleEntry[] = [];
@@ -1051,11 +1163,13 @@ export class Vault {
         excerpt: cur.excerpt,
         modified: [...(h?.modified ?? NO_TIMES)],
         blob: place(cur.content),
+        assets: placeAssets(cur.content.assets),
         versions: (h?.versions ?? NO_VERSIONS).map((v) => ({
           t: v.t,
           title: v.title,
           words: v.words,
           blob: place(v.content),
+          assets: placeAssets(v.content.assets),
         })),
       });
     }
@@ -1072,12 +1186,20 @@ export class Vault {
       categories: [...snap.categories],
       tags: [...snap.tags],
       articles: entries,
+      assets: [...placedAssets].map(([id, { ref }]) => ({ id, type: this.assets.get(id)!.type, blob: ref })),
     };
     if (meta.writer !== null) {
       index.writer = meta.writer;
       index.wseq = meta.writerSeq;
     }
-    return { parts: encodePayload(index, blobs), contents: [...placed.keys()], articleCount: entries.length, fresh };
+    return {
+      parts: encodePayload(index, blobs),
+      contents: [...placed.keys()],
+      articleCount: entries.length,
+      fresh,
+      assets: [...placedAssets.values()],
+      assetIds: new Set(placedAssets.keys()),
+    };
   }
 
   // ---- 崩溃恢复 -------------------------------------------------------------
@@ -1086,6 +1208,7 @@ export class Vault {
   exportJournal(now: number): JournalData {
     const articles: JournalArticle[] = [];
     const purged: string[] = [];
+    const assets = new Map<string, ImageInfo>();
     for (const id of this.dirtyIds) {
       const cur = this.w.articles.get(id);
       const saved = this.s.articles.get(id);
@@ -1107,7 +1230,14 @@ export class Vault {
         chars: cur.chars,
         excerpt: cur.excerpt,
       };
-      if (!saved || cur.content !== saved.content) entry.doc = cur.content.json;
+      if (!saved || cur.content !== saved.content) {
+        entry.doc = cur.content.json;
+        // 正文用到、文件里却还没有的图片：要另外存一份在日志旁边。
+        for (const asset of cur.content.assets) {
+          const a = this.assets.get(asset);
+          if (a && !this.savedAssets.has(asset)) assets.set(asset, { id: asset, type: a.type });
+        }
+      }
       articles.push(entry);
     }
     const data: JournalData = {
@@ -1125,6 +1255,7 @@ export class Vault {
     if (this.w.settings !== this.s.settings) data.settings = this.w.settings;
     if (this.w.categories !== this.s.categories) data.categories = [...this.w.categories];
     if (this.w.tags !== this.s.tags) data.tags = [...this.w.tags];
+    if (assets.size) data.assets = [...assets.values()];
     return data;
   }
 
@@ -1186,9 +1317,15 @@ export class Vault {
    * 日志正好基于磁盘上这一版时，结果就是崩溃前的样子。
    * 基于另一版时（文件在崩溃之后被换成了别的版本），只把日志里提到的东西加进来，
    * 不动日志没提到的文章：类别表、标签表按“并集”合并，而不是整张替换。
+   * images：日志旁边找回来的图片（id → 字节）。和 id 对不上的不要；没找回来的，正文里那张图显示成“图片缺失”。
    */
-  applyJournal(j: JournalData, now: number): { applied: number; skipped: number } {
+  applyJournal(j: JournalData, now: number, images: ReadonlyMap<string, Uint8Array> = new Map()): { applied: number; skipped: number } {
     if (j.fileId !== this.fileId) throw new JournalPadError('INVALID', t().errors.recoveryWrongFile);
+    for (const { id } of j.assets ?? []) {
+      const bytes = images.get(id);
+      const type = bytes ? sniffImage(bytes) : null;
+      if (bytes && isImageType(type) && !this.assets.has(id) && assetId(bytes) === id) this.assets.set(id, { id, type, bytes: Buffer.from(bytes) });
+    }
     const sameBase = j.baseRev === this.rev;
     const catMap = new Map<string, string>();
     const tagMap = new Map<string, string>();
@@ -1208,7 +1345,7 @@ export class Vault {
       const saved = this.s.articles.get(a.id);
       let content: Content;
       let stats = { words: a.words, chars: a.chars, excerpt: a.excerpt };
-      if (a.doc !== undefined) content = Content.fromJson(a.doc);
+      if (a.doc !== undefined) content = Content.fromJson(a.doc, assetsOfJson(a.doc));
       else if (saved) {
         // 日志说“正文和保存的一样”：正文取文件里的，字数、摘要也跟着文件里的走。
         content = saved.content;
@@ -1404,5 +1541,9 @@ export function parseJournal(raw: unknown): JournalData {
   }
   if (raw.categories !== undefined) data.categories = named(raw.categories);
   if (raw.tags !== undefined) data.tags = named(raw.tags);
+  if (raw.assets !== undefined) {
+    if (!Array.isArray(raw.assets)) return fail();
+    data.assets = raw.assets.map((x) => (isObj(x) && isAssetId(x.id) && isImageType(x.type) ? { id: x.id, type: x.type } : fail()));
+  }
   return data;
 }

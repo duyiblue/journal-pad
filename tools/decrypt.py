@@ -12,8 +12,9 @@
 
 用法：
   python3 tools/decrypt.py 日记.jp --list            # 列出所有文章
-  python3 tools/decrypt.py 日记.jp --json out.json   # 导出全部内容（含历史版本）为一个 JSON
+  python3 tools/decrypt.py 日记.jp --json out.json   # 导出全部内容（含历史版本）为一个 JSON（图片只列出 id、格式、大小）
   python3 tools/decrypt.py 日记.jp --text 导出目录    # 每篇文章导出为一个纯文本文件
+  python3 tools/decrypt.py 日记.jp --images 导出目录  # 把文件里的图片原样导出（文件名是图片的 id）
 
 注意：导出的文件是【未加密】的，请自行妥善保管。
 密码默认交互式输入；自动化场景可以用环境变量 JOURNAL_PAD_PASSWORD 传入。
@@ -90,12 +91,15 @@ def read_blob(blob_area: bytes, ref) -> str:
     raise FormatError(f"未知的内容编码 {codec}")
 
 
-def parse_payload(payload: bytes) -> dict:
-    """把 payload 还原成一个自包含的字典：索引 + 每篇文章（及各历史版本）的文档 JSON。"""
+def parse_payload(payload: bytes):
+    """
+    把 payload 还原成一个自包含的字典：索引 + 每篇文章（及各历史版本）的文档 JSON；
+    另外返回文件里的图片：id → (MIME 类型, 字节)。
+    """
     if payload[0:4] != PAYLOAD_MAGIC:
         raise FormatError("payload 魔数不对")
     version, index_len = struct.unpack(">II", payload[4:12])
-    if version != 1:
+    if version != 2:
         raise FormatError("不支持的 payload 版本")
     index = json.loads(payload[16 : 16 + index_len].decode("utf-8"))
     blob_area = payload[16 + index_len :]
@@ -103,10 +107,24 @@ def parse_payload(payload: bytes) -> dict:
         article["doc"] = json.loads(read_blob(blob_area, article.pop("blob")))
         for v in article["versions"]:
             v["doc"] = json.loads(read_blob(blob_area, v.pop("blob")))
-    return index
+    images = {}
+    for asset in index["assets"]:
+        offset, length, codec = asset.pop("blob")
+        if codec != 0:
+            raise FormatError(f"图片的编码不对：{codec}")
+        images[asset["id"]] = (asset["type"], blob_area[offset : offset + length])
+        asset["size"] = length
+    return index, images
 
 
 INLINE = {"text", "hardBreak", "citation"}
+
+IMAGE_EXT = {"image/jpeg": "jpg", "image/png": "png", "image/gif": "gif", "image/webp": "webp", "image/avif": "avif"}
+
+
+def image_name(image_id: str, kind: str) -> str:
+    """导出的图片文件叫什么：图片的 id 加上扩展名。"""
+    return f"{image_id}.{IMAGE_EXT.get(kind, 'bin')}"
 
 # 被引的那段话里，别的行内对象（比如另一处引用）留下的占位符
 OBJECT_PLACEHOLDER = chr(0xFFFC)
@@ -127,10 +145,14 @@ def cite_text(attrs: dict, articles: dict) -> str:
     return out + "〕"
 
 
-def doc_to_text(node: dict, articles: dict = None) -> str:
-    """文档 JSON → 纯文本（每个段落一行）。articles：id → 文章，用来写出各处引用指的是哪一篇。"""
+def doc_to_text(node: dict, articles: dict = None, images: dict = None) -> str:
+    """
+    文档 JSON → 纯文本（每个段落一行）。articles：id → 文章，用来写出各处引用指的是哪一篇；
+    images：id → (类型, 字节)，用来写出各张图片导出后叫什么（见 --images）。
+    """
     lines = []
     known = articles or {}
+    pictures = images or {}
 
     def inline(c):
         if c["type"] == "text":
@@ -139,10 +161,32 @@ def doc_to_text(node: dict, articles: dict = None) -> str:
             return cite_text(c.get("attrs") or {}, known)
         return "\n"
 
+    def line(n):
+        return "".join(inline(c) for c in n.get("content") or [])
+
+    def figure(n):
+        """一个物体（图片或表格，下面可以有一行题注）：图片写成一行说明，表格一行一行写出来，格子之间用 | 隔开。"""
+        parts = (n.get("content") or []) + [{}, {}]
+        body, caption = parts[0], parts[1]
+        title = line(caption).replace("\n", " ")
+        if body.get("type") == "image":
+            src = (body.get("attrs") or {}).get("src")
+            name = image_name(src, pictures[src][0]) if src in pictures else "（已丢失）"
+            lines.append(f"〔图片 {name}：{title}〕" if title else f"〔图片 {name}〕")
+        elif body.get("type") == "table":
+            for row in body.get("content") or []:
+                cells = [" ".join(line(p) for p in cell.get("content") or []).replace("\n", " ") for cell in row.get("content") or []]
+                lines.append(" | ".join(cells))
+            if title:
+                lines.append(f"〔表格：{title}〕")
+
     def walk(n):
+        if n["type"] == "figure":
+            figure(n)
+            return
         children = n.get("content") or []
         if n["type"] != "doc" and all(c["type"] in INLINE for c in children):
-            lines.append("".join(inline(c) for c in children))
+            lines.append(line(n))
             return
         for c in children:
             walk(c)
@@ -163,6 +207,7 @@ def main() -> int:
     g.add_argument("--list", action="store_true", help="列出所有文章")
     g.add_argument("--json", metavar="OUT", help="把全部内容导出成一个 JSON 文件（'-' 表示标准输出）")
     g.add_argument("--text", metavar="DIR", help="每篇文章导出为一个 .txt 文件")
+    g.add_argument("--images", metavar="DIR", help="把文件里的图片原样导出到这个目录")
     args = ap.parse_args()
 
     with open(args.file, "rb") as f:
@@ -171,7 +216,7 @@ def main() -> int:
     if password is None:
         password = getpass.getpass("密码: ")
     try:
-        db = parse_payload(decrypt_file(data, password))
+        db, images = parse_payload(decrypt_file(data, password))
     except FormatError as e:
         print(f"失败：{e}", file=sys.stderr)
         return 1
@@ -193,6 +238,12 @@ def main() -> int:
         else:
             with open(args.json, "w", encoding="utf-8") as f:
                 f.write(text)
+    elif args.images:
+        os.makedirs(args.images, exist_ok=True)
+        for image_id, (kind, raw) in images.items():
+            with open(os.path.join(args.images, image_name(image_id, kind)), "wb") as f:
+                f.write(raw)
+        print(f"已导出 {len(images)} 张图片到 {args.images}", file=sys.stderr)
     else:
         os.makedirs(args.text, exist_ok=True)
         by_id = {a["id"]: a for a in articles}
@@ -207,7 +258,7 @@ def main() -> int:
                 "",
             ]
             with open(os.path.join(args.text, name), "w", encoding="utf-8") as f:
-                f.write("\n".join(head) + doc_to_text(a["doc"], by_id) + "\n")
+                f.write("\n".join(head) + doc_to_text(a["doc"], by_id, images) + "\n")
         print(f"已导出 {len(articles)} 篇到 {args.text}", file=sys.stderr)
     return 0
 

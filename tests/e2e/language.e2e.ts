@@ -62,7 +62,7 @@ test('第一次打开先选语言：选英文之后，界面、菜单、窗口�
   await expect(page.getByTestId('welcome-new')).toContainText('New File');
   await expect(page.getByTestId('welcome-open')).toContainText('Open File');
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
-  expect(await menuLabels(r)).toEqual([...(process.platform === 'darwin' ? ['Journal Pad'] : []), 'File', 'Edit', 'Entry', 'Format', 'View', 'Window', 'Help']);
+  expect(await menuLabels(r)).toEqual([...(process.platform === 'darwin' ? ['Journal Pad'] : []), 'File', 'Edit', 'Insert', 'Entry', 'Format', 'View', 'Window', 'Help']);
   expect(await windowTitle(r)).toBe('Journal Pad');
   await expect.poll(() => savedLanguage(r)).toBe('en');
   await r.shot('41-welcome-en');

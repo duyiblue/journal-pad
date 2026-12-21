@@ -1,0 +1,536 @@
+/**
+ * 物体（图片、表格）在真实应用里：插入（对话框、粘贴、拖进来、HEIC 照片）、点选、题注、对齐、拖角改大小、键盘，
+ * 表格（Tab、表格菜单、右键菜单、拖列线、选中整个表格），复制粘贴，保存再打开（图片一字节不差），
+ * 磁盘上没有明文、崩溃恢复，历史版本的预览，只读，窄窗口和放大。
+ * 规则本身（放在哪儿、对齐、表格操作、异步插入的各种交错）见 tests/renderer/figures.test.ts。
+ */
+
+import { expect, test, type Locator } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+import { readdir, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { createFile, doc, launch, openFile, save, sendCommand, writeArticle, writePng, type Running } from './helpers';
+
+let r: Running;
+let r2: Running | undefined;
+test.beforeEach(async () => {
+  r = await launch();
+  await createFile(r);
+});
+test.afterEach(async () => {
+  await r.cleanup();
+  await r2?.cleanup();
+  r2 = undefined;
+});
+
+const HOME = process.platform === 'darwin' ? 'Meta+ArrowLeft' : 'Home';
+const END = process.platform === 'darwin' ? 'Meta+ArrowRight' : 'End';
+
+/** 一张渐变色的 PNG（天空、海、沙滩），写在这次测试的临时目录里。 */
+async function photo(run: Running, name = '海边.png', width = 480, height = 320): Promise<{ path: string; bytes: Buffer }> {
+  const path = join(run.dir, name);
+  const bytes = await writePng(path, width, height, (x, y) => {
+    const t = y / height;
+    if (t < 0.5) return [120 + Math.round(80 * t), 170 + Math.round((60 * x) / width), 230];
+    if (t < 0.8) return [30, 90 + Math.round((60 * x) / width), 150 + ((x * y) % 7)];
+    return [220, 200 - ((x + y) % 5), 150];
+  });
+  return { path, bytes };
+}
+
+/** 正文最外层的大样：“p:文字”“image[题注]”“table2x3[题注]”。 */
+function blocks(run: Running): Promise<string[]> {
+  return doc(run).evaluate((el) =>
+    [...el.children]
+      .filter((child) => !child.classList.contains('ProseMirror-gapcursor'))
+      .map((child) => {
+        if (child.tagName === 'P') return `p:${child.textContent}`;
+        if (child.tagName === 'FIGURE') {
+          const caption = child.querySelector(':scope > figcaption')?.textContent ?? '';
+          const table = child.querySelector('table');
+          return table ? `table${table.rows.length}x${table.rows[0]?.cells.length}[${caption}]` : `image[${caption}]`;
+        }
+        return child.tagName;
+      }),
+  );
+}
+
+type Json = { type: string; attrs?: Record<string, unknown>; content?: Json[] };
+
+/** 正文里各张图片在文件里的 id，按出现的先后。 */
+async function imageIds(run: Running): Promise<string[]> {
+  const json = await doc(run).evaluate((el) => (el as unknown as { pmViewDesc: { node: { toJSON(): Json } } }).pmViewDesc.node.toJSON());
+  const out: string[] = [];
+  const walk = (n: Json): void => {
+    if (n.type === 'image') out.push(String(n.attrs?.src));
+    for (const c of n.content ?? []) walk(c);
+  };
+  walk(json);
+  return out;
+}
+
+/** 主进程里存着的这张图片：格式和字节。 */
+async function stored(run: Running, id: string): Promise<{ type: string; bytes: Buffer }> {
+  const res = await run.page.evaluate(async (imageId) => {
+    const bridge = (window as unknown as { journalPad: { invoke(m: string, a: unknown[]): Promise<{ value: { type: string; bytes: Uint8Array } }> } }).journalPad;
+    const { value } = await bridge.invoke('getImage', [imageId]);
+    return { type: value.type, hex: Array.from(value.bytes, (b) => b.toString(16).padStart(2, '0')).join('') };
+  }, id);
+  return { type: res.type, bytes: Buffer.from(res.hex, 'hex') };
+}
+
+/** 等第 index 张图片显示出来，返回它的像素大小。 */
+async function shown(run: Running, index = 0): Promise<{ width: number; height: number }> {
+  const img = doc(run).locator('.jp-image img').nth(index);
+  await expect(img).toHaveAttribute('src', /^blob:/);
+  await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
+  return img.evaluate((el: HTMLImageElement) => ({ width: el.naturalWidth, height: el.naturalHeight }));
+}
+
+/** 用鼠标拖：按下、分几步挪过去、松开。 */
+async function drag(run: Running, from: { x: number; y: number }, dx: number): Promise<void> {
+  const { mouse } = run.page;
+  await mouse.move(from.x, from.y);
+  await mouse.down();
+  await mouse.move(from.x + dx / 2, from.y, { steps: 4 });
+  await mouse.move(from.x + dx, from.y, { steps: 4 });
+  await mouse.up();
+}
+
+async function center(locator: Locator): Promise<{ x: number; y: number }> {
+  const box = (await locator.boundingBox())!;
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+const width = async (locator: Locator): Promise<number> => Math.round((await locator.boundingBox())!.width);
+
+/** 从“插入图片”对话框放一张图片进来。 */
+async function insertPhoto(run: Running, path: string): Promise<void> {
+  await run.queueImages([path]);
+  await run.page.getByTestId('tb-image').click();
+}
+
+// ---------------------------------------------------------------------------
+
+test('图片：从对话框放进来（光标处分段），点一下选中，写题注，对齐，拖角改大小、双击复原，保存再打开一字节不差', async () => {
+  const { page } = r;
+  await writeArticle(r, '周末', '上午去了海边。下午下起了雨。');
+  for (let i = 0; i < 7; i++) await page.keyboard.press('ArrowLeft');
+  const { path, bytes } = await photo(r);
+  await insertPhoto(r, path);
+  await expect.poll(() => blocks(r)).toEqual(['p:上午去了海边。', 'image[]', 'p:下午下起了雨。']);
+  expect(await shown(r)).toEqual({ width: 480, height: 320 });
+  // 光标在后半段开头：接着写的就是原来光标后面那些字
+  await page.keyboard.type('后来');
+  await expect.poll(() => blocks(r)).toEqual(['p:上午去了海边。', 'image[]', 'p:后来下午下起了雨。']);
+
+  // 点图片：选中整个物体，四个角上有把手，下面露出“添加题注”
+  const figure = doc(r).locator('.jp-figure');
+  const image = doc(r).locator('.jp-image');
+  await image.click();
+  await expect(figure).toHaveClass(/ProseMirror-selectednode/);
+  await expect(figure.locator('.jp-handle:visible')).toHaveCount(4);
+  const caption = figure.locator('figcaption');
+  await expect(caption).toBeVisible();
+  await expect(caption).toHaveAttribute('data-placeholder', '添加题注');
+  await caption.click();
+  await page.keyboard.type('傍晚的海边');
+  await expect.poll(() => blocks(r)).toEqual(['p:上午去了海边。', 'image[傍晚的海边]', 'p:后来下午下起了雨。']);
+
+  // 对齐：选中它，点“左对齐”；“两端对齐”是灰的
+  await image.click();
+  await expect(page.getByTestId('tb-align-justify')).toBeDisabled();
+  await page.getByTestId('tb-align-left').click();
+  await expect(figure).toHaveAttribute('data-align', 'left');
+  await expect(page.getByTestId('tb-align-left')).toHaveClass(/on/);
+
+  // 拖右下角往左 100 像素：宽度从 480 变成 380（靠左的，左边不动），高度按比例
+  await drag(r, await center(figure.locator('.jp-handle-se')), -100);
+  await expect.poll(() => width(image)).toBe(380);
+  expect(Math.round((await image.boundingBox())!.height)).toBe(Math.round((380 * 320) / 480));
+  // 双击把手：回到原大小；撤销一次：又回到 380
+  await image.click();
+  await figure.locator('.jp-handle-se').dblclick();
+  await expect.poll(() => width(image)).toBe(480);
+  await sendCommand(r, 'undo');
+  await expect.poll(() => width(image)).toBe(380);
+
+  await save(r);
+  await sendCommand(r, 'closeFile');
+  await expect(page.locator('.welcome')).toBeVisible();
+  await openFile(r);
+  await page.getByTestId('article-row').first().click();
+  await expect.poll(() => blocks(r)).toEqual(['p:上午去了海边。', 'image[傍晚的海边]', 'p:后来下午下起了雨。']);
+  expect(await shown(r)).toEqual({ width: 480, height: 320 });
+  const [id] = await imageIds(r);
+  expect((await stored(r, id!)).bytes.equals(bytes)).toBe(true);
+  await expect(figure).toHaveAttribute('data-align', 'left');
+  expect(await width(image)).toBe(380);
+});
+
+test('键盘：方向键碰到物体先选中它，再按一下进去、出来；回车在它下面另起一段；退格在题注开头什么都不做，在下一段开头先选中物体', async () => {
+  const { page } = r;
+  await writeArticle(r, '键盘', '上面');
+  const { path } = await photo(r);
+  await insertPhoto(r, path);
+  await expect.poll(() => blocks(r)).toEqual(['p:上面', 'image[]', 'p:']);
+  await page.keyboard.type('下面');
+  const figure = doc(r).locator('.jp-figure');
+  const selected = (): Promise<boolean> => figure.evaluate((el) => el.classList.contains('ProseMirror-selectednode'));
+
+  // 从“下面”往上：先选中物体，再往上就到了“上面”的末尾
+  await page.keyboard.press('ArrowUp');
+  await expect.poll(selected).toBe(true);
+  await page.keyboard.press('ArrowUp');
+  await expect.poll(selected).toBe(false);
+  await page.keyboard.type('！');
+  // 往下：先选中，再按一下进到题注里写字；再往下出来，到“下面”（题注是居中的：往下落到“下面”这一行同样靠右的地方，也就是行末）
+  await page.keyboard.press('ArrowDown');
+  await expect.poll(selected).toBe(true);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.type('题注');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.type('·');
+  await expect.poll(() => blocks(r)).toEqual(['p:上面！', 'image[题注]', 'p:下面·']);
+
+  // 题注开头按退格：什么都不变
+  await figure.locator('figcaption').click();
+  await page.keyboard.press(HOME);
+  await page.keyboard.press('Backspace');
+  await expect.poll(() => blocks(r)).toEqual(['p:上面！', 'image[题注]', 'p:下面·']);
+
+  // 选中物体按回车：在它下面另起一段
+  await doc(r).locator('.jp-image').click();
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('新的一段');
+  await expect.poll(() => blocks(r)).toEqual(['p:上面！', 'image[题注]', 'p:新的一段', 'p:下面·']);
+
+  // 物体下面那一段的开头按退格：先选中物体，再按一次才删掉它（连同题注）；撤销一次就回来
+  await page.keyboard.press(HOME);
+  await page.keyboard.press('Backspace');
+  await expect.poll(selected).toBe(true);
+  await page.keyboard.press('Backspace');
+  await expect.poll(() => blocks(r)).toEqual(['p:上面！', 'p:新的一段', 'p:下面·']);
+  await sendCommand(r, 'undo');
+  await expect.poll(() => blocks(r)).toEqual(['p:上面！', 'image[题注]', 'p:新的一段', 'p:下面·']);
+});
+
+test('输入法：在空着的题注、表格的空格子里组合输入，拼音阶段不被打断，上屏的字落在原处，可以撤销', async () => {
+  const { page } = r;
+  await writeArticle(r, '输入法', '上面');
+  const { path } = await photo(r);
+  await insertPhoto(r, path);
+  await shown(r);
+  const cdp = await page.context().newCDPSession(page);
+  /** 先是一串拼音（组合态），再上屏汉字。 */
+  const compose = async (pinyin: string[], text: string): Promise<void> => {
+    for (const p of pinyin) await cdp.send('Input.imeSetComposition', { text: p, selectionStart: p.length, selectionEnd: p.length });
+    await cdp.send('Input.insertText', { text });
+  };
+
+  // 图片的题注：空着的时候显示“添加题注”，第一个拼音字母一出来提示就没了——组合输入不能因此断掉
+  await doc(r).locator('.jp-image').click();
+  const caption = doc(r).locator('figcaption').first();
+  await caption.click();
+  await compose(['h', 'hai', 'hai bian'], '海边');
+  await compose(['d', 'de', 'de ri luo'], '的日落');
+  await expect(caption).toHaveText('海边的日落');
+  await expect(caption).not.toHaveClass(/is-empty/);
+
+  // 表格：光标在第一格（空的），组合输入；Tab 到下一格再来一次
+  await doc(r).locator('p').last().click();
+  await page.getByTestId('tb-table').click();
+  await page.getByTestId('grid-2-2').click();
+  await compose(['r', 'ri', 'ri qi'], '日期');
+  await page.keyboard.press('Tab');
+  await compose(['d', 'di', 'di dian'], '地点');
+  await expect(doc(r).locator('th')).toHaveText(['日期', '地点']);
+
+  // 表格的题注：光标在表格里时露着“添加题注”，点进去组合输入
+  const tableCaption = doc(r).locator('figcaption').nth(1);
+  await tableCaption.click();
+  await compose(['x', 'xing', 'xing cheng'], '行程');
+  await expect(tableCaption).toHaveText('行程');
+  expect(await blocks(r)).toEqual(['p:上面', 'image[海边的日落]', 'table2x2[行程]', 'p:']);
+
+  // 上屏的字可以撤销（不会撤出半截拼音）
+  await page.keyboard.press(`${process.platform === 'darwin' ? 'Meta' : 'Control'}+z`);
+  await expect(tableCaption).not.toHaveText(/[a-z]/);
+  await expect(doc(r)).not.toContainText('xing');
+});
+
+test('粘贴截图：放在光标处；拖进来的图片文件：放在松开鼠标的地方；剪贴板里有文字时照常粘贴文字', async () => {
+  const { page } = r;
+  await writeArticle(r, '截图', '第一段');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('第二段');
+  const { bytes } = await photo(r, 'shot.png', 200, 100);
+  /** 在页面里造一个装着这张图片文件的 DataTransfer（剪贴板、拖放用的都是它），可以再带上一段 HTML。 */
+  const send = (event: 'paste' | 'drop', at?: { x: number; y: number }, html?: string): Promise<void> =>
+    doc(r).evaluate(
+      (el, { hex, event, at, html }) => {
+        const data = new DataTransfer();
+        data.items.add(new File([new Uint8Array(hex.match(/../g)!.map((h) => parseInt(h, 16)))], 'shot.png', { type: 'image/png' }));
+        if (html) {
+          data.setData('text/html', html);
+          data.setData('text/plain', 'x');
+        }
+        el.dispatchEvent(
+          event === 'paste'
+            ? new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })
+            : new DragEvent('drop', { dataTransfer: data, clientX: at!.x, clientY: at!.y, bubbles: true, cancelable: true }),
+        );
+      },
+      { hex: bytes.toString('hex'), event, at, html },
+    );
+
+  // 光标在“第一段”末尾，粘贴一张截图
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press(END);
+  await send('paste');
+  await expect.poll(() => blocks(r)).toEqual(['p:第一段', 'image[]', 'p:', 'p:第二段']);
+  expect(await shown(r)).toEqual({ width: 200, height: 100 });
+
+  // 拖一张图片进来，松开在“第二段”的开头
+  const box = (await doc(r).locator('p', { hasText: '第二段' }).boundingBox())!;
+  await send('drop', { x: box.x + 2, y: box.y + box.height / 2 });
+  await expect.poll(() => blocks(r)).toEqual(['p:第一段', 'image[]', 'p:', 'image[]', 'p:第二段']);
+  // 同一张图只存一份
+  const ids = await imageIds(r);
+  expect(ids[0]).toBe(ids[1]);
+
+  // 剪贴板里既有图片又有文字（比如从网页上复制了一段图文）：照常粘贴文字，网页上的图片不要
+  await doc(r).locator('p', { hasText: '第二段' }).click();
+  await page.keyboard.press(END);
+  await send('paste', undefined, '<p>网页上的一句话<img src="https://example.com/a.png"></p>');
+  await expect.poll(() => blocks(r)).toEqual(['p:第一段', 'image[]', 'p:', 'image[]', 'p:第二段网页上的一句话']);
+
+  // 别处来的表格（网页、电子表格）：成为一个表格物体，标题行还是标题行；格子里的图片不要
+  await doc(r).evaluate((el) => {
+    const data = new DataTransfer();
+    data.setData('text/html', '<table><tr><th>日期</th><th>地点</th></tr><tr><td>周六<img src="x.png"></td><td colspan="1">海边</td></tr></table>');
+    data.setData('text/plain', '日期\t地点\n周六\t海边');
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await expect.poll(() => blocks(r)).toContain('table2x2[]');
+  expect(await doc(r).locator('th').allTextContents()).toEqual(['日期', '地点']);
+  expect(await doc(r).locator('td').allTextContents()).toEqual(['周六', '海边']);
+});
+
+test('HEIC 照片：按原尺寸转成 JPEG 放进来', async () => {
+  test.skip(process.platform !== 'darwin', '只有 macOS 上能转换 HEIC');
+  await writeArticle(r, '照片', '');
+  const { path } = await photo(r, 'src.png', 600, 400);
+  const heic = join(r.dir, 'IMG_0001.HEIC');
+  execFileSync('/usr/bin/sips', ['-s', 'format', 'heic', path, '--out', heic], { stdio: 'ignore' });
+  await insertPhoto(r, heic);
+  expect(await shown(r)).toEqual({ width: 600, height: 400 });
+  const [id] = await imageIds(r);
+  const { type, bytes } = await stored(r, id!);
+  expect(type).toBe('image/jpeg');
+  expect(bytes.subarray(0, 3).toString('hex')).toBe('ffd8ff');
+});
+
+test('表格：选几行几列插入，Tab 到下一格、最后一格 Tab 加一行；表格菜单和右键菜单；拖列线；点左上角选中整个表格再删掉', async () => {
+  const { page } = r;
+  await writeArticle(r, '表格', '安排');
+  await page.getByTestId('tb-table').click();
+  await page.getByTestId('grid-2-3').hover();
+  await expect(page.getByTestId('grid-size')).toHaveText('2 行 × 3 列');
+  await page.getByTestId('grid-2-3').click();
+  await expect.poll(() => blocks(r)).toEqual(['p:安排', 'table2x3[]', 'p:']);
+  for (const text of ['日期', '地点', '天气', '周六', '海边', '晴']) {
+    await page.keyboard.type(text);
+    await page.keyboard.press('Tab');
+  }
+  // 最后一格按 Tab：加了一行，光标在新一行的第一格
+  await page.keyboard.type('周日');
+  await expect.poll(() => blocks(r)).toEqual(['p:安排', 'table3x3[]', 'p:']);
+  const cells = (): Promise<string[]> => doc(r).locator('td, th').allTextContents();
+  expect(await cells()).toEqual(['日期', '地点', '天气', '周六', '海边', '晴', '周日', '', '']);
+  await expect(doc(r).locator('th')).toHaveCount(3);
+
+  // 光标在表格里时，工具栏的表格按钮是表格菜单：在左侧插入列
+  await page.getByTestId('tb-table').click();
+  await page.getByTestId('table-columnLeft').click();
+  expect(await cells()).toEqual(['', '日期', '地点', '天气', '', '周六', '海边', '晴', '', '周日', '', '']);
+  await sendCommand(r, 'undo');
+  expect(await cells()).toEqual(['日期', '地点', '天气', '周六', '海边', '晴', '周日', '', '']);
+
+  // 右键点在格子上：菜单里有表格的那些操作（标题行打着勾）
+  await doc(r).locator('td', { hasText: '海边' }).click({ button: 'right' });
+  const menu = (await r.menus()).at(-1)!;
+  expect(menu.map((i) => i.label)).toEqual(
+    expect.arrayContaining(['剪切', '复制', '粘贴', '在上方插入行', '在下方插入行', '删除行', '删除列', '合并单元格', '拆分单元格', '标题行', '删除表格']),
+  );
+  expect(menu.find((i) => i.label === '标题行')).toMatchObject({ checked: true, command: 'table:headerRow' });
+  expect(menu.find((i) => i.label === '合并单元格')).toMatchObject({ enabled: false });
+  await sendCommand(r, menu.find((i) => i.label === '删除行')!.command!);
+  expect(await cells()).toEqual(['日期', '地点', '天气', '周日', '', '']);
+
+  // 拖第一、二列之间的线往右 60 像素：第一列变宽，第二列变窄，表格总宽不变，文字一个没动
+  const table = doc(r).locator('.jp-table table');
+  const total = await width(table);
+  const cols = (): Promise<number[]> => doc(r).locator('.jp-table col').evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().width)));
+  const before = await cols();
+  const first = (await doc(r).locator('th').first().boundingBox())!;
+  await drag(r, { x: first.x + first.width, y: first.y + first.height / 2 }, 60);
+  // （列宽按百分比存一位小数，画出来可能差一个像素）
+  await expect.poll(async () => Math.abs((await cols())[0]! - (before[0]! + 60))).toBeLessThanOrEqual(1);
+  expect(Math.abs((await cols())[1]! - (before[1]! - 60))).toBeLessThanOrEqual(1);
+  expect(await width(table)).toBe(total);
+  expect(await cells()).toEqual(['日期', '地点', '天气', '周日', '', '']);
+
+  // 左上角的小方块：选中整个表格（连同题注），按退格就整个删掉
+  await doc(r).locator('.jp-table').hover();
+  await doc(r).locator('.jp-grip').click();
+  await expect(doc(r).locator('.jp-figure')).toHaveClass(/ProseMirror-selectednode/);
+  await page.keyboard.press('Backspace');
+  await expect.poll(() => blocks(r)).toEqual(['p:安排', 'p:']);
+});
+
+test('回收站里的文章：图片选得中、能另存为，没有把手；表格改不了；右键菜单里只有不改内容的几项', async () => {
+  const { page } = r;
+  await writeArticle(r, '旧照片', '看');
+  const { path, bytes } = await photo(r);
+  await insertPhoto(r, path);
+  await shown(r);
+  await page.getByTestId('tb-table').click();
+  await page.getByTestId('grid-2-2').click();
+  await save(r);
+  await sendCommand(r, 'trashArticle');
+  await page.getByTestId('nav-trash').click();
+  await page.getByTestId('article-row').first().click();
+  await expect(page.getByTestId('trash-banner')).toBeVisible();
+
+  await doc(r).locator('.jp-image').click();
+  await expect(doc(r).locator('.jp-figure').first()).toHaveClass(/ProseMirror-selectednode/);
+  await expect(doc(r).locator('.jp-handle:visible')).toHaveCount(0);
+  await doc(r).locator('.jp-image').click({ button: 'right' });
+  const menu = (await r.menus()).at(-1)!;
+  expect(menu.find((i) => i.label === '剪切')).toMatchObject({ enabled: false });
+  expect(menu.find((i) => i.label === '粘贴')).toMatchObject({ enabled: false });
+  const out = join(r.dir, '存出来的.png');
+  await r.queueImageSave(out);
+  await sendCommand(r, menu.find((i) => i.label === '图片另存为…')!.command!);
+  await expect.poll(() => readFile(out).then((b) => b.equals(bytes), () => false)).toBe(true);
+
+  // 表格：右键菜单里没有表格的操作，工具栏的图片、表格按钮是灰的
+  await doc(r).locator('td').first().click({ button: 'right' });
+  expect((await r.menus()).at(-1)!.some((i) => i.label === '在上方插入行')).toBe(false);
+  await expect(page.getByTestId('tb-table')).toBeDisabled();
+  await expect(page.getByTestId('tb-image')).toBeDisabled();
+});
+
+test('复制粘贴：这个窗口里复制的物体粘贴回来，图片还在；剪贴板里的文字是题注；别处来的图片不跟过来', async () => {
+  const { page } = r;
+  await writeArticle(r, '复制', '开头');
+  const { path } = await photo(r);
+  await insertPhoto(r, path);
+  await shown(r);
+  await doc(r).locator('.jp-image').click();
+  await doc(r).locator('figcaption').click();
+  await page.keyboard.type('一张图');
+  await doc(r).locator('.jp-image').click();
+  const copied = await doc(r).evaluate((el) => {
+    const data = new DataTransfer();
+    el.dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true }));
+    return { html: data.getData('text/html'), text: data.getData('text/plain') };
+  });
+  expect(copied.text).toBe('一张图');
+  expect(copied.html).toContain('data-jp-image=');
+  const paste = (clip: { html: string; text: string }): Promise<void> =>
+    doc(r).evaluate((el, c) => {
+      const data = new DataTransfer();
+      data.setData('text/html', c.html);
+      data.setData('text/plain', c.text);
+      el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    }, clip);
+  await doc(r).locator('p', { hasText: '开头' }).click();
+  await page.keyboard.press(HOME);
+  // 页面报告光标挪动要慢一拍：等编辑器自己的选区真的到了“开头”前面，再粘贴
+  await expect
+    .poll(() => doc(r).evaluate((el) => (el as unknown as { editor: { state: { selection: { empty: boolean; from: number } } } }).editor.state.selection.from))
+    .toBe(1);
+  await paste(copied);
+  await expect.poll(() => blocks(r)).toEqual(['image[一张图]', 'p:开头', 'image[一张图]', 'p:']);
+  const ids = await imageIds(r);
+  expect(ids[0]).toBe(ids[1]);
+  await shown(r, 0);
+
+  // 别的窗口复制来的图片（这个窗口没复制过它）：图片不跟过来，题注成为一段文字
+  await paste({ html: copied.html.replace(/data-jp-image="[^"]*"/, 'data-jp-image="AAAAAAAAAAAAAAAAAAAAAA"'), text: copied.text });
+  await expect.poll(() => blocks(r)).toContain('p:一张图');
+  expect(await doc(r).locator('.jp-figure').count()).toBe(2);
+});
+
+test('磁盘上没有明文；没保存就被强行杀掉：重新打开时连图片一起恢复', async () => {
+  const { page } = r;
+  await writeArticle(r, '崩溃之前', '这张照片还没保存。');
+  await save(r);
+  const { path, bytes } = await photo(r);
+  await insertPhoto(r, path);
+  await shown(r);
+  const recovery = join(r.userData, 'recovery');
+  await expect
+    .poll(async () => (await readdir(recovery).catch(() => [] as string[])).filter((n) => n.endsWith('.jpa')).length, { timeout: 8000 })
+    .toBe(1);
+  const probe = bytes.subarray(Math.floor(bytes.length / 2), Math.floor(bytes.length / 2) + 48);
+  for (const name of await readdir(recovery)) expect((await readFile(join(recovery, name))).includes(probe)).toBe(false);
+  await r.kill();
+
+  r2 = await launch({ dir: r.dir });
+  await openFile(r2);
+  await r2.page.getByTestId('recovery-apply').click();
+  await r2.page.getByTestId('article-row').first().click();
+  await expect.poll(() => blocks(r2!)).toEqual(['p:这张照片还没保存。', 'image[]', 'p:']);
+  expect(await shown(r2)).toEqual({ width: 480, height: 320 });
+  const [id] = await imageIds(r2);
+  expect((await stored(r2, id!)).bytes.equals(bytes)).toBe(true);
+  await save(r2);
+  expect(await readdir(recovery).catch(() => [])).toEqual([]);
+  expect((await readFile(r2.file())).includes(probe)).toBe(false);
+  void page;
+});
+
+test('历史版本的预览里照样显示图片', async () => {
+  const { page } = r;
+  await writeArticle(r, '有图', '第一版');
+  const { path } = await photo(r);
+  await insertPhoto(r, path);
+  await shown(r);
+  await save(r);
+  await doc(r).locator('p', { hasText: '第一版' }).click();
+  await page.keyboard.press(END);
+  await page.keyboard.type('，改过了');
+  await save(r);
+  await page.getByTestId('open-history').click();
+  const dlg = page.getByTestId('dlg-history');
+  await dlg.locator('.history-item[data-kind="version"]').first().click();
+  const img = dlg.locator('.history-doc .jp-image img');
+  await expect(img).toHaveAttribute('src', /^blob:/);
+  await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(480);
+});
+
+test('窄窗口、放大到 300%：图片和表格都不超出正文那一栏，页面不用横着滚', async () => {
+  const { page } = r;
+  await writeArticle(r, '宽的', '一段');
+  const { path } = await photo(r, 'wide.png', 1600, 400);
+  await insertPhoto(r, path);
+  await shown(r);
+  await page.getByTestId('tb-table').click();
+  await page.getByTestId('grid-2-6').click();
+  await r.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(900, 700));
+  for (let i = 0; i < 9; i++) await page.getByTestId('zoom-in').click();
+  await expect(page.getByTestId('zoom-value')).toHaveText('300%');
+  const fits = await page.evaluate(() => {
+    const column = document.querySelector('.page-body')!.getBoundingClientRect();
+    const scroller = document.querySelector('.editor-scroll')!;
+    const bodies = [...document.querySelectorAll('.jp-image, .jp-table')].map((el) => el.getBoundingClientRect());
+    return {
+      inside: bodies.every((b) => b.left >= column.left - 1 && b.right <= column.right + 1),
+      noSideScroll: scroller.scrollWidth <= scroller.clientWidth,
+    };
+  });
+  expect(fits).toEqual({ inside: true, noSideScroll: true });
+});

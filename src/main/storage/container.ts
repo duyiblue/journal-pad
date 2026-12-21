@@ -48,6 +48,11 @@ export const NONCE_SIZE = 12;
 export const TAG_SIZE = 16;
 export const KEY_SIZE = 32;
 export const FILE_PAD_BLOCK = 64 * 1024;
+/**
+ * 一个文件最多多大。打开时整个文件是一次读进内存、一次解密的，而这两步一次都只能处理不到 2 GiB：
+ * 再大的文件写得出去，却再也打不开。所以宁可不写（见 sealFile）；图片的总量也因此有上限（见 shared/assets.ts）。
+ */
+export const MAX_FILE_BYTES = 2 ** 31 - FILE_PAD_BLOCK;
 
 const OFF_VERSION = 7;
 const OFF_KDF = 8;
@@ -283,9 +288,60 @@ function unseal(key: Buffer, buf: Buffer, headerSize: number, nonce: Buffer): Bu
 
 /** 把 payload（可以分成多段传入，避免额外拼接）加密成完整的文件内容。 */
 export function sealFile(parts: readonly Buffer[], km: KeyMaterial): Buffer {
+  let payloadLen = 0;
+  for (const p of parts) payloadLen += p.length;
+  if (FILE_HEADER_SIZE + LEN_PREFIX + payloadLen + TAG_SIZE > MAX_FILE_BYTES) throw new JournalPadError('INVALID', t().errors.fileTooLarge);
   const nonce = randomBytes(NONCE_SIZE);
   return seal(km.keys.fileKey, buildFileHeader(km, nonce), nonce, parts, FILE_PAD_BLOCK);
 }
+
+/**
+ * 封装好的文件解开之后，是不是正好就是 parts 这份 payload（连同长度前缀和填充），认证标签也对。
+ * 一块一块解密、一块一块比：不必再占一份和整个文件一样大的内存（保存前自检用，见 FileSession）。
+ */
+export function opensTo(file: Buffer, keys: Keys, parts: readonly Buffer[]): boolean {
+  const header = parseFileHeader(file);
+  if (!checkKeys(header, keys)) return false;
+  let payloadLen = 0;
+  for (const p of parts) payloadLen += p.length;
+  const lenBuf = Buffer.alloc(LEN_PREFIX);
+  lenBuf.writeBigUInt64BE(BigInt(payloadLen));
+  const expected = [lenBuf, ...parts];
+  const decipher = createDecipheriv('aes-256-gcm', keys.fileKey, header.nonce);
+  decipher.setAAD(file.subarray(0, FILE_HEADER_SIZE));
+  decipher.setAuthTag(file.subarray(file.length - TAG_SIZE));
+  const ct = file.subarray(FILE_HEADER_SIZE, file.length - TAG_SIZE);
+  /** 期望的明文读到哪儿了：第几段、段里第几个字节。所有段之后是填充，全是 0。 */
+  let part = 0;
+  let inPart = 0;
+  for (let at = 0; at < ct.length; at += CHECK_CHUNK) {
+    const plain = decipher.update(ct.subarray(at, at + CHECK_CHUNK));
+    for (let i = 0; i < plain.length; ) {
+      const cur = expected[part];
+      if (!cur) {
+        if (plain.subarray(i).some((b) => b !== 0)) return false;
+        break;
+      }
+      const n = Math.min(cur.length - inPart, plain.length - i);
+      if (!plain.subarray(i, i + n).equals(cur.subarray(inPart, inPart + n))) return false;
+      i += n;
+      inPart += n;
+      if (inPart === cur.length) {
+        part++;
+        inPart = 0;
+      }
+    }
+  }
+  try {
+    decipher.final();
+  } catch {
+    return false;
+  }
+  return part === expected.length;
+}
+
+/** opensTo 一次解密、比对多少字节。 */
+const CHECK_CHUNK = 16 * 1024 * 1024;
 
 /** 用头部里的校验值判断密码（密钥）对不对，不需要解密正文。 */
 export function checkKeys(header: FileHeader, keys: Keys): boolean {
@@ -303,13 +359,17 @@ export function openFile(file: Buffer, keys: Keys): Buffer {
 // 恢复日志
 // ---------------------------------------------------------------------------
 
-export function sealJournal(payload: Buffer, keys: Keys): Buffer {
+/**
+ * 恢复日志用的容器。日志旁边那些图片文件（见 FileSession）也用它，只是按 64 KiB 填充：
+ * 和 .jp 文件一样，从文件大小只看得出大致有多大。
+ */
+export function sealJournal(payload: Buffer, keys: Keys, padBlock = JOURNAL_PAD_BLOCK): Buffer {
   const nonce = randomBytes(NONCE_SIZE);
   const header = Buffer.alloc(JOURNAL_HEADER_SIZE);
   JOURNAL_MAGIC.copy(header, 0);
   header[7] = JOURNAL_VERSION;
   nonce.copy(header, JOFF_NONCE);
-  return seal(keys.journalKey, header, nonce, [payload], JOURNAL_PAD_BLOCK);
+  return seal(keys.journalKey, header, nonce, [payload], padBlock);
 }
 
 /** 解密恢复日志；任何不对劲（不是日志、密钥不符、损坏）都抛 CORRUPT。 */

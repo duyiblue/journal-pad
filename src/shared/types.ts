@@ -122,6 +122,8 @@ export interface SessionInfo {
   fileCreatedAt: number;
   savedAt: number;
   saveCount: number;
+  /** 下次保存时文件里的图片大约有多少字节（到了一定程度，状态栏提醒：文件越大，保存越慢）。 */
+  imageBytes: number;
 }
 
 export interface SessionState {
@@ -207,6 +209,19 @@ export interface RecentFile {
 }
 
 export type SortKey = 'inherent' | 'created' | 'edited' | 'title' | 'words';
+
+/** 对光标所在的表格能做的操作（工具栏的表格菜单、右键菜单）。 */
+export type TableOp =
+  | 'rowAbove'
+  | 'rowBelow'
+  | 'columnLeft'
+  | 'columnRight'
+  | 'deleteRow'
+  | 'deleteColumn'
+  | 'merge'
+  | 'split'
+  | 'headerRow'
+  | 'deleteTable';
 
 /** 一处引用在行文里显示什么：被引文章的日期、标题，或者两样都要。 */
 export type CiteShow = 'date' | 'title' | 'both';

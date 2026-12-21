@@ -125,21 +125,25 @@ function setMarks(tr: Transaction, from: number, to: number, marks: readonly Mar
 export function paintTransaction(state: EditorState, format: PaintFormat): Transaction | null {
   const { selection, doc } = state;
   const tr = state.tr;
-  const range = selection.empty ? wordAround(selection.$from) : { from: selection.from, to: selection.to };
-  if (range) setMarks(tr, range.from, range.to, format.marks);
+  // 选中了表格里的几个格子时，选区是一格一段：逐段刷。
+  const word = selection.empty ? wordAround(selection.$from) : null;
+  const ranges = selection.empty ? (word ? [word] : []) : selection.ranges.map((r) => ({ from: r.$from.pos, to: r.$to.pos }));
+  for (const range of ranges) setMarks(tr, range.from, range.to, format.marks);
 
   const { align } = format;
   if (align !== null && wholeParagraphs(selection)) {
-    doc.nodesBetween(selection.from, selection.to, (node, pos) => {
-      if (node.type.name !== 'paragraph') return true;
-      if (node.attrs.textAlign !== align) tr.setNodeAttribute(pos, 'textAlign', align);
-      return false;
-    });
+    for (const { $from, $to } of selection.ranges) {
+      doc.nodesBetween($from.pos, $to.pos, (node, pos) => {
+        if (node.type.name !== 'paragraph') return true;
+        if (node.attrs.textAlign !== align) tr.setNodeAttribute(pos, 'textAlign', align);
+        return false;
+      });
+    }
   }
 
   // 没有刷到任何文字（空行、空白处）：接下来在这里输入的文字用这个格式。
   // 放在最后做：前面改段落的步骤会让“接下来用的格式”失效。
-  if (!range) tr.ensureMarks(format.marks);
+  if (!ranges.length) tr.ensureMarks(format.marks);
 
   return tr.docChanged || tr.storedMarksSet ? tr : null;
 }

@@ -1,14 +1,17 @@
 /** 有流程的操作：打开、保存、关闭、切换文章、检索、管理类别标签…… */
 
 import type { Command } from '../../shared/api';
+import { MAX_IMAGE_BYTES, type ImageInfo } from '../../shared/assets';
+import { JournalPadError } from '../../shared/errors';
 import { getLang, setLang, t, type Lang, type Messages } from '../../shared/i18n';
 import type { SearchOptions } from '../../shared/search';
 import { formatStampDate, stampDay, stampMonth, stampYear, toLocalStamp } from '../../shared/time';
-import type { ArticlePatch, CiteStyle, DocJson, OpenResult, Prefs, SaveResult, SessionState } from '../../shared/types';
+import type { ArticlePatch, CiteStyle, DocJson, OpenResult, Prefs, SaveResult, SessionState, TableOp } from '../../shared/types';
 import { api, bridge, errorCode, errorMessage, reportError } from './api';
 import { matchesFilter, sortArticles, type Nav, type TimeSel } from './derive';
 import { refreshCitations, type CiteSource } from './editor/citation';
 import { controller, type ToggleCommand } from './editor/controller';
+import { measureImage } from './editor/images';
 import { fieldUndo } from './fieldHistory';
 import { applyDocumentLang } from './i18n';
 import {
@@ -72,6 +75,10 @@ export async function bootApp(): Promise<void> {
     },
   );
   controller.connectCitations(citeTarget, (cite, after) => void followCitation(cite, after));
+  controller.connectFigures(
+    (files, at) => insertImageFiles(files, at),
+    (spec) => void api.contextMenu(spec).catch(() => undefined),
+  );
   // 引用显示的是别的文章的标题和日期：那些文章有了变化（改标题、改日期、进出回收站、被永久删除），页面上的引用跟着重画。
   useStore.subscribe((s, prev) => {
     if (s.articles !== prev.articles) refreshCitations();
@@ -1189,6 +1196,88 @@ export const searchFocus: { listeners: Set<() => void> } = { listeners: new Set(
 // 菜单命令
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// 图片、表格
+// ---------------------------------------------------------------------------
+
+/**
+ * 把图片放进正文。调用之前已经在放的地方做了“正在放入图片…”的标记（controller.beginInsert，凭 token 找回）；
+ * 这里一张张交给主进程存好（load）、量出大小，再一起放在标记那时所在的地方，一步撤销。
+ * 哪一张出了问题（格式不认识、太大、读不出来……）就说一声，别的照放；期间换了一篇文章，就都不放，也说一声。
+ */
+async function placeImages(token: number, jobs: { name: string; load: () => Promise<ImageInfo> }[]): Promise<void> {
+  const ready: { id: string; width: number; height: number }[] = [];
+  const failed: string[] = [];
+  const m = t().figure;
+  // 这期间文件关了、放弃了全部修改、恢复了内容（屏幕上的内容整个换掉了）：这些图片就不放了，剩下的也不必再交给主进程，
+  // 而且什么都不用说——这时量图片多半会失败（之前取来的图片都放掉了），但那不是图片坏了；也不是“换了一篇文章”。
+  const epoch = controller.contentEpoch;
+  const replaced = (): boolean => controller.contentEpoch !== epoch;
+  for (const job of jobs) {
+    if (replaced()) break;
+    try {
+      const { id } = await job.load();
+      const size = await measureImage(id);
+      if (size) ready.push({ id, ...size });
+      else failed.push(m.failed(job.name, m.unreadable));
+    } catch (err) {
+      if (errorCode(err) === null) reportError('image', err);
+      failed.push(m.failed(job.name, errorMessage(err)));
+    }
+  }
+  if (replaced()) return controller.cancelInsert(token);
+  const result = controller.finishInsert(token, ready);
+  for (const message of failed) toast(message, 'warn');
+  if (result === 'moved' && ready.length) toast(m.notInserted, 'warn');
+  if (result === 'readonly' && ready.length) toast(m.notInsertedReadonly, 'warn');
+}
+
+/** 工具栏上的图片按钮、菜单“插入 › 图片…”：选几张图片放进来。 */
+export async function insertImage(): Promise<void> {
+  const token = controller.beginInsert();
+  if (token === null) return;
+  let chosen: Awaited<ReturnType<typeof api.chooseImages>>;
+  try {
+    chosen = await api.chooseImages();
+  } catch (err) {
+    controller.cancelInsert(token);
+    fail('insertImage', err);
+    return;
+  }
+  for (const f of chosen.failed) toast(t().figure.failed(f.name, f.message), 'warn');
+  if (!chosen.added.length) return controller.cancelInsert(token);
+  await placeImages(
+    token,
+    chosen.added.map((image) => ({ name: image.name, load: () => Promise.resolve(image) })),
+  );
+}
+
+/** 粘贴、拖进正文的图片文件（见 editor/image.ts）。at：拖进来的放在松开鼠标的地方。 */
+export function insertImageFiles(files: File[], at?: number): void {
+  const token = controller.beginInsert(at);
+  if (token === null) return;
+  const load = async (file: File): Promise<ImageInfo> => {
+    // 先看大小：很大的文件不必整个读进来、交过去，才知道放不下。
+    if (file.size > MAX_IMAGE_BYTES) throw new JournalPadError('INVALID', t().errors.imageTooLarge(MAX_IMAGE_BYTES));
+    return api.addImage(new Uint8Array(await file.arrayBuffer()));
+  };
+  void placeImages(
+    token,
+    files.map((file) => ({ name: file.name, load: () => load(file) })),
+  );
+}
+
+/** “图片另存为…”：选中的那张图片原样存出去。 */
+export async function saveSelectedImage(): Promise<void> {
+  const id = controller.selectedImage();
+  if (!id) return;
+  try {
+    await api.saveImage(id);
+  } catch (err) {
+    fail('saveImage', err);
+  }
+}
+
 /** 输入焦点是不是在普通的输入框里（标题、搜索框、类别下拉……），而不在正文里。 */
 export function inNativeField(): boolean {
   const el = document.activeElement;
@@ -1278,6 +1367,15 @@ export async function runCommand(cmd: Command): Promise<void> {
     case 'citeBack':
       await citeBack();
       break;
+    case 'insertImage':
+      if (s.currentId) await insertImage();
+      break;
+    case 'insertTable':
+      if (s.currentId) controller.insertTable(3, 3);
+      break;
+    case 'saveImage':
+      if (s.currentId) await saveSelectedImage();
+      break;
     case 'zoomIn':
       zoomBy(1);
       break;
@@ -1287,5 +1385,8 @@ export async function runCommand(cmd: Command): Promise<void> {
     case 'zoomReset':
       zoomBy(0);
       break;
+    default:
+      // 表格的那些操作（工具栏的表格菜单、右键菜单）
+      if (cmd.startsWith('table:') && s.currentId) controller.tableCommand(cmd.slice('table:'.length) as TableOp);
   }
 }

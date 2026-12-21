@@ -51,6 +51,7 @@ export const en: Messages = {
     colon: (label, detail) => `${label}: ${detail}`,
     shortcut: (label, keys) => `${label} (${keys})`,
     words,
+    bytes: (n) => (n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(2)} GB` : `${Math.max(1, Math.round(n / 1024 ** 2))} MB`),
   },
 
   time: {
@@ -96,6 +97,9 @@ export const en: Messages = {
     pasteCitation: 'Paste Citation',
     find: 'Find in Entry…',
     searchAll: 'Search All Entries…',
+    insert: 'Insert',
+    insertImage: 'Image…',
+    insertTable: 'Table',
     article: 'Entry',
     newArticle: 'New Entry',
     citeBack: 'Back to Citation',
@@ -141,6 +145,11 @@ export const en: Messages = {
     replaceQuestion: (name) => `“${name}” already exists. Do you want to replace it?`,
     replaceDetail: 'If you replace it, the contents of the existing file can’t be recovered.',
     replace: 'Replace',
+    imagesTitle: 'Insert Images',
+    imagesFilter: 'Images',
+    insertButton: 'Insert',
+    saveImageTitle: 'Save Image As',
+    imageName: 'Image',
   },
 
   mainDialogs: {
@@ -236,6 +245,14 @@ export const en: Messages = {
     docInvalid: 'Invalid document content',
     docUnserializable: 'The document content can’t be serialized',
     docTooLarge: 'This entry is too large',
+    // 图片
+    imageUnsupported: 'This image format isn’t supported. You can add JPEG, PNG, GIF, WebP, AVIF and HEIC images; export others as JPEG or PNG first.',
+    imageTooLarge: (max) => `This image is too large: each image can be at most ${Math.round(max / 1024 / 1024)} MB`,
+    imagesFull: 'This file holds too many images: with more, it would grow too large to open. Consider moving some entries to another file.',
+    imageNotFound: 'This image can’t be found',
+    heicFailed: 'The HEIC photo couldn’t be converted. Export it as JPEG from Photos or Preview, then add it again.',
+    heicUnsupported: 'HEIC photos can’t be converted on this computer. Export the photo as JPEG first.',
+    fileTooLarge: 'The file would be too large to open again, so it wasn’t saved (the file on disk was not changed). Remove some images and save again.',
     articleNotFound: 'Entry not found',
     versionNotFound: 'That version wasn’t found (it may have been thinned out automatically)',
     categoryNotFound: 'The category doesn’t exist',
@@ -285,6 +302,9 @@ export const en: Messages = {
       articleVersions: 'entry versions',
       versionEntry: 'version',
       writer: 'writer ID',
+      asset: 'image',
+      duplicateAsset: 'duplicate image',
+      articleAssets: 'images used by an entry',
     },
     kdfParamsInvalid: 'The key parameters in the file header are invalid; the file may be damaged',
     saltLength: 'The salt has the wrong length',
@@ -340,6 +360,8 @@ export const en: Messages = {
       deleteCategory: 'Couldn’t delete the category',
       deleteTag: 'Couldn’t delete the tag',
       reorder: 'Couldn’t change the order',
+      insertImage: 'Couldn’t insert the images',
+      saveImage: 'Couldn’t save the image',
     },
     bootFailed: 'Something went wrong while starting up. Please reopen the app.',
     passwordChanged: 'Password changed. Automatic backups encrypted with the old password have been removed.',
@@ -478,6 +500,8 @@ export const en: Messages = {
     alignCenter: 'Center',
     alignRight: 'Align Right',
     justify: 'Justify',
+    image: 'Insert Image',
+    table: 'Table',
   },
 
   fonts: {
@@ -581,6 +605,33 @@ export const en: Messages = {
     dismissTrail: 'Dismiss',
   },
 
+  figure: {
+    addCaption: 'Add a caption',
+    inserting: 'Inserting image…',
+    missing: 'Image missing',
+    selectTable: 'Select the whole table (with its caption)',
+    resizeTip: 'Drag to resize; double-click to restore the automatic size',
+    unreadable: 'This image can’t be read (the file may be damaged)',
+    failed: (name, reason) => `“${name}” wasn’t added: ${reason}`,
+    notInserted: 'The image wasn’t inserted: another entry is open now',
+    notInsertedReadonly: 'The image wasn’t inserted: this entry can’t be changed right now',
+    tableSize: (rows, cols) => `${rows} × ${cols} table`,
+    tableHint: 'Drag to choose the size',
+    tableOps: {
+      rowAbove: 'Insert Row Above',
+      rowBelow: 'Insert Row Below',
+      columnLeft: 'Insert Column Left',
+      columnRight: 'Insert Column Right',
+      deleteRow: 'Delete Row',
+      deleteColumn: 'Delete Column',
+      merge: 'Merge Cells',
+      split: 'Split Cell',
+      headerRow: 'Header Row',
+      deleteTable: 'Delete Table',
+    },
+    saveImage: 'Save Image As…',
+  },
+
   status: {
     saving: 'Saving…',
     stuckHere: 'Changes not synced · Click to retry',
@@ -609,6 +660,8 @@ export const en: Messages = {
     zoomOut: 'Zoom Out',
     zoomReset: 'Reset to 100%',
     zoomIn: 'Zoom In',
+    images: (size) => `Images: ${size}`,
+    imagesTitle: (limit) => `This file holds a lot of images: the larger a file, the slower it opens and saves. A file can hold at most ${limit} of images.`,
   },
 
   password: {
@@ -831,6 +884,15 @@ export const en: Messages = {
           'The fonts under Built-in Fonts in the font menu come with the app: an entry looks the same on whichever computer it is opened. Songti, Heiti, Kaiti and Fangsong are four open-source fonts (About lists which ones).',
           'Times New Roman and Arial use the copy installed on the computer; where there is none, a built-in font with the same letter widths takes its place, so lines break in the same places.',
           'On This Computer lists fonts installed on this computer. On a computer without one of them, text that uses it is shown in another font.',
+        ],
+      },
+      {
+        heading: 'Images and Tables',
+        items: [
+          'Click the image button in the toolbar (or choose Insert › Image…) to pick images, or paste a screenshot, or drag image files into the text. Images are stored in the file as they are (encrypted, like everything else); HEIC photos from an iPhone are converted to JPEG first.',
+          `Insert a table with the table button in the toolbar, dragging to choose the number of rows and columns. [[Tab]] moves to the next cell, and [[Tab]] in the last cell adds a row. With the cursor in a table, the same button (or the right-click menu) inserts and deletes rows and columns, merges and splits cells, and turns the header row on and off. Drag the line between two columns to change their widths.`,
+          'Images and tables sit on a line of their own. Click an image (or the small square at the top left of a table) to select it; then you can delete, copy or drag it elsewhere, and align it with the left, center and right buttons. Drag a corner to resize it; double-click a corner handle to restore the automatic size.',
+          'When an image or a table is selected, “Add a caption” appears below it: click it and type. The caption travels with the image or table, and isn’t shown when it’s empty.',
         ],
       },
       {

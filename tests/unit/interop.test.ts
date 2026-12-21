@@ -133,6 +133,65 @@ describe.skipIf(!python)('与独立的 Python 解密实现互通', () => {
     expect(body).toContain('想起〔引用：《周末去了海边》，2026-12-05：“浪很大”〕，还有〔引用：《周末去了海边》，2026-12-05〕和〔引用：已不存在的文章〕');
   });
 
+  it('图片和表格：Python 读到的正文一模一样，导出的图片一字节不差；纯文本里图片写成一行说明，表格一行一行写出来', async () => {
+    const password = 'figures';
+    const file = t.file('figures.jp');
+    const s = await FileSession.create(file, password, t.env);
+    const diary = s.vault.addCategory('日记', t.clock.now).id;
+    // 一张“图片”：PNG 的签名加上一些字节（存取不解码）
+    const bytes = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('海边的照片'.repeat(50))]);
+    const img = s.vault.addImage(bytes).id;
+    const p = (text: string): DocJson => ({ type: 'paragraph', attrs: { textAlign: DEFAULT_ALIGN }, content: [{ type: 'text', text }] });
+    const td = (type: string, text: string, colspan = 1): DocJson => ({ type, attrs: { colspan, rowspan: 1 }, content: [p(text)] });
+    const figures: DocJson = {
+      type: 'doc',
+      content: [
+        p('前面'),
+        {
+          type: 'figure',
+          attrs: { align: 'center', width: 320 },
+          content: [{ type: 'image', attrs: { src: img, width: 640, height: 480 } }, { type: 'caption', content: [{ type: 'text', text: '傍晚的海边' }] }],
+        },
+        {
+          type: 'figure',
+          attrs: { align: 'left', width: null },
+          content: [
+            {
+              type: 'table',
+              attrs: { widths: [40, 60] },
+              content: [
+                { type: 'tableRow', content: [td('tableHeader', '日期'), td('tableHeader', '去了哪儿')] },
+                { type: 'tableRow', content: [td('tableCell', '周六'), td('tableCell', '海边')] },
+                { type: 'tableRow', content: [td('tableCell', '一整天都在下雨', 2)] },
+              ],
+            },
+            { type: 'caption' },
+          ],
+        },
+      ],
+    };
+    const id = s.vault.createArticle({ categoryId: diary, title: '有图有表', doc: figures }, t.clock.now).id;
+    await s.save();
+    await s.close('discard');
+
+    const env = { ...process.env, JOURNAL_PAD_PASSWORD: password };
+    const db = JSON.parse(execFileSync(python!, [TOOL, file, '--json', '-'], { env }).toString('utf8')) as {
+      assets: { id: string; type: string; size: number }[];
+      articles: { id: string; doc: DocJson; assets?: string[] }[];
+    };
+    expect(db.assets).toEqual([{ id: img, type: 'image/png', size: bytes.length }]);
+    expect(db.articles.find((x) => x.id === id)).toMatchObject({ doc: figures, assets: [img] });
+
+    const pics = join(t.dir, 'pictures');
+    execFileSync(python!, [TOOL, file, '--images', pics], { env });
+    expect(readFileSync(join(pics, `${img}.png`)).equals(bytes)).toBe(true);
+
+    const out = join(t.dir, 'figures-text');
+    execFileSync(python!, [TOOL, file, '--text', out], { env });
+    const body = readFileSync(join(out, readdirSync(out)[0]!), 'utf8');
+    expect(body).toContain(`前面\n〔图片 ${img}.png：傍晚的海边〕\n日期 | 去了哪儿\n周六 | 海边\n一整天都在下雨\n`);
+  });
+
   it('密码错误时 Python 实现同样打不开', async () => {
     const r = spawnSync(python!, [TOOL, t.file(), '--list'], {
       env: { ...process.env, JOURNAL_PAD_PASSWORD: 'wrong password' },
