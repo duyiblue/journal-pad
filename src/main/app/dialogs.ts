@@ -34,7 +34,7 @@ export interface TestHooks {
   /** 弹出过的所有消息框，供断言。 */
   shown: { message: string; detail?: string; buttons: string[] }[];
   /**
-   * 为 true 时，队列空了不当作“取消”，而是一直等到队列里有了答案：
+   * 为 true 时，消息框和“插入图片”对话框的队列空了不当作“取消”，而是一直等到队列里有了答案：
    * 用来模拟“对话框开着、用户还没点”的那段时间。
    */
   holdWhenEmpty: boolean;
@@ -160,7 +160,10 @@ export async function pickSavePath(
 /** “插入图片”：可以一次选好几张。取消就是空的。 */
 export async function pickImagePaths(win: BrowserWindow | null | undefined): Promise<string[]> {
   const hooks = globalThis.__journalPadTest;
-  if (hooks) return hooks.imagePaths.shift() ?? [];
+  if (hooks) {
+    while (hooks.holdWhenEmpty && hooks.imagePaths.length === 0) await new Promise((r) => setTimeout(r, 20));
+    return hooks.imagePaths.shift() ?? [];
+  }
   const o = {
     title: t().files.imagesTitle,
     buttonLabel: t().files.insertButton,

@@ -384,7 +384,10 @@ These were all learned the hard way; please keep them when changing the interfac
   In plain text an object is its caption, a table row by row with tabs between the cells (`figureText`), so it pastes into a spreadsheet cell by cell.
 - **An image takes a moment to arrive; the spot it goes to moves with the text.** Inserting one means handing the bytes to the main process (converting a HEIC photo) and measuring it.
   Meanwhile the user keeps typing, so `beginInsert` marks the spot with a decoration that follows every edit (“Inserting image…”, not part of the document), and `finishInsert`
-  puts the images where the mark is by then, as one undo step. If the entry on screen has changed in between, or it can’t be edited any more, nothing is inserted and the user is told.
+  puts the images where the mark is by then, as one undo step. The mark appears as soon as the button is clicked, while the file dialog is still open.
+  On an empty line that shows a hint (“Start writing here…” in an empty entry, “Add a caption”) the hint is not drawn while the mark is there:
+  both start at the beginning of the line and would overlap (`app.css`, after `.jp-pending`).
+  If the entry on screen has changed in between, or it can’t be edited any more, nothing is inserted and the user is told.
   Leaving the entry gives up its pending images even if the user comes back before they arrive (`stashCurrent` drops them, and strips the mark from the stashed state like find highlights),
   so an image never appears at a cursor the user has since moved on from. An image that arrives after a click on another entry but before that entry’s content does
   still goes into the entry on screen, like typing in that gap (section 4). If the whole content is replaced meanwhile (the file closed, changes discarded, a recovery),

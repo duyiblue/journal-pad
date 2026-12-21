@@ -2685,6 +2685,12 @@ body.resizing * {
   color: var(--text-3);
   user-select: none;
 }
+/* 标记落在写着提示的空行里（空白文章的第一行“在这里开始写…”、空着的题注“添加题注”）：提示先不画，不然两行字叠在一起。
+   提示是画在这一行开头、不占地方的，标记也从这一行开头画起。标记没了（放好了、取消了），提示照旧。 */
+.jp-doc p.is-editor-empty:first-child:has(> .jp-pending)::before,
+.jp-figure > figcaption.is-empty:has(> .jp-pending)::before {
+  content: none;
+}
 
 /* 工具栏上的表格按钮：不在表格里时是选几行几列的格子图，在表格里时是表格的操作。 */
 .table-grid {

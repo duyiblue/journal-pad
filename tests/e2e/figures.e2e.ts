@@ -1,5 +1,5 @@
 /**
- * 物体（图片、表格）在真实应用里：插入（对话框、粘贴、拖进来、HEIC 照片）、点选、题注、对齐、拖角改大小、键盘，
+ * 物体（图片、表格）在真实应用里：插入（对话框、粘贴、拖进来、HEIC 照片，放好之前的标记）、点选、题注、对齐、拖角改大小、键盘，
  * 表格（Tab、表格菜单、右键菜单、拖列线、选中整个表格），复制粘贴，保存再打开（图片一字节不差），
  * 磁盘上没有明文、崩溃恢复，历史版本的预览，只读，窄窗口和放大。
  * 规则本身（放在哪儿、对齐、表格操作、异步插入的各种交错）见 tests/renderer/figures.test.ts。
@@ -166,6 +166,54 @@ test('图片：从对话框放进来（光标处分段），点一下选中，�
   expect((await stored(r, id!)).bytes.equals(bytes)).toBe(true);
   await expect(figure).toHaveAttribute('data-align', 'left');
   expect(await width(image)).toBe(380);
+});
+
+test('“正在放入图片…”落在写着提示的空行里（空白文章、空着的题注）：提示先让开，两行字不叠在一起；不放了，提示又回来', async () => {
+  const { page } = r;
+  const marker = doc(r).locator('.jp-pending');
+  /** 这一行此刻画出来的提示；没画是 null。 */
+  const hint = (line: Locator): Promise<string | null> =>
+    line.evaluate((el) => (getComputedStyle(el, '::before').content === 'none' ? null : el.getAttribute('data-placeholder')));
+
+  // 新建一篇（新文件里先要建第一个类别）：标题、正文都空着，正文第一行写着“在这里开始写…”
+  await page.getByTestId('new-article').click();
+  await page.getByTestId('prompt-input').fill('日记');
+  await page.getByTestId('prompt-ok').click();
+  await expect(page.getByTestId('title-input')).toBeFocused();
+  const first = doc(r).locator('p').first();
+  await expect.poll(() => hint(first)).toBe('在这里开始写…');
+  // 点“插入图片”，对话框开着、还没选：标记已经在光标处，提示让开
+  await r.holdMessages(true);
+  await page.getByTestId('tb-image').click();
+  await expect(marker).toHaveText('正在放入图片…');
+  expect(await hint(first)).toBeNull();
+  // 取消：标记没了，提示回来
+  await r.queueImages([]);
+  await expect(marker).toHaveCount(0);
+  await expect.poll(() => hint(first)).toBe('在这里开始写…');
+
+  // 再点一次，这回选一张：放进来以后文章不空了，也就没有提示了
+  const { path } = await photo(r);
+  await page.getByTestId('tb-image').click();
+  await expect(marker).toHaveCount(1);
+  expect(await hint(first)).toBeNull();
+  await r.queueImages([path]);
+  await shown(r);
+  expect(await blocks(r)).toEqual(['image[]', 'p:']);
+  expect(await hint(doc(r).locator('p').last())).toBeNull();
+
+  // 光标在空着的题注里点“插入图片”：标记在题注里，“添加题注”也让开
+  await doc(r).locator('.jp-image').click();
+  const caption = doc(r).locator('figcaption');
+  await caption.click();
+  await expect.poll(() => hint(caption)).toBe('添加题注');
+  await page.getByTestId('tb-image').click();
+  await expect(caption.locator('.jp-pending')).toHaveCount(1);
+  expect(await hint(caption)).toBeNull();
+  await r.queueImages([]);
+  await expect(marker).toHaveCount(0);
+  await expect.poll(() => hint(caption)).toBe('添加题注');
+  await r.holdMessages(false);
 });
 
 test('键盘：方向键碰到物体先选中它，再按一下进去、出来；回车在它下面另起一段；退格在题注开头什么都不做，在下一段开头先选中物体', async () => {

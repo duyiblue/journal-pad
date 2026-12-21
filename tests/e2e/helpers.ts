@@ -32,7 +32,7 @@ export interface Running {
   queueAnswer: (...buttons: number[]) => Promise<void>;
   /** 到目前为止弹出过的消息框。 */
   shownMessages: () => Promise<{ message: string; detail?: string; buttons: string[] }[]>;
-  /** 打开后，没有预先排好答案的消息框会一直“开着”，直到用 queueAnswer 给出答案（模拟用户还没点）。 */
+  /** 打开后，没有预先排好答案的消息框、“插入图片”对话框会一直“开着”，直到用 queueAnswer / queueImages 给出答案（模拟用户还没点）。 */
   holdMessages: (on: boolean) => Promise<void>;
   shot: (name: string) => Promise<void>;
   close: () => Promise<void>;
