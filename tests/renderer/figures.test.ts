@@ -12,7 +12,7 @@ import { JournalPadError } from '../../src/shared/errors';
 import { zh } from '../../src/shared/i18n/zh';
 import { countText, DEFAULT_ALIGN, docToText } from '../../src/shared/text';
 import type { DocJson } from '../../src/shared/types';
-import { bootRenderer, caretIn, rangeOf, select, typeText, type Rig } from './harness';
+import { blockAt, bootRenderer, caretIn, copyPaste, pickFigure, rangeOf, select, typeText, type Rig } from './harness';
 
 let rig: Rig | undefined;
 const fake = globalThis as { __jpImageSize?: unknown; __jpImageDecode?: unknown };
@@ -176,6 +176,22 @@ it('光标在题注里、表格里，或者选中了一个物体：新的物体�
   // 光标在表格里（插表格之后光标在第一格）：再放一张图片，放在表格后面
   insertImage(r, 3);
   expect(screen()).toEqual(['p:开头', 'image[一号]', 'table2x2[]', 'image[]', 'p:', 'image[]', 'p:']);
+});
+
+it('光标在格子里、题注里，粘贴的内容里有物体：都放到那个物体后面，不会从光标处把它拆成两个；光标到粘贴的内容末尾', async () => {
+  const { r, screen } = await entry('开头');
+  r.controller.insertTable(1, 1);
+  typeText(r.controller, '格子');
+  // 从头选到底（一段话、表格、空行），粘贴到格子里
+  r.controller.editor.commands.setTextSelection({ from: 1, to: r.controller.editor.state.doc.content.size - 1 });
+  copyPaste(r, () => caretIn(r, '格子', 1));
+  typeText(r.controller, '末尾');
+  expect(screen()).toEqual(['p:开头', 'table1x1[]', 'p:开头', 'table1x1[]', 'p:末尾', 'p:']);
+  // 整个表格，粘贴到它自己的题注里
+  pickFigure(r, 1);
+  const { pos, node } = blockAt(r, 1);
+  copyPaste(r, () => r.controller.editor.commands.setTextSelection(pos + node.nodeSize - 2));
+  expect(screen()).toEqual(['p:开头', 'table1x1[]', 'table1x1[]', 'p:开头', 'table1x1[]', 'p:末尾', 'p:']);
 });
 
 // ---------------------------------------------------------------------------

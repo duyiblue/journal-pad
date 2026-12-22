@@ -6,7 +6,7 @@
 import { app, Menu, type MenuItemConstructorOptions } from 'electron';
 import type { Command, ContextMenuSpec } from '../../shared/api';
 import { getLang, LANGS, LANGUAGE_NAMES, languageMenuLabel, setLang, t, type Lang } from '../../shared/i18n';
-import type { TableOp } from '../../shared/types';
+import type { ChatOp, TableOp } from '../../shared/types';
 import type { AppConfig } from './config';
 import { isAsking, pickOpenPath, pickSavePath } from './dialogs';
 import { allContexts, createWindow, refresh, requestCreate, requestOpen, sendEvent, showInfo, targetCtx, type WindowCtx } from './windows';
@@ -137,6 +137,7 @@ export function buildMenu(config: AppConfig): void {
     submenu: [
       { label: m.insertImage, click: command('insertImage') },
       { label: m.insertTable, click: command('insertTable') },
+      { label: m.insertChat, click: command('insertChat') },
     ],
   });
 
@@ -268,6 +269,20 @@ export function popupEditorMenu(ctx: WindowCtx, spec: ContextMenuSpec): void {
     add(f.tableOps.headerRow, 'table:headerRow', { type: 'checkbox', checked: table.header });
     items.push({ type: 'separator' });
     op('deleteTable');
+  }
+  const chat = spec.chat;
+  if (chat) {
+    const op = (name: ChatOp, enabled = true): void => add(t().chat.ops[name], `chat:${name}`, { enabled });
+    items.push({ type: 'separator' });
+    op('themAbove', chat.message);
+    op('meAbove', chat.message);
+    op('themBelow');
+    op('meBelow');
+    items.push({ type: 'separator' });
+    op('switchSide', chat.message);
+    op('deleteMessage', chat.deletable);
+    items.push({ type: 'separator' });
+    op('deleteChat');
   }
   const hooks = globalThis.__journalPadTest;
   if (hooks) {

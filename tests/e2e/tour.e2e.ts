@@ -115,6 +115,34 @@ async function figureShots(name: string, words: { title: string; lead: string; p
   await r.shot(`${name}-8-figures`);
 }
 
+/**
+ * 聊天记录：新写一篇，放一段带题注的聊天记录，截一张图（name-9-chat）。
+ * words：标题、开头一句、对方的名字、一条条消息（“<”对方说的，“>”我说的）、题注、末尾一句。
+ */
+async function chatShots(name: string, words: { title: string; lead: string; who: string; lines: string[]; caption: string; tail: string }): Promise<void> {
+  const { page } = r;
+  await writeArticle(r, words.title, words.lead);
+  await page.getByTestId('tb-chat').click();
+  // 面板上排着一来一回两条，正好是开头两条；再排上后面的
+  for (const line of words.lines.slice(2)) await page.getByTestId(line.startsWith('>') ? 'chat-add-me' : 'chat-add-them').click();
+  await page.getByTestId('chat-insert').click();
+  await page.keyboard.type(words.who);
+  for (const line of words.lines) {
+    await page.keyboard.press('Enter');
+    await page.keyboard.type(line.slice(1));
+  }
+  await doc(r).locator('figcaption').click();
+  await page.keyboard.type(words.caption);
+  await doc(r).locator('p').last().click();
+  await page.keyboard.type(words.tail);
+  await expect(doc(r).locator('.jp-bubble')).toHaveText(words.lines.map((line) => line.slice(1)));
+  await save(r);
+  await page.locator('.editor-scroll').evaluate((el) => (el.scrollTop = 0));
+  await page.mouse.move(700, 760);
+  await page.waitForTimeout(300);
+  await r.shot(`${name}-9-chat`);
+}
+
 test('界面巡览', async () => {
   r = await launch();
   await createFile(r);
@@ -208,6 +236,16 @@ test('界面巡览', async () => {
     ],
     tableCaption: '那天的行程',
     tail: '下次想挑一个晴天再去。',
+  });
+
+  // 聊天记录
+  await chatShots('tour', {
+    title: '和小林吃饭',
+    lead: '晚上和小林去吃了那家新开的云南菜，把路上聊的几句留在这里。',
+    who: '小林',
+    lines: ['<到了吗？', '>还有两站，地铁上人特别多，信号也不好', '<不急，我先点菜。你想吃什么？', '>都行！要不来个汽锅鸡', '<好，再加一份米线'],
+    caption: '出站之前',
+    tail: '鸡汤很鲜，一直聊到店里打烊才走。',
   });
 });
 
@@ -313,6 +351,16 @@ test('界面巡览（英文界面）', async () => {
     ],
     tableCaption: 'How the day went',
     tail: 'Next time I’ll pick a sunny day.',
+  });
+
+  // 聊天记录
+  await chatShots('tour-en', {
+    title: 'Dinner with Lin',
+    lead: 'Lin and I finally tried the new Yunnan place tonight. Here is a bit of our chat from the way there.',
+    who: 'Lin',
+    lines: ['<Are you here yet?', '>Two more stops. The train is packed and I keep losing signal', '<No rush, I’ll order. What would you like?', '>Anything! Maybe the steam-pot chicken?', '<Sure, and some rice noodles'],
+    caption: 'Just before my stop',
+    tail: 'The broth was wonderful. We stayed until they closed.',
   });
 });
 

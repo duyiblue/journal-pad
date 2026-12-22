@@ -223,6 +223,12 @@ export type TableOp =
   | 'headerRow'
   | 'deleteTable';
 
+/** 聊天记录里的一条消息是谁说的：对方，或者我。 */
+export type ChatSide = 'them' | 'me';
+
+/** 对光标所在的聊天记录能做的操作（工具栏的聊天记录菜单、右键菜单）。 */
+export type ChatOp = 'themAbove' | 'meAbove' | 'themBelow' | 'meBelow' | 'switchSide' | 'deleteMessage' | 'deleteChat';
+
 /** 一处引用在行文里显示什么：被引文章的日期、标题，或者两样都要。 */
 export type CiteShow = 'date' | 'title' | 'both';
 export const CITE_SHOWS: readonly CiteShow[] = ['date', 'title', 'both'];

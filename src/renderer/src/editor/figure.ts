@@ -1,29 +1,31 @@
 /**
- * 物体：正文里独占一行的图片、表格（以后还会有别的）。所有物体共用这里的一套规则，每一种只管自己的主体（image.ts、table.ts）。
+ * 物体：正文里独占一行的图片、表格、聊天记录（以后还会有别的）。所有物体共用这里的一套规则，每一种只管自己的主体
+ * （image.ts、table.ts、chat.ts）。
  *
  * 文档里，一个物体是一个 figure 节点：
  *
  *   figure（align：left / center / right；width：null 是自动大小，否则是 100% 缩放下的宽度，单位像素）
- *   ├─ 主体：image、table……（节点组 figureBody）
+ *   ├─ 主体：image、table、chat……（节点组 figureBody）
  *   └─ caption：题注，一行行内文字；空着就是没有题注
  *
  * 规则（对每一种物体都一样）：
- *   1. 独占一行，只能放在正文的最外层（不能放进列表、表格里）；文字在它上面、下面，不绕在旁边。
- *   2. 插入在光标处（insertFigures）：光标在一段话中间，就从光标处把这段话分开；插完光标到物体下面，接着写就行。
- *   3. 点主体就选中整个物体；选中之后删除、复制、剪切、拖动，都连题注一起。
+ *   1. 独占一行，只能放在正文的最外层（不能放进列表、别的物体里）；文字在它上面、下面，不绕在旁边。
+ *   2. 插入在光标处（insertFigures）：光标在一段话中间，就从光标处把这段话分开；插完光标到物体下面，接着写就行
+ *      （里面要写字的，光标到第一个写字的地方）。光标在一个物体里时，放在（粘贴到）那个物体后面。
+ *   3. 点图片、点别的主体左上角的小方块，就选中整个物体；选中之后删除、复制、剪切、拖动，都连题注一起。
  *   4. 对齐用工具栏上的左、中、右（“两端对齐”对物体没有意义）；新物体居中。题注跟着物体对齐。
- *   5. 大小：默认自动（图片按原大小，表格和正文一样宽），拖四个角上的把手改宽度，双击把手回到自动；
+ *   5. 大小：默认自动（图片按原大小，表格和正文一样宽，聊天记录像手机屏幕那么宽），拖四个角上的把手改宽度，双击把手回到自动；
  *      不管窗口多窄、放大多少，都不会超出正文那一栏。
  *   6. 题注：没写就什么都不显示；选中物体（或者光标在它里面）时下面出现“添加题注”，点一下就能写。
  *      题注是普通的文字：能设格式，能检索到，算字数。在题注里按回车，就到物体下面接着写正文。
- *   7. 键盘：方向键碰到物体先选中它；选中时再往下（往右）按一下是进去（表格进第一格，图片进题注），往上（往左）是出来；
- *      从物体里往回走到头，又是选中它。选中物体时按回车，在它下面另起一段。
+ *   7. 键盘：方向键碰到物体先选中它；选中时再往下（往右）按一下是进去（表格进第一格，聊天记录进名字，图片进题注），
+ *      往上（往左）是出来；从物体里往回走到头，又是选中它。选中物体时按回车，在它下面另起一段。
  */
 
 import { Node } from '@tiptap/core';
 import { closeHistory } from '@tiptap/pm/history';
 import { GapCursor } from '@tiptap/pm/gapcursor';
-import { Fragment, type Node as PMNode, type ResolvedPos } from '@tiptap/pm/model';
+import { Fragment, type Node as PMNode, type ResolvedPos, type Slice } from '@tiptap/pm/model';
 import { NodeSelection, Plugin, PluginKey, Selection, TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state';
 import { Decoration, DecorationSet, type EditorView, type NodeView, type ViewMutationRecord } from '@tiptap/pm/view';
 import { t } from '../../../shared/i18n';
@@ -67,6 +69,22 @@ export function figureAt(selection: Selection): FigureRef | null {
 /** 光标（或选区）在题注里。 */
 export function inCaption(selection: Selection): boolean {
   return selection.$from.parent.type.name === 'caption' && selection.$to.parent === selection.$from.parent;
+}
+
+/** 对齐按钮现在管的是哪个物体：选中了它，或者光标在它里面。表格的格子里是一段段文字，各有各的对齐，不算；都不是就是 null。 */
+export function alignedFigure(selection: Selection): FigureRef | null {
+  const { $from } = selection;
+  return $from.depth > 1 && $from.node(2).type.name === 'table' ? null : figureAt(selection);
+}
+
+/** 选区碰到了物体：在它里面、选中了它，或者跨过了它。 */
+export function touchesFigure({ $from, to }: Selection): boolean {
+  let found = false;
+  $from.doc.nodesBetween($from.pos, to, (node) => {
+    found ||= node.type.name === 'figure';
+    return false;
+  });
+  return found;
 }
 
 /** pos 前面最近的一段（最外层的段落，或者列表里的最后一段）的对齐方式；没有就是默认对齐。物体里的段落（表格）不算。 */
@@ -141,6 +159,12 @@ export function paragraphAfter(state: EditorState, fig: FigureRef): Transaction 
   return tr.setSelection(TextSelection.create(tr.doc, at + 1)).scrollIntoView();
 }
 
+/** 删掉光标所在的整个物体（连同题注）。 */
+export function deleteFigure(state: EditorState): Transaction | null {
+  const fig = figureAt(state.selection);
+  return fig && state.tr.setSelection(NodeSelection.create(state.doc, fig.pos)).deleteSelection().scrollIntoView();
+}
+
 /** 把一步编辑独立成一步撤销：它不并进前面的输入，后面的输入也不并进它。 */
 export function dispatchStep(view: EditorView, tr: Transaction): void {
   view.dispatch(closeHistory(tr));
@@ -148,16 +172,44 @@ export function dispatchStep(view: EditorView, tr: Transaction): void {
 }
 
 // ---------------------------------------------------------------------------
-// 拖动改大小
+// 主体上的控件：选中整个物体的小方块，拖动改大小的把手
 // ---------------------------------------------------------------------------
+
+/** 主体的视图用它找自己所在的物体现在在文档里的位置（getPos 是编辑器给这个视图的）；视图已经不在了是 null。 */
+export function figurePosOf(view: EditorView, getPos: () => number | undefined): () => number | null {
+  return () => {
+    const pos = getPos();
+    return pos === undefined ? null : (figureOf(view.state.doc.resolve(pos))?.pos ?? null);
+  };
+}
+
+/**
+ * 在物体主体（body）的左上角放一个小方块：点它选中整个物体（连同题注），就可以删除、复制、拖走、改对齐。
+ * 给里面能写字的主体用（点在它里面是放光标）；图片点它自己就是选中。tip：鼠标停在小方块上时的说明。
+ */
+export function addGrip(view: EditorView, body: HTMLElement, figurePos: () => number | null, tip: () => string): void {
+  const grip = document.createElement('span');
+  grip.className = 'jp-grip';
+  grip.contentEditable = 'false';
+  grip.addEventListener('mouseenter', () => (grip.title = tip()));
+  grip.addEventListener('mousedown', (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const pos = figurePos();
+    if (pos === null) return;
+    view.focus();
+    view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, pos)));
+  });
+  body.prepend(grip);
+}
 
 /**
  * 在物体主体（body）的四个角上放拖动改大小的把手（选中物体时才显示，见样式表）。
  * 拖的过程中只改页面上的宽度；松手才改文档，独立成一步撤销。双击把手：回到自动大小。
- * figurePos：这个主体所在的物体现在在文档里的位置（视图已经不在了是 null）。
+ * figurePos：这个主体所在的物体现在在哪儿（见 figurePosOf）。minWidth：最窄能拖到多宽。
  * 返回一个函数：主体的视图销毁时调用，正拖着的话就此作罢。
  */
-export function addResizeHandles(view: EditorView, body: HTMLElement, figurePos: () => number | null): () => void {
+export function addResizeHandles(view: EditorView, body: HTMLElement, figurePos: () => number | null, minWidth = MIN_WIDTH): () => void {
   let abort: (() => void) | null = null;
 
   const commit = (width: number | null): void => {
@@ -184,7 +236,7 @@ export function addResizeHandles(view: EditorView, body: HTMLElement, figurePos:
     const startX = event.clientX;
     let width = Math.round(startWidth);
     const move = (e: MouseEvent): void => {
-      width = Math.round(Math.min(maxWidth, Math.max(MIN_WIDTH, startWidth + (factor * (e.clientX - startX)) / zoom)));
+      width = Math.round(Math.min(maxWidth, Math.max(minWidth, startWidth + (factor * (e.clientX - startX)) / zoom)));
       figDom.style.setProperty('--fig-width', `${width}px`);
     };
     const finish = (apply: boolean): void => {
@@ -215,15 +267,44 @@ export function addResizeHandles(view: EditorView, body: HTMLElement, figurePos:
   return () => abort?.();
 }
 
-/** 事件是不是落在物体自己的控件（拖动的把手、表格的选择钮）上：编辑器不该再拿它当成点在文字上。 */
+/** 事件是不是落在物体自己的控件（拖动的把手、左上角的小方块）上：编辑器不该再拿它当成点在文字上。 */
 export function onFigureControl(event: Event): boolean {
   const target = event.target as Element | null;
   return !!target?.closest?.('.jp-handle, .jp-grip');
 }
 
 // ---------------------------------------------------------------------------
-// 复制到别的软件里的纯文字
+// 复制、粘贴
 // ---------------------------------------------------------------------------
+
+/**
+ * 复制的只是一个物体里的一部分（一格里的几个字、几句话、题注里的一截）。这样的内容在剪贴板上也套着外面的 figure，
+ * 只是不齐全：主体和题注少了一样。
+ */
+export function isPartOfFigure({ content }: Slice): boolean {
+  return content.childCount === 1 && content.firstChild!.type.name === 'figure' && content.firstChild!.childCount === 1;
+}
+
+/** 粘贴的内容里有物体（只是一个物体里的一部分不算）。 */
+export function hasFigure(slice: Slice): boolean {
+  return !isPartOfFigure(slice) && slice.content.content.some((node) => node.type.name === 'figure');
+}
+
+/**
+ * 光标在一个物体里（题注、格子、一句话里），粘贴的内容里又有物体：物体里放不下物体，都放到它后面。不是这种情况：null。
+ * 不这样的话，编辑器会把光标所在的物体从光标处拆成两个。
+ */
+export function pasteAfterFigure(state: EditorState, slice: Slice): Transaction | null {
+  const tr = state.tr.deleteSelection();
+  const host = figureOf(tr.selection.$from);
+  if (!host || !hasFigure(slice)) return null;
+  const at = host.pos + host.node.nodeSize;
+  const before = tr.steps.length;
+  tr.replace(at, at, slice);
+  // 光标到粘贴的内容末尾；最后是一个物体的，到它下面
+  const end = tr.doc.resolve(tr.mapping.slice(before).map(at));
+  return tr.setSelection(Selection.near(end, slice.content.lastChild!.type.name === 'figure' ? 1 : -1)).scrollIntoView();
+}
 
 /** 行内的叶子节点（引用、硬换行）在纯文字里写成什么：用它自己的 renderText（TipTap 把它放在节点规格的 toText 上）。 */
 function leafText(leaf: PMNode): string {
@@ -233,21 +314,26 @@ function leafText(leaf: PMNode): string {
 
 /**
  * 一个物体复制到别的软件里是什么样的纯文字：表格一行一行，格子之间用制表符隔开（贴进电子表格就是一格一格的）；
- * 题注单独一行；图片本身没有文字。只复制了物体里的一部分（几个格子里的几个字）时，就是那一部分的字。
+ * 聊天记录一句一行，前面写着是谁说的（“小林：到了吗”“我：到了”）；题注单独一行；图片本身没有文字。
+ * 只复制了物体里的一部分（几个格子里的几个字、一句话里的几个字）时，就是那一部分的字；复制了几句话，每一句前面也写着是谁说的。
  */
 function figureText(node: PMNode, from: number, to: number): string {
-  if (from > 0 || to < node.content.size) return node.textBetween(from, to, '\n', leafText);
+  const part = node.cut(from, to);
+  const body = part.firstChild!;
+  const isChat = body.type.name === 'chat';
+  if (part !== node && !(isChat && body.childCount > 1)) return node.textBetween(from, to, '\n', leafText);
+  const textOf = (n: PMNode): string => n.textBetween(0, n.content.size, ' ', leafText);
   const lines: string[] = [];
-  const body = node.firstChild!;
-  if (body.type.name === 'table') {
-    body.forEach((row) => {
-      const cells: string[] = [];
-      row.forEach((cell) => cells.push(cell.textBetween(0, cell.content.size, ' ', leafText)));
-      lines.push(cells.join('\t'));
+  if (body.type.name === 'table') body.forEach((row) => lines.push(row.children.map(textOf).join('\t')));
+  if (isChat) {
+    const { me, them } = t().chat;
+    const name = textOf(node.firstChild!.firstChild!) || them;
+    body.forEach((line) => {
+      if (line.type.name === 'chatMessage' && line.content.size) lines.push(t().common.colon(line.attrs.side === 'me' ? me : name, textOf(line)));
     });
   }
-  const caption = node.lastChild!;
-  if (caption.content.size) lines.push(caption.textBetween(0, caption.content.size, '', leafText));
+  const caption = part.lastChild!;
+  if (caption.type.name === 'caption' && caption.content.size) lines.push(textOf(caption));
   return lines.join('\n');
 }
 
@@ -477,7 +563,7 @@ function holdEdge(view: EditorView, dir: -1 | 1): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// 插件：哪个物体正“在用”、正在放进来的图片、点图片选中物体
+// 插件：哪个物体正“在用”、正在放进来的图片、点图片选中物体、往物体里粘贴物体
 // ---------------------------------------------------------------------------
 
 const figureKey = new PluginKey<DecorationSet>('jpFigure');
@@ -575,6 +661,11 @@ function figurePlugin(): Plugin<DecorationSet> {
       },
       handleDoubleClickOn: (_view, _pos, node, _nodePos, _event, direct) => direct && node.type.name === 'image',
       handleTripleClickOn: (_view, _pos, node, _nodePos, _event, direct) => direct && node.type.name === 'image',
+      handlePaste(view, _event, slice) {
+        const tr = pasteAfterFigure(view.state, slice);
+        if (tr) view.dispatch(tr.setMeta('paste', true).setMeta('uiEvent', 'paste'));
+        return tr !== null;
+      },
     },
   });
 }

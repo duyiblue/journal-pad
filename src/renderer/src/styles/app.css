@@ -40,6 +40,10 @@
   --mark: #ffe58a;
   --mark-active: #ffab3d;
 
+  --chat-bg: #ededeb;
+  --chat-them: #ffffff;
+  --chat-me: #95ec69;
+
   --shadow-pop: 0 8px 28px rgba(30, 25, 10, 0.18), 0 1px 3px rgba(30, 25, 10, 0.12);
   --shadow-page: 0 1px 2px rgba(30, 25, 10, 0.08), 0 4px 18px rgba(30, 25, 10, 0.07);
   --radius: 6px;
@@ -79,6 +83,10 @@
 
     --mark: #7a6412;
     --mark-active: #b06a10;
+
+    --chat-bg: #1e1e20;
+    --chat-them: #3a3a3e;
+    --chat-me: #2f6a42;
 
     --shadow-pop: 0 8px 28px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
     --shadow-page: 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 18px rgba(0, 0, 0, 0.25);
@@ -1668,8 +1676,8 @@ body.resizing * {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  /* 比高窄一点：默认大小的窗口里，整排按钮（连同图片、表格、引用）要排得下一行 */
-  width: 26px;
+  /* 比高窄一点：默认大小的窗口里，整排按钮（连同图片、表格、聊天记录、引用）要排得下一行 */
+  width: 25px;
   height: 28px;
   border: none;
   border-radius: 5px;
@@ -2485,19 +2493,18 @@ body.resizing * {
   min-height: 0;
 }
 
-/* ---- 物体：图片、表格（见 editor/figure.ts） ----------------------------- */
+/* ---- 物体：图片、表格、聊天记录（见 editor/figure.ts） ------------------- */
 
 /*
- * 物体独占一行。主体（图片、表格）按 data-align 靠左、居中、靠右；题注在主体下面，跟着一样对齐，字小一点、灰一点。
- * 宽度：--fig-width 是拖成的宽度（没拖过就没有）；没有时图片按原大小（--img-width），表格和正文一样宽。
- * 不管哪种都不超过正文那一栏：窗口再窄、放大再多，也不会出界。
+ * 物体独占一行。主体（:first-child）按 data-align 靠左、居中、靠右；题注在主体下面，跟着一样对齐，字小一点、灰一点。
+ * 宽度：--fig-width 是拖成的宽度（没拖过就没有）；没有时图片按原大小（--img-width），表格和正文一样宽，
+ * 聊天记录像手机屏幕那么宽。不管哪种都不超过正文那一栏：窗口再窄、放大再多，也不会出界。
  */
 .jp-figure {
   position: relative;
   margin: 0.6em 0;
 }
-.jp-figure > .jp-image,
-.jp-figure > .jp-table {
+.jp-figure > :first-child {
   position: relative;
   max-width: 100%;
 }
@@ -2577,8 +2584,7 @@ body.resizing * {
 .jp-figure.ProseMirror-selectednode {
   outline: none;
 }
-.jp-figure.ProseMirror-selectednode > .jp-image,
-.jp-figure.ProseMirror-selectednode > .jp-table {
+.jp-figure.ProseMirror-selectednode > :first-child {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -2648,7 +2654,80 @@ body.resizing * {
 .jp-table.col-resize * {
   cursor: col-resize !important;
 }
-/* 左上角的小方块：点它选中整个表格（连同题注）。鼠标移到表格上、或者光标在表格里时才显出来。 */
+/*
+ * 聊天记录：一块浅灰的底，最上面是对方的名字，下面一条消息一行，画成气泡：对方的靠左，我的靠右（见 editor/chat.ts）。
+ * 宽度按字数定，默认字号下和手机屏幕差不多。
+ */
+.jp-chat {
+  width: min(var(--fig-width, 23em), 100%);
+}
+.jp-chat-panel {
+  display: flow-root;
+  border-radius: 8px;
+  background: var(--chat-bg);
+}
+.jp-chat-panel > [data-jp-chat-name] {
+  padding: 0.5em 0.8em;
+  border-bottom: 1px solid var(--border);
+  font-weight: 600;
+  text-align: center;
+}
+/* 每条消息占满一整行，行与行之间不留缝：点在气泡旁边的空白上，光标也到这一条里。 */
+.jp-chat-panel > [data-jp-chat-message] {
+  padding: 0.35em 0.8em;
+}
+.jp-chat-panel > [data-jp-chat-name] + [data-jp-chat-message] {
+  padding-top: 0.8em;
+}
+.jp-chat-panel > [data-jp-chat-message]:last-child {
+  padding-bottom: 0.8em;
+}
+.jp-bubble {
+  position: relative;
+  width: fit-content;
+  max-width: 82%;
+  padding: 0.4em 0.65em;
+  border-radius: 0.35em;
+  background: var(--chat-them);
+}
+[data-side='me'] > .jp-bubble {
+  margin-left: auto;
+  background: var(--chat-me);
+}
+/* 气泡朝着说话人那边的小尖角 */
+.jp-bubble::after {
+  content: '';
+  position: absolute;
+  top: 0.75em;
+  left: -0.2em;
+  width: 0.5em;
+  height: 0.5em;
+  border-radius: 1px;
+  background: inherit;
+  rotate: 45deg;
+}
+[data-side='me'] > .jp-bubble::after {
+  left: auto;
+  right: -0.2em;
+}
+/* 空着的名字、消息里写着提示（消息的写在气泡里）。只读的文章里不写；名字空着，那一行也不画。 */
+.jp-chat-panel > [data-placeholder] {
+  --hint: attr(data-placeholder);
+}
+.jp-doc[contenteditable='true'] [data-placeholder] > .jp-bubble::before,
+.jp-doc[contenteditable='true'] .jp-chat-panel > [data-jp-chat-name][data-placeholder]::before {
+  content: var(--hint);
+  display: block;
+  height: 0;
+  font-weight: 400;
+  white-space: nowrap;
+  color: color-mix(in srgb, currentColor 45%, transparent);
+  pointer-events: none;
+}
+.jp-doc[contenteditable='false'] .jp-chat-panel > [data-jp-chat-name][data-placeholder] {
+  display: none;
+}
+/* 左上角的小方块：点它选中整个表格、整段聊天记录（连同题注）。鼠标移到上面、或者光标在里面时才显出来。 */
 .jp-grip {
   position: absolute;
   left: -16px;
@@ -2720,8 +2799,57 @@ body.resizing * {
 .table-menu {
   width: 210px;
 }
-.table-menu .menu-item:disabled {
+.table-menu .menu-item:disabled,
+.chat-menu .menu-item:disabled {
   opacity: 0.4;
+}
+
+/* 工具栏上的聊天记录按钮：不在聊天记录里时，先排好有几条消息、各是谁说的；在里面时是消息的操作。 */
+.chat-picker {
+  width: 236px;
+  padding: 8px;
+}
+.chat-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 236px;
+  padding: 8px;
+  overflow-y: auto;
+  border-radius: 6px;
+  background: var(--chat-bg);
+}
+.chat-row {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+.chat-row[data-side='me'] {
+  flex-direction: row-reverse;
+}
+.chat-bubble {
+  min-width: 76px;
+  padding: 4px 10px;
+  border: none;
+  border-radius: 5px;
+  background: var(--chat-them);
+  color: var(--text-doc);
+  text-align: left;
+}
+.chat-row[data-side='me'] .chat-bubble {
+  background: var(--chat-me);
+}
+.chat-add {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 8px;
+}
+.chat-picker > .menu-note {
+  margin: 8px 0 !important;
+}
+.chat-picker > .btn {
+  width: 100%;
 }
 
 /* 状态栏：文件里的图片已经很多了。 */

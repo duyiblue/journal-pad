@@ -12,6 +12,7 @@ The Chinese name 日本 is taken from 日记本 (“diary”), the English name 
 
 - **Write like in Word**: fonts, font sizes, bold, italic, underline, strikethrough, bulleted and numbered lists, alignment, a format painter; undo / redo covers every change, formatting included, and each entry keeps its own complete undo history.
 - **Images and tables**: paste a screenshot, drop in a photo (iPhone HEIC photos included) or insert a table; align it left, center or right, drag a corner to resize it, and give it a caption that stays with it.
+- **Chats**: write a conversation down as speech bubbles, instead of pasting one chat screenshot after another. It can be any length, and it can be edited, searched and counted.
 - **Fonts that come with the app**: Songti, Heiti, Kaiti and Fangsong (four open-source Chinese fonts) and a monospaced font are built in, so an entry looks the same on every computer. Fonts installed on the computer can be used too.
 - **Organized by entries**: each entry has a title, **exactly one category** and any number of **tags**. You create the categories and tags yourself.
 - **Three kinds of time**: when an entry was created, every time it was modified (recorded automatically), and an **entry date** you can change yourself, meaning “which day this entry is about”. When catching up on a diary for past days, just set the entry date to that day. The list is sorted by entry date by default.
@@ -142,17 +143,21 @@ The brush in the toolbar copies the look of one piece of text onto another. Put 
 - **From the keyboard**: Format › Copy Formatting and Paste Formatting (⌥⌘C / ⌥⌘V, or Ctrl+Alt+C / Ctrl+Alt+V) work on the same copied format: copy once, paste as many times as you like.
 - Each stroke of the brush is one step of Undo.
 
-### Images and tables
+### Images, tables and chats
 
-An image or a table always stands on a line of its own, with text above and below it. Everything else follows from that, and works the same for both.
+An image, a table or a chat always stands on a line of its own, with text above and below it. Everything else follows from that, and works the same for all of them.
 
 ![An entry with a photo and a table, each with its caption](docs/images/figures.png)
 
 - **Inserting an image.** Click the image button in the toolbar (or Insert › Image…) and pick one or more images, paste a screenshot or a copied image, or drag image files into the text. The image goes where the cursor is: in the middle of a paragraph, the paragraph is split there. JPEG, PNG, GIF, WebP and AVIF images are stored exactly as they are; HEIC photos from an iPhone are converted to JPEG first. Images are stored inside the `.jp` file, encrypted like everything else; the same image used twice is stored once.
 - **Inserting a table.** Click the table button in the toolbar and choose a size on the grid (Insert › Table gives 3 × 3). **Tab** moves to the next cell, **⇧Tab** to the previous one; Tab in the last cell adds a row. While the cursor is in a table, the same button (or a right-click) offers inserting and deleting rows and columns, merging and splitting cells, the header row, and deleting the table. New rows and columns take the alignment of the ones next to them. Drag the line between two columns to change their widths; the table keeps its overall width. Tables pasted from web pages or other applications become tables too.
-- **Selecting.** Click an image to select it; to select a table, click the small square at its top left corner (or press an arrow key until it is selected). A selected image or table can be deleted, cut, copied or dragged elsewhere, always together with its caption.
-- **Alignment and size.** The alignment buttons in the toolbar align a selected image or table left, center or right; its caption follows. Drag any of the four corner handles to make it smaller or larger (an image keeps its proportions); double-click a handle to return to the automatic size, which is the image’s own size or the full width of the text for a table. Nothing is ever wider than the text column, whatever the window size or zoom.
-- **Captions.** While an image or table is selected, or the cursor is in a table, “Add a caption” appears under it: click it and type. The caption stays with its image or table and is ordinary text: it can be formatted, searched for and counted. An empty caption isn’t shown at all. Press Return in a caption to continue writing below.
+- **Inserting a chat.** Click the speech-bubble button in the toolbar and lay out how many messages there are and who said each one: click a bubble to switch its speaker, and add messages with the two buttons below (Insert › Chat gives one message each). Then type the other person’s name and press **Return** to go to the first message, and again after each message to go to the next; after the last one, Return adds another by the same speaker, and **Tab** switches the speaker. **⇧Return** starts a new line within a message. When you are done, press Return once more in the empty message to continue writing below. While the cursor is in a chat, the same button (or a right-click) offers inserting messages above and below, switching the speaker, deleting messages, and deleting the chat. Several messages copied together become a new chat when pasted into the text, and lines that start with who said them when pasted into another application.
+
+  ![An entry with a chat: the other person’s name at the top, their messages on the left, mine on the right, and a caption](docs/images/chat.png)
+
+- **Selecting.** Click an image to select it; to select a table or a chat, click the small square at its top left corner (or press an arrow key until it is selected). A selected object can be deleted, cut, copied or dragged elsewhere, always together with its caption.
+- **Alignment and size.** The alignment buttons in the toolbar align a selected object left, center or right; its caption follows. Drag any of the four corner handles to make it smaller or larger (an image keeps its proportions); double-click a handle to return to the automatic size, which is the image’s own size, the full width of the text for a table, and about the width of a phone screen for a chat. Nothing is ever wider than the text column, whatever the window size or zoom.
+- **Captions.** While an object is selected, or the cursor is in a table or a chat, “Add a caption” appears under it: click it and type. The caption stays with its object and is ordinary text: it can be formatted, searched for and counted. An empty caption isn’t shown at all. Press Return in a caption to continue writing below.
 - **Saving an image out.** Right-click an image and choose **Save Image As…** to get the stored image back as a file.
 - **Size.** A file can hold about 1.75 GB of images, at most 50 MB each; from 1 GB on, the status bar shows how much they take. Since every save writes the whole file, very large files save more slowly.
 
@@ -210,6 +215,7 @@ Word counts appear in other places as well:
 | Copy / Paste formatting | ⌥⌘C / ⌥⌘V | Ctrl+Alt+C / Ctrl+Alt+V |
 | Copy as citation / Paste citation / Back to citation | ⇧⌘K / ⌘K / ⌘[ | Ctrl+Shift+K / Ctrl+K / Ctrl+[ |
 | Next / previous table cell | Tab / ⇧Tab | Same |
+| In a chat: next message / switch speaker / new line | Return / Tab / ⇧Return | Enter / Tab / Shift+Enter |
 | New entry | ⌘N | Ctrl+N |
 | Find in entry / Search all entries | ⌘F / ⇧⌘F | Ctrl+F / Ctrl+Shift+F |
 | New file / Open file / Close file | ⇧⌘N / ⌘O / ⌘W | Ctrl+Shift+N / Ctrl+O / Ctrl+W |
@@ -283,7 +289,8 @@ To change the code, start with [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Not done yet
 
-- Audio, video and other kinds of objects (images and tables share one design, so more kinds can join them); text flowing around an image; images inside table cells; cropping and rotating images; numbered captions.
+- Audio, video and other kinds of objects (the existing kinds share one design, so more can join them); text flowing around an image; images inside table cells; cropping and rotating images; numbered captions.
+- Group chats, and pictures, avatars or times in a chat; turning text copied from a chat application into separate messages.
 - Files with more than about 1.75 GB of images (that needs the images to be stored in separately encrypted pieces, so that a save doesn’t rewrite all of them).
 - Text color, heading styles, headers and footers, pagination, printing.
 - Bulk import from Word documents; export to Word / PDF (for now you can copy and paste from Word directly, and common formatting is kept; you can also export plain text with `tools/decrypt.py`).

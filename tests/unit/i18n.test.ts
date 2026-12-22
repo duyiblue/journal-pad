@@ -89,6 +89,7 @@ const SAMPLES: Record<string, unknown[][]> = {
   'common.words': [[0], [1], [12345]],
   'common.bytes': [[3 * 1024 * 1024], [1.5 * 1024 ** 3]],
   'figure.tableSize': [[1, 1], [3, 4]],
+  'chat.insert': [[1], [3]],
   'errors.passwordTooShort': [[6]],
   'errors.imageTooLarge': [[50 * 1024 * 1024]],
   'errors.nameInvalid': [['category'], ['tag']],

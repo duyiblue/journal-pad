@@ -8,6 +8,8 @@
  * 扣在路上（gateReply），在这个空当里让“用户”打字、切换文章——这类时序在真实应用里只有碰巧才遇得到。
  */
 
+import type { Node as PMNode } from '@tiptap/pm/model';
+import { NodeSelection } from '@tiptap/pm/state';
 import { vi } from 'vitest';
 import { sanitizePrefs } from '../../src/main/app/config';
 import { FileSession } from '../../src/main/fileSession';
@@ -451,6 +453,32 @@ export function select(r: Rig, needle: string): void {
 /** 把光标放在某段文字的第 offset 个字符之后（0 就是它前面）。 */
 export function caretIn(r: Rig, needle: string, offset: number): void {
   r.controller.editor.commands.setTextSelection(rangeOf(r, needle).from + offset);
+}
+
+/** 正文最外层的第 index 块：它的位置和节点。 */
+export function blockAt(r: Rig, index: number): { pos: number; node: PMNode } {
+  const { doc } = r.controller.editor.state;
+  let pos = 0;
+  for (let i = 0; i < index; i++) pos += doc.child(i).nodeSize;
+  return { pos, node: doc.child(index) };
+}
+
+/** 选中正文最外层的第 index 块（一个物体）。 */
+export function pickFigure(r: Rig, index: number): void {
+  const { view } = r.controller.editor;
+  view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, blockAt(r, index).pos)));
+}
+
+/** 复制选中的内容（和放上剪贴板的一样，套着外面的层次），粘贴到 at() 挪到的地方：走的是编辑器自己的那些插件。 */
+export function copyPaste(r: Rig, at: () => void): void {
+  const { view } = r.controller.editor;
+  const { from, to } = view.state.selection;
+  let slice = view.state.doc.slice(from, to, true);
+  at();
+  const plugins = view.state.plugins;
+  for (const p of plugins) slice = p.props.transformPasted?.call(p, slice, view, false) ?? slice;
+  const event = {} as ClipboardEvent;
+  if (!plugins.some((p) => p.props.handlePaste?.call(p, view, event, slice))) view.dispatch(view.state.tr.replaceSelection(slice));
 }
 
 export function paraDoc(...lines: string[]): DocJson {

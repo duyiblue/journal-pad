@@ -74,7 +74,7 @@ when the user leaves it (switches to another entry), the interface asks the main
 or any changed metadata, it’s an ordinary new entry, **and stays one even if all the text is deleted later**: it has undo history,
 the user most likely just wants to rewrite it, and it mustn’t be wiped out together with its undo history while they glance at another entry.
 (Content consisting only of spaces, empty lines or empty lists doesn’t count as “having had content”.
-A citation, an image or a table does: they count for no words, but an entry holding nothing else is not blank; `hasContent` in `src/shared/text.ts`, used by both processes.)
+A citation or an object (an image, a table, a chat) does: an entry holding nothing else has no words, but it is not blank; `hasContent` in `src/shared/text.ts`, used by both processes.)
 
 ## 4. From keystroke to disk
 
@@ -344,19 +344,22 @@ These were all learned the hard way; please keep them when changing the interfac
   The easy mistake is to forget the last saved state: it isn’t among the versions until the next save replaces it (`tests/unit/writing-log.test.ts` guards this).
   The charts use a single hue: length in the bars, depth in the calendar. The calendar’s four steps split the year’s writing days into quarters instead of scaling to the busiest day,
   so one exceptional day doesn’t wash out all the others. The month bars sit on the calendar’s own columns, so each bar stands above its month.
-- **Objects share one wrapper; each kind only brings its body.** An image or a table is a `figure` node (`editor/figure.ts`): a body (`image.ts`, `table.ts`, the `figureBody` group)
+- **Objects share one wrapper; each kind only brings its body.** An image, a table or a chat is a `figure` node (`editor/figure.ts`): a body (`image.ts`, `table.ts`, `chat.ts`, the `figureBody` group)
   followed by a `caption`. Everything users have to learn is decided once, in the wrapper, for every kind: an object stands on a line of its own and only at the top level
   of the document (`Doc` allows `(block | figure)+`; lists and table cells can’t hold one), so there is no text wrapping and no anchoring to get wrong;
   it is aligned left, center or right with the paragraph alignment buttons (justify means nothing for it), with the caption following;
-  its width is automatic (an image’s own width, a table as wide as the text) or what the user dragged a corner to, and CSS caps it at the text column, so no window size or zoom can push it out;
-  it is selected as a whole (a click on an image, or the small square at a table’s top left), and then deleted, copied or dragged with its caption.
+  its width is automatic (an image’s own width, a table as wide as the text, a chat about as wide as a phone screen) or what the user dragged a corner to, and CSS caps it at the text column, so no window size or zoom can push it out;
+  it is selected as a whole (a click on an image, or the small square at the top left of a table or a chat), and then deleted, copied or dragged with its caption.
   The caption is an ordinary text block, so it is formatted, searched and counted like any other text; an empty one is not shown at all, except as an “Add a caption” prompt
   while its object is selected or being edited. Word’s captions are separate paragraphs that the user has to keep next to the picture; here the caption cannot come apart from it.
   A future kind (a formula, a gallery) is another node in `figureBody` with its own view; see section 11.
   *Inserting* follows one rule (`insertFigures`): in the middle of a paragraph the paragraph is split at the cursor and the object goes between the halves, with the cursor at the start of the second half,
   so what comes next is what was after the cursor; at the start of a paragraph the object goes before it; at its end, or on an empty line, after it, with the cursor on an empty line below
   (the existing one if there is one). Inside a list, the list is split. With the cursor inside an object, or an object selected, the new one goes after that object.
-  *Keys* (`figureKeys`): an arrow key that would move into an object selects it first; from a selected object, down or right goes in (a table’s first cell, an image’s caption), up or left goes out;
+  *Pasting* an object while the cursor is inside another one (a caption, a cell, a message) follows the same rule (`pasteAfterFigure`); left to the editor, it would split the outer object in two at the cursor.
+  *Lists and objects don’t mix*, so the list commands do nothing when the selection touches an object (`ListsBesideFigures`). TipTap’s own command, finding that no list can be made,
+  first turns everything selected into its plainest form and tries again: still no list, but the paragraphs’ alignment and every message’s speaker would be gone.
+  *Keys* (`figureKeys`): an arrow key that would move into an object selects it first; from a selected object, down or right goes in (a table’s first cell, the name in a chat, an image’s caption), up or left goes out;
   going back out of the first text in an object selects the object again. Enter on a selected object, or in a caption, starts a paragraph below it.
   Backspace at the start of a caption or a cell, and Delete at the end, do nothing: left to the browser, they would delete through the object’s structure.
   *Dragging handles* (corner handles, a table’s column lines) live in the bodies’ node views. They change only the page while the pointer moves and dispatch one transaction on release
@@ -381,7 +384,7 @@ These were all learned the hard way; please keep them when changing the interfac
   *Copying.* The clipboard carries an image as its id only. A paste is accepted only for images copied in this window since the file was opened (`carryImage` / `claimImage`,
   like a citation’s passage); from another window or after a restart the image is dropped and its caption becomes a line of text, rather than leaving a “missing image” behind.
   Images in HTML from other applications are dropped too (the app can’t fetch them); image *files* on the clipboard or dropped on the page are inserted when there is no text with them.
-  In plain text an object is its caption, a table row by row with tabs between the cells (`figureText`), so it pastes into a spreadsheet cell by cell.
+  In plain text an object is its caption, a table row by row with tabs between the cells (`figureText`), so it pastes into a spreadsheet cell by cell; a chat is one line per message, each starting with who said it.
 - **An image takes a moment to arrive; the spot it goes to moves with the text.** Inserting one means handing the bytes to the main process (converting a HEIC photo) and measuring it.
   Meanwhile the user keeps typing, so `beginInsert` marks the spot with a decoration that follows every edit (“Inserting image…”, not part of the document), and `finishInsert`
   puts the images where the mark is by then, as one undo step. The mark appears as soon as the button is clicked, while the file dialog is still open.
@@ -398,9 +401,21 @@ These were all learned the hard way; please keep them when changing the interfac
   and dragging a column line moves width from one column to its neighbour, so the table keeps its width. A new column takes the width of the one it was added next to, and the others give way proportionally;
   a table whose number of columns no longer matches its widths (after a paste) goes back to equal widths. New rows take the alignment of the cells above (or below), new columns that of the cells beside them,
   because a fresh cell’s paragraph has no alignment yet (`settleCells`). The header row is always the first row (the library’s own toggle works on the row the cursor is in).
-- **The right-click menu in the text is chosen by the interface.** Only the interface knows whether the click was on an image or in a table, so the editor handles `contextmenu` itself:
+- **A chat is written the way one chats.** A `chat` body (`editor/chat.ts`) is the other person’s name (`chatName`), then at least one `chatMessage`, each with its `side` (`them` or `me`).
+  There are always exactly two people, so messages carry no names, and renaming the other person is a single edit. The name and the messages are ordinary text blocks with inline content only:
+  formatting, search, citations and the word count work in them without special cases.
+  *Enter sends* (`chatEnter`): it goes from the name to the first message, and from the end of a message to the next one if that is empty; otherwise it adds a message below by the same speaker.
+  In the middle of a message it splits it. In an empty last message it means “done”: that message goes away and the cursor moves below the object. Tab switches the speaker, ⇧Enter breaks the line.
+  *Nobody’s words end up in the other’s mouth.* Backspace and Delete at the edge of a message (`deleteAtEdge`) remove an empty message or join two by the same speaker, and otherwise do nothing;
+  Enter over a selection that spans both speakers leaves the rest of the last message with its own speaker. The editor reaches the edge of a block through several keys (⌥⌫, ⌘⌫, ⌃D…),
+  so the two commands they all end in (`joinBackward`, `deleteCurrentNode`) are overridden, not the keys.
+  *A message is a whole row.* The bubble is drawn inside a block as wide as the chat, with no gaps between the rows: a click beside a bubble puts the cursor in that message.
+  With the bubbles themselves as the blocks, the browser puts it in the next one.
+  *Pasting* (`fitPasted`, `pasteMessages`): a copy of several messages arrives still wrapped in its `figure` and `chat`, which is how it is recognized (`isPartOfFigure`).
+  Pasted into the text it becomes a chat of its own; pasted into a message, the messages go after it, each with its speaker. Any other text pasted into a message becomes lines of that one message.
+- **The right-click menu in the text is chosen by the interface.** Only the interface knows whether the click was on an image, in a table or in a chat, so the editor handles `contextmenu` itself:
   a right-click on an image selects it, one outside the selection moves the cursor there, and then `contextMenu` asks the main process to pop up a native menu with exactly those items
-  (cut, copy and paste always; “Save Image As…”; the table operations, greyed where they can’t apply, none of them in a read-only entry). Its items come back as ordinary commands.
+  (cut, copy and paste always; “Save Image As…”; the operations of the table or chat, greyed where they can’t apply, none of them in a read-only entry). Its items come back as ordinary commands.
   In test mode the main process records the menu instead of showing it (`hooks.menus`), and tests send the commands.
 
 ## 7. Interface language
@@ -469,7 +484,7 @@ src/main/
   index.ts       entry point: offline hardening, single instance, lifecycle
 src/preload/     the narrow bridge to the interface
 src/renderer/    the interface; src/editor/ holds the editor: the document model (extensions.ts),
-                 objects (figure.ts, image.ts, table.ts, images.ts), citations, find, the format painter
+                 objects (figure.ts, image.ts, table.ts, chat.ts, images.ts), citations, find, the format painter
 tests/unit/      storage, model, search and more (vitest; includes interoperability tests with the
                  Python decryption tool)
 tests/renderer/  interface-logic tests against a “fake main process”: timing of switching, syncing and
@@ -502,9 +517,10 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   finding the passage again (duplicates, edited text), the trail back, and following a citation while replies are held back or the user goes elsewhere.
   `figures.test.ts` covers objects: where an insertion goes and where the cursor ends up, one undo step, inserting while the image is still on its way (typing meanwhile, switching entries or going away and back, the image arriving while a switch waits for its content, discarding all changes, the entry becoming read-only, the main process refusing it),
   the dialog with a file that isn’t an image, alignment, the table operations with their widths and the alignment of new cells, plain text and word counts, blank drafts and read-only entries.
+  `chat.test.ts` covers chats: Enter, Tab, Backspace and Delete at every kind of place, the menu operations, what each kind of paste turns into, plain text and word counts, blank drafts and read-only entries.
   `stats.test.ts` covers the word count: the details, the status bar and the main process agree for any selection, looking at statistics syncs nothing and changes nothing, and the sums behind the charts are right.
   `save-race.test.ts` holds back (or fails) the “write the .jp file” step
-  to test what happens when other operations arrive while a save is still being written (there’s also a unit test of the same name that tests the session layer). `fuzz.test.ts` is a randomized interleaving test: it mixes typing, formatting, the format painter, citations (copy, paste, restyle, follow, back), objects (images that arrive asynchronously, tables and their operations, alignment, captions), title changes, switching, creating, deleting,
+  to test what happens when other operations arrive while a save is still being written (there’s also a unit test of the same name that tests the session layer). `fuzz.test.ts` is a randomized interleaving test: it mixes typing, formatting, the format painter, citations (copy, paste, restyle, follow, back), objects (images that arrive asynchronously, tables and chats and their operations, alignment, captions), title changes, switching, creating, deleting,
   undo and saving in random order and at random intervals (with varying wire latency and write times), checks invariants that should always hold, such as “the content of each entry in the main process is exactly how it last looked on screen”,
   and finally saves and reads everything back from disk to compare (including that every image the texts use is in the file). Three rhythms: `any` (typing may happen at any moment), `human` (at the pace of human hands),
   and `chaos` (adding rejected syncs, failed saves, discards, permanent deletion, emptying the Trash, restoring versions, and find and replace).
@@ -526,6 +542,8 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   `figures.e2e.ts` goes through images and tables in the real app: the dialog, pasting a screenshot, dropping a file, a HEIC photo, clicking, the caption, alignment, dragging a corner and a column line,
   the arrow keys, Enter and Backspace around objects, typing a caption and table cells with an input method, Tab in a table, the table and right-click menus, copy and paste, saving and reopening with identical image bytes,
   no plaintext on disk, `kill -9` with an unsaved image, the history preview, a read-only entry, and a narrow window at 300 %.
+  `chat.e2e.ts` does the same for chats: laying out the messages before inserting, writing one with Enter and Tab, which side the bubbles are on, a click beside a bubble, an input method, both menus,
+  the clipboard, saving and reopening, `kill -9`, the history preview, a read-only entry, and a narrow window at 300 %.
   `stats.e2e.ts` goes through the word count: the details from the status bar (with a selection, which survives the dialog), closing it with a click outside, the totals in the entry list and how they follow filters and search,
   sorting by word count, the differences in the version history, and the page for the whole file with both ways of looking at a year.
   `guards.e2e.ts` specifically verifies that “what mustn’t happen really doesn’t”: the page behind a dialog can’t be reached, a click outside a dialog doesn’t lose what was typed in it, read-only entries can’t be changed, undo doesn’t leak elsewhere, keys during IME candidate selection aren’t stolen, sync failures are never reported as saved, the page can’t be used until a discard has finished, and so on.
@@ -551,6 +569,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   selecting, aligning, the caption, the keys and dragging (section 6); the body decides what it looks like, whether its automatic width is its own or the text column’s (CSS on its class),
   how it is inserted (a `controller` method that builds a `figure` and calls `insertFigures`), and, if it holds text, how that text reads as plain text
   (`figureText` in `figure.ts`, `BLOCK_LEAF_TYPES` in `src/shared/text.ts` for a body without text, and `doc_to_text` in `tools/decrypt.py`). Add its parse rule only for the app’s own clipboard HTML.
+  `chat.ts` is a worked example of a body that holds text and has its own keys and paste rules; a body with operations also adds them to the toolbar, the right-click menu (`ContextMenuSpec`) and `Command` in `src/shared/api.ts`.
   A body that needs binary data stores it as an asset (`Vault.addImage` is the model: content-addressed, saved only while used); a new kind of asset needs its MIME type accepted in `assets.ts` and `codec.ts`.
 - **File-level settings**: the index reserves `settings`.
 - **New IPC calls**: add a line to `InvokeApi` in `src/shared/api.ts`, then implement it in `src/main/app/ipc.ts`; the types force both sides to agree.

@@ -16,7 +16,7 @@ import { isAssetId } from '../../../shared/assets';
 import { t } from '../../../shared/i18n';
 import { hasContent } from '../../../shared/text';
 import type { DocJson } from '../../../shared/types';
-import { addResizeHandles, figureOf, onFigureControl } from './figure';
+import { addResizeHandles, figurePosOf, onFigureControl } from './figure';
 import { acquireImage, carryImage, claimImage } from './images';
 
 /** 粘贴、拖进正文的图片文件交给谁（由 EditorController 提供）。at：放在哪儿（拖进来的放在松开鼠标的地方），省略就是光标处。 */
@@ -54,10 +54,7 @@ class ImageView implements NodeView {
     this.label = document.createElement('span');
     this.label.className = 'jp-image-missing';
     this.dom.append(this.img, this.label);
-    this.stopResize = addResizeHandles(view, this.dom, () => {
-      const pos = getPos();
-      return pos === undefined ? null : (figureOf(view.state.doc.resolve(pos))?.pos ?? null);
-    });
+    this.stopResize = addResizeHandles(view, this.dom, figurePosOf(view, getPos));
     this.size();
     this.relabel();
     live.add(this);

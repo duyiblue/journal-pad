@@ -1,6 +1,6 @@
 # Known limitations and things not yet verified
 
-Updated 2026-12-21.
+Updated 2026-12-22.
 
 The 16 issues recorded here from the 2026-12-08 code review (“editor ↔ main-process syncing, switching entries, the close flow”) **have all been fixed**.
 Two more independent reviews followed (2026-12-09, archived locally in `.review-repros/round3` and `round4`, not in the repository), and the issues they found were fixed as well; each one is guarded by automated tests.
@@ -126,9 +126,9 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
     Text copied into another program carries only font names, so there it is drawn in a built-in font only if that font happens to be installed on the computer.
     The fonts add about 30 MB to the app.
 
-17. **Images and tables stand on their own.** They always take a line of their own at the top level of the text: no text flows around them, and none can go inside a list
-    or a table cell (inserting one inside a list splits the list there). Table cells hold text only. There is no cropping, rotating, borders, shading or caption numbering.
-18. **Copying images elsewhere.** Copying an image or a table to another application gives its caption (and a table’s text, a tab between cells), not the picture: “Save Image As…” is the way out.
+17. **Images, tables and chats stand on their own.** They always take a line of their own at the top level of the text: no text flows around them, and none can go inside a list,
+    a table cell or a message (inserting one inside a list splits the list there). Table cells and messages hold text only. There is no cropping, rotating, borders, shading or caption numbering.
+18. **Copying images elsewhere.** Copying an object to another application gives its caption (and a table’s text, a tab between cells, or a chat’s messages, a line each), not the picture: “Save Image As…” is the way out.
     An image copied in one window and pasted in another, or after its file was closed or the app restarted, is left out and its caption becomes a line of text.
     Images inside HTML from other applications (a web page, Word) are left out as well, since the app fetches nothing; image files pasted or dropped on their own are inserted.
 19. **How big a file can get.** A file can hold at most 1.75 GiB of images, 50 MiB each, because the whole file is read and decrypted in one piece; from 1 GB the status bar says so.
@@ -138,6 +138,9 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
 20. **HEIC photos are converted, other images kept byte for byte.** A HEIC photo (iPhone) is turned into a JPEG at full size with its orientation applied, and only on macOS;
     its capture date, location and other metadata don’t survive. Every other image is stored exactly as it came, metadata included, so it travels with the photo when it is saved out.
 21. **An image recovered after a crash comes from its own file next to the journal.** If that file is gone (deleted by hand), the recovered entry shows “Image missing” in its place.
+22. **A chat is two people and their words.** No group chats, pictures, voice messages, avatars or times. Messages copied from a chat application are pasted as ordinary text,
+    all into the message the cursor is in; they aren’t sorted into bubbles. Deleting a selection that runs from one person’s message into the other’s
+    leaves what remains of the last message in the first one’s bubble, as deleting across two paragraphs does.
 
 ## 3. Not yet verified
 
@@ -145,6 +148,8 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
   Dragging files in from Finder and pasting are tested with synthetic events in the page; moving an object by dragging it (the editor’s own drag and drop) isn’t automated.
   The native right-click menu is recorded instead of shown in test mode, so the menu itself has only been seen in the packaged app.
   Pasting tables is tested with plain HTML tables, not with what Word, Excel or Numbers actually put on the clipboard.
+- **Chats** were typed with keystrokes and input-method composition sent through the debugging interface, not with a real Chinese input method,
+  and pasted into with plain text and the app’s own copies, not with what a chat application actually puts on the clipboard.
 
 - **System shortcuts pressed on a real keyboard with the app in front** (⌘S, ⌘Z, ⌘W, ⌘Q…) have never been driven directly by automation.
   They’re verified by sending keystrokes through the debugging interface in end-to-end tests, triggering native menu items in the background, and hands-on walkthroughs of the packaged app.
@@ -162,7 +167,7 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
   The built-in fonts have likewise been looked at only on a Mac with a high-resolution display: how they render on a low-resolution Windows screen,
   and Tinos / Arimo taking the place of Times New Roman / Arial on a computer without those two, haven’t been seen
   (the tests accept either the computer’s copy or the stand-in, and this Mac has the computer’s copy).
-- The project’s own randomized interleaving test (`tests/renderer/fuzz.test.ts`) covers: typing, changing formatting, the format painter, citations (copy, paste, restyle, follow, back), title changes, switching, creating, deleting, restoring, changing the entry date,
+- The project’s own randomized interleaving test (`tests/renderer/fuzz.test.ts`) covers: typing, changing formatting, the format painter, citations (copy, paste, restyle, follow, back), objects (images, tables, chats), title changes, switching, creating, deleting, restoring, changing the entry date,
   undo / redo, saving (with fast and slow writes), and, in the chaos rhythm, rejected syncs, failed saves, discards, permanent deletion, emptying the Trash, restoring versions, and find and replace.
   Adding / deleting / renaming categories and tags, Save As, changing the password and closing the file aren’t included (each has dedicated tests).
   The extended versions written during the reviews add those too, plus reloading the interface, recovering from the journal after a crash, doing other things while a native confirmation is open, and failed writes;

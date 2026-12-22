@@ -12,8 +12,10 @@ import {
   Italic,
   List,
   ListOrdered,
+  MessagesSquare,
   Minus,
   Paintbrush,
+  Plus,
   Quote,
   Redo2,
   RemoveFormatting,
@@ -21,10 +23,13 @@ import {
   Table2,
   Underline,
   Undo2,
+  X,
 } from 'lucide-react';
-import { Fragment, useMemo, useState, useSyncExternalStore } from 'react';
-import { CITE_SHOWS, type CiteStyle, type TableOp } from '../../../shared/types';
+import { Fragment, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { flushSync } from 'react-dom';
+import { CITE_SHOWS, type ChatOp, type ChatSide, type CiteStyle, type TableOp } from '../../../shared/types';
 import { citeName, copyCitation, inNativeField, insertImage, pasteCitation, setCiteStyle } from '../actions';
+import { NEW_CHAT, otherSide } from '../editor/chat';
 import { brief, citeLabel } from '../editor/citation';
 import { controller, type Align, type EditorSnapshot } from '../editor/controller';
 import {
@@ -489,6 +494,114 @@ function TableMenu({ snap }: { snap: EditorSnapshot }): React.JSX.Element {
   );
 }
 
+/** 聊天记录菜单上的操作，null 是分隔线。 */
+const CHAT_OPS: (ChatOp | null)[] = ['themAbove', 'meAbove', 'themBelow', 'meBelow', null, 'switchSide', 'deleteMessage', null, 'deleteChat'];
+
+/**
+ * 聊天记录按钮。光标在聊天记录里时，菜单里是消息的操作（插入、换人说、删除）；
+ * 不在里面时，是一小段预览：先排好有几条消息、各是谁说的，再插入。
+ */
+function ChatMenu({ snap }: { snap: EditorSnapshot }): React.JSX.Element {
+  const t = useT();
+  const c = t.chat;
+  const [sides, setSides] = useState(NEW_CHAT);
+  const rows = useRef<HTMLDivElement>(null);
+  const chat = snap.editable ? snap.chat : null;
+  const usable = (op: ChatOp): boolean =>
+    !chat || (op === 'deleteMessage' ? chat.deletable : op === 'themAbove' || op === 'meAbove' || op === 'switchSide' ? chat.message : true);
+  const add = (side: ChatSide): void => {
+    flushSync(() => setSides([...sides, side]));
+    if (rows.current) rows.current.scrollTop = rows.current.scrollHeight; // 排了很多条时，滚到刚加的这条
+  };
+
+  return (
+    <Popover
+      className="tb-chat"
+      onOpen={() => setSides(NEW_CHAT)}
+      button={({ toggle }) => (
+        <button
+          className={`tb-btn ${chat ? 'on' : ''}`}
+          title={t.toolbar.chat}
+          disabled={!snap.editable}
+          onMouseDown={keepFocus}
+          onClick={toggle}
+          data-testid="tb-chat"
+          aria-pressed={chat !== null}
+        >
+          <MessagesSquare size={16} />
+        </button>
+      )}
+    >
+      {(close) =>
+        chat ? (
+          <div className="menu chat-menu" data-testid="chat-menu">
+            {CHAT_OPS.map((op, i) =>
+              op === null ? (
+                <div key={i} className="menu-sep" />
+              ) : (
+                <button
+                  key={op}
+                  className="menu-item"
+                  disabled={!usable(op)}
+                  onMouseDown={keepFocus}
+                  onClick={() => {
+                    controller.chatCommand(op);
+                    close();
+                  }}
+                  data-testid={`chat-${op}`}
+                >
+                  {c.ops[op]}
+                  {op === 'switchSide' && <span className="menu-hint">Tab</span>}
+                </button>
+              ),
+            )}
+          </div>
+        ) : (
+          <div className="menu chat-picker" data-testid="chat-picker" onMouseDown={keepFocus}>
+            <div className="chat-rows" ref={rows}>
+              {sides.map((side, i) => (
+                <div key={i} className="chat-row" data-side={side} data-testid={`chat-row-${i}`}>
+                  <button className="chat-bubble" onClick={() => setSides(sides.with(i, otherSide(side)))}>
+                    {c[side]}
+                  </button>
+                  <button
+                    className="icon-btn subtle"
+                    title={c.remove}
+                    disabled={sides.length === 1}
+                    onClick={() => setSides(sides.filter((_, j) => j !== i))}
+                    data-testid={`chat-remove-${i}`}
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+              ))}
+            </div>
+            <div className="chat-add">
+              {(['them', 'me'] as const).map((side) => (
+                <button key={side} className="btn small" onClick={() => add(side)} data-testid={`chat-add-${side}`}>
+                  <Plus size={13} />
+                  {c[side]}
+                </button>
+              ))}
+            </div>
+            <p className="menu-note">{c.pickHint}</p>
+            <button
+              className="btn primary small"
+              onClick={() => {
+                controller.insertChat(sides);
+                close();
+              }}
+              data-testid="chat-insert"
+            >
+              {c.insert(sides.length)}
+            </button>
+          </div>
+        )
+      }
+    </Popover>
+  );
+}
+
 const ALIGNS: { value: Align; title: 'alignLeft' | 'alignCenter' | 'alignRight' | 'justify'; icon: React.ReactNode }[] = [
   { value: 'left', title: 'alignLeft', icon: <AlignLeft size={16} /> },
   { value: 'center', title: 'alignCenter', icon: <AlignCenter size={16} /> },
@@ -505,8 +618,9 @@ export function Toolbar(): React.JSX.Element {
   const mod = mac ? '⌘' : 'Ctrl+';
   const off = !snap.editable;
   const inList = snap.bulletList || snap.orderedList;
-  // 对齐按钮管的是物体（选中了它，或者光标在它的题注里）：“两端对齐”对物体没有意义。
-  const onFigure = snap.figure !== null && (snap.figure.selected || snap.figure.caption);
+  // 列表放不进物体。对齐按钮管的是物体时（表格的格子里不是，见 figure.ts 的 alignedFigure），“两端对齐”没有意义。
+  const inFigure = snap.figure !== null;
+  const onFigure = inFigure && snap.table === null;
 
   return (
     <div className="toolbar" data-testid="toolbar">
@@ -549,10 +663,10 @@ export function Toolbar(): React.JSX.Element {
         <Strikethrough size={16} />
       </TbButton>
       <span className="tb-sep" />
-      <TbButton title={m.bulletList} active={snap.bulletList} disabled={off} onClick={() => controller.toggle('bulletList')} testId="tb-bullet">
+      <TbButton title={m.bulletList} active={snap.bulletList} disabled={off || inFigure} onClick={() => controller.toggle('bulletList')} testId="tb-bullet">
         <List size={16} />
       </TbButton>
-      <TbButton title={m.orderedList} active={snap.orderedList} disabled={off} onClick={() => controller.toggle('orderedList')} testId="tb-ordered">
+      <TbButton title={m.orderedList} active={snap.orderedList} disabled={off || inFigure} onClick={() => controller.toggle('orderedList')} testId="tb-ordered">
         <ListOrdered size={16} />
       </TbButton>
       <TbButton title={tip(t.toolbar.outdent, '⇧Tab')} disabled={off || !inList} onClick={() => controller.indent(-1)} testId="tb-outdent">
@@ -583,6 +697,7 @@ export function Toolbar(): React.JSX.Element {
         <ImagePlus size={16} />
       </TbButton>
       <TableMenu snap={snap} />
+      <ChatMenu snap={snap} />
       <CiteMenu snap={snap} mac={mac} />
     </div>
   );

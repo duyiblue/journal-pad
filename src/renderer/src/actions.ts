@@ -6,9 +6,10 @@ import { JournalPadError } from '../../shared/errors';
 import { getLang, setLang, t, type Lang, type Messages } from '../../shared/i18n';
 import type { SearchOptions } from '../../shared/search';
 import { formatStampDate, stampDay, stampMonth, stampYear, toLocalStamp } from '../../shared/time';
-import type { ArticlePatch, CiteStyle, DocJson, OpenResult, Prefs, SaveResult, SessionState, TableOp } from '../../shared/types';
+import type { ArticlePatch, ChatOp, CiteStyle, DocJson, OpenResult, Prefs, SaveResult, SessionState, TableOp } from '../../shared/types';
 import { api, bridge, errorCode, errorMessage, reportError } from './api';
 import { matchesFilter, sortArticles, type Nav, type TimeSel } from './derive';
+import { NEW_CHAT } from './editor/chat';
 import { refreshCitations, type CiteSource } from './editor/citation';
 import { controller, type ToggleCommand } from './editor/controller';
 import { measureImage } from './editor/images';
@@ -1373,6 +1374,9 @@ export async function runCommand(cmd: Command): Promise<void> {
     case 'insertTable':
       if (s.currentId) controller.insertTable(3, 3);
       break;
+    case 'insertChat':
+      if (s.currentId) controller.insertChat(NEW_CHAT);
+      break;
     case 'saveImage':
       if (s.currentId) await saveSelectedImage();
       break;
@@ -1386,7 +1390,8 @@ export async function runCommand(cmd: Command): Promise<void> {
       zoomBy(0);
       break;
     default:
-      // 表格的那些操作（工具栏的表格菜单、右键菜单）
+      // 右键菜单里表格、聊天记录的那些操作
       if (cmd.startsWith('table:') && s.currentId) controller.tableCommand(cmd.slice('table:'.length) as TableOp);
+      if (cmd.startsWith('chat:') && s.currentId) controller.chatCommand(cmd.slice('chat:'.length) as ChatOp);
   }
 }

@@ -26,9 +26,10 @@ import {
   type Align,
   type TextDetail,
 } from '../../../shared/text';
-import type { ArticleMeta, Change, CiteShow, CiteStyle, DocJson, TableOp } from '../../../shared/types';
+import type { ArticleMeta, Change, ChatOp, ChatSide, CiteShow, CiteStyle, DocJson, TableOp } from '../../../shared/types';
 import { t } from '../../../shared/i18n';
 import { api, errorCode, errorMessage, reportError } from '../api';
+import { chatFigure, chatState, chatTransaction, type ChatState } from './chat';
 import {
   citationsAt,
   dropCarried,
@@ -45,6 +46,7 @@ import {
 } from './citation';
 import { createExtensions, normalizePt, sanitizeFontFamily, setFont } from './extensions';
 import {
+  alignedFigure,
   dispatchStep,
   figureAt,
   inCaption,
@@ -101,12 +103,13 @@ export interface EditorSnapshot {
   /** “复制为引用”记下的那一处（引的是哪篇文章、其中哪段话）；还没有复制过是 null。 */
   heldCite: CiteSource | null;
   /**
-   * 选区所在（或者选中的）物体：主体是哪一种（image、table），怎么对齐，是不是整个选中了，光标是不是在它的题注里。
+   * 选区所在（或者选中的）物体：主体是哪一种（image、table、chat），怎么对齐，是不是整个选中了，光标是不是在它的题注里。
    * 不在物体里是 null。
    */
   figure: { kind: string; align: FigureAlign; selected: boolean; caption: boolean } | null;
-  /** 光标在表格里：表格菜单上哪几项能用。不在表格里是 null。 */
+  /** 光标在表格里、聊天记录里：那种菜单上哪几项能用。不在里面是 null。 */
   table: TableState | null;
+  chat: ChatState | null;
   findQuery: string;
   findCount: number;
   findActive: number;
@@ -118,12 +121,12 @@ const STASH_LIMIT = 120;
 
 /**
  * 选区里的段落是什么对齐方式（工具栏上亮哪个按钮）；各段不一样时为 null。
- * 选中了物体、或者光标在题注里：是这个物体的对齐方式。选区整个盖住的物体也算在内（和 setTextAlign 改的范围一样）。
+ * 按钮管的是物体时（见 alignedFigure），是这个物体的对齐方式。选区整个盖住的物体也算在内（和 setTextAlign 改的范围一样）。
  */
 function selectionAlign(state: EditorState): Align | null {
   const sel = state.selection;
-  const fig = figureAt(sel);
-  if (fig && (sel instanceof NodeSelection || inCaption(sel))) return isFigureAlign(fig.node.attrs.align) ? fig.node.attrs.align : 'center';
+  const fig = alignedFigure(sel);
+  if (fig) return isFigureAlign(fig.node.attrs.align) ? fig.node.attrs.align : 'center';
   const seen = new Set<Align>();
   for (const { $from, $to } of sel.ranges) {
     state.doc.nodesBetween($from.pos, $to.pos, (node, pos) => {
@@ -520,6 +523,7 @@ export class EditorController {
       heldCite: this.heldCite,
       figure,
       table: tableState(state),
+      chat: chatState(state),
       findQuery: find.query,
       findCount: find.matches.length,
       findActive: find.active,
@@ -1170,7 +1174,7 @@ export class EditorController {
     view.dispatch(closeHistory(view.state.tr));
   }
 
-  // ---- 物体：图片、表格（规则见 figure.ts） ---------------------------------
+  // ---- 物体：图片、表格、聊天记录（规则见 figure.ts） -----------------------
 
   /** 由应用层注入：粘贴、拖进正文的图片文件交给谁；正文里点了右键之后弹出什么菜单。 */
   connectFigures(onFiles: (files: File[], at?: number) => void, onContextMenu: (spec: ContextMenuSpec) => void): void {
@@ -1221,24 +1225,40 @@ export class EditorController {
     if (pendingAt(view.state, token) !== null) view.dispatch(unmarkPending(view.state.tr, token));
   }
 
-  /** 在光标处放一个 rows 行、cols 列的空表格（独立成一步撤销），光标放进第一格。 */
+  /** 在光标处放一个 rows 行、cols 列的空表格，光标放进第一格。 */
   insertTable(rows: number, cols: number): void {
+    this.insertBody(tableFigure(this.editor.schema, rows, cols));
+  }
+
+  /** 在光标处放一段空的聊天记录（sides：一句一句各是谁说的），光标放进对方的名字。 */
+  insertChat(sides: readonly ChatSide[]): void {
+    this.insertBody(chatFigure(this.editor.schema, sides));
+  }
+
+  /** 在光标处放一个里面要写字的物体（独立成一步撤销），光标放进它里面第一个写字的地方。 */
+  private insertBody(figure: PMNode): void {
     if (!this.canEdit) return;
-    const view = this.editor.view;
-    const { tr, at } = insertFigures(view.state, [tableFigure(this.editor.schema, rows, cols)]);
+    const { tr, at } = insertFigures(this.editor.state, [figure]);
     const first = Selection.findFrom(tr.doc.resolve(at + 1), 1, true);
     if (first) tr.setSelection(first);
-    dispatchStep(view, tr);
+    dispatchStep(this.editor.view, tr);
     this.editor.commands.focus();
   }
 
   /** 对光标所在的表格做一种操作（独立成一步撤销）。返回做了没有。 */
   tableCommand(op: TableOp): boolean {
-    if (!this.canEdit) return false;
-    const view = this.editor.view;
-    const tr = tableTransaction(view.state, op);
+    return this.bodyCommand((state) => tableTransaction(state, op));
+  }
+
+  /** 对光标所在的聊天记录做一种操作（独立成一步撤销）。返回做了没有。 */
+  chatCommand(op: ChatOp): boolean {
+    return this.bodyCommand((state) => chatTransaction(state, op));
+  }
+
+  private bodyCommand(step: (state: EditorState) => Transaction | null): boolean {
+    const tr = this.canEdit ? step(this.editor.state) : null;
     if (!tr) return false;
-    dispatchStep(view, tr);
+    dispatchStep(this.editor.view, tr);
     this.editor.commands.focus();
     return true;
   }
@@ -1252,7 +1272,7 @@ export class EditorController {
 
   /**
    * 正文里点了右键。点在图片上：先选中它（菜单里的“图片另存为…”说的就是它）；点在选区外面：光标先挪过去
-   * （表格的那些操作说的是光标所在的格子）。然后弹出右键菜单，只读的文章里改东西的那几项是灰的。
+   * （表格、聊天记录的那些操作说的是光标所在的那一格、那一句）。然后弹出右键菜单，只读的文章里改东西的那几项是灰的。
    */
   private contextMenu(view: EditorView, event: MouseEvent): boolean {
     if (this.currentId === null) return false;
@@ -1274,6 +1294,7 @@ export class EditorController {
       paste: this.canEdit,
       image: this.selectedImage() !== null,
       table: this.canEdit ? tableState(view.state) : null,
+      chat: this.canEdit ? chatState(view.state) : null,
     });
     return true;
   }

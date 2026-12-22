@@ -10,7 +10,7 @@
 
 import { Extension, Node } from '@tiptap/core';
 import type { Node as PMNode, Schema } from '@tiptap/pm/model';
-import { NodeSelection, Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state';
+import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state';
 import {
   addColumnAfter,
   addColumnBefore,
@@ -32,7 +32,7 @@ import type { EditorView, NodeView, ViewMutationRecord } from '@tiptap/pm/view';
 import { t } from '../../../shared/i18n';
 import { DEFAULT_ALIGN, isAlign, type Align } from '../../../shared/text';
 import type { TableOp } from '../../../shared/types';
-import { addResizeHandles, dispatchStep, figureAt, figureOf, onFigureControl } from './figure';
+import { addGrip, addResizeHandles, deleteFigure, dispatchStep, figurePosOf, onFigureControl } from './figure';
 
 /** 拖列宽时，一列最窄多少像素（屏幕上）。 */
 const MIN_COLUMN_PX = 24;
@@ -125,11 +125,7 @@ const COMMANDS = {
 /** 对光标所在的表格做一种操作：返回要执行的那一步；做不了（不在表格里、删到只剩零行……）是 null。 */
 export function tableTransaction(state: EditorState, op: TableOp): Transaction | null {
   if (!isInTable(state)) return null;
-  if (op === 'deleteTable') {
-    // 表格连同它所在的物体（题注）一起删掉
-    const fig = figureAt(state.selection);
-    return fig ? state.tr.setSelection(NodeSelection.create(state.doc, fig.pos)).deleteSelection().scrollIntoView() : null;
-  }
+  if (op === 'deleteTable') return deleteFigure(state);
   const status = tableState(state)!;
   if ((op === 'deleteRow' && !status.deleteRow) || (op === 'deleteColumn' && !status.deleteColumn)) return null;
   const before = selectedRect(state);
@@ -219,36 +215,18 @@ class TableView implements NodeView {
   ) {
     this.dom = document.createElement('div');
     this.dom.className = 'jp-table';
-    const grip = document.createElement('span');
-    grip.className = 'jp-grip';
-    grip.contentEditable = 'false';
-    grip.addEventListener('mouseenter', () => (grip.title = t().figure.selectTable));
-    grip.addEventListener('mousedown', (e) => this.selectFigure(e));
     this.table = document.createElement('table');
     this.colgroup = document.createElement('colgroup');
     this.contentDOM = document.createElement('tbody');
     this.table.append(this.colgroup, this.contentDOM);
-    this.dom.append(grip, this.table);
-    this.stopResize = addResizeHandles(view, this.dom, () => this.figurePos());
+    this.dom.append(this.table);
+    const figurePos = figurePosOf(view, getPos);
+    addGrip(view, this.dom, figurePos, () => t().figure.selectTable);
+    this.stopResize = addResizeHandles(view, this.dom, figurePos);
     this.dom.addEventListener('mousemove', (e) => this.dragging === null && this.setHover(this.boundaryAt(e)));
     this.dom.addEventListener('mouseleave', () => this.dragging === null && this.setHover(null));
     this.dom.addEventListener('mousedown', (e) => this.startColumnDrag(e));
     this.renderColumns(columnFractions(node.attrs.widths, TableMap.get(node).width));
-  }
-
-  private figurePos(): number | null {
-    const pos = this.getPos();
-    return pos === undefined ? null : (figureOf(this.view.state.doc.resolve(pos))?.pos ?? null);
-  }
-
-  /** 左上角的小方块：点它选中整个表格（连同题注），就可以删除、复制、拖走、改对齐。 */
-  private selectFigure(event: MouseEvent): void {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    const pos = this.figurePos();
-    if (pos === null) return;
-    this.view.focus();
-    this.view.dispatch(this.view.state.tr.setSelection(NodeSelection.create(this.view.state.doc, pos)));
   }
 
   private renderColumns(fractions: readonly number[]): void {

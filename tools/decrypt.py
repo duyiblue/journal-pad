@@ -165,7 +165,10 @@ def doc_to_text(node: dict, articles: dict = None, images: dict = None) -> str:
         return "".join(inline(c) for c in n.get("content") or [])
 
     def figure(n):
-        """一个物体（图片或表格，下面可以有一行题注）：图片写成一行说明，表格一行一行写出来，格子之间用 | 隔开。"""
+        """
+        一个物体（图片、表格或聊天记录，下面可以有一行题注）：图片写成一行说明；表格一行一行写出来，格子之间用 | 隔开；
+        聊天记录一条消息一行，前面写着是谁说的，最后一行写明是和谁聊的。
+        """
         parts = (n.get("content") or []) + [{}, {}]
         body, caption = parts[0], parts[1]
         title = line(caption).replace("\n", " ")
@@ -179,6 +182,13 @@ def doc_to_text(node: dict, articles: dict = None, images: dict = None) -> str:
                 lines.append(" | ".join(cells))
             if title:
                 lines.append(f"〔表格：{title}〕")
+        elif body.get("type") == "chat":
+            name, *messages = body.get("content") or [{}]
+            who = line(name).replace("\n", " ")
+            for m in messages:
+                speaker = "我" if (m.get("attrs") or {}).get("side") == "me" else who or "对方"
+                lines.append(f"{speaker}：" + line(m).replace("\n", " "))
+            lines.append((f"〔和{who}的聊天记录" if who else "〔聊天记录") + (f"：{title}〕" if title else "〕"))
 
     def walk(n):
         if n["type"] == "figure":

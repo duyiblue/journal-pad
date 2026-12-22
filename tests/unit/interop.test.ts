@@ -133,7 +133,7 @@ describe.skipIf(!python)('与独立的 Python 解密实现互通', () => {
     expect(body).toContain('想起〔引用：《周末去了海边》，2026-12-05：“浪很大”〕，还有〔引用：《周末去了海边》，2026-12-05〕和〔引用：已不存在的文章〕');
   });
 
-  it('图片和表格：Python 读到的正文一模一样，导出的图片一字节不差；纯文本里图片写成一行说明，表格一行一行写出来', async () => {
+  it('图片、表格和聊天记录：Python 读到的正文一模一样，导出的图片一字节不差；纯文本里图片写成一行说明，表格一行一行写出来，聊天记录写明每条是谁说的', async () => {
     const password = 'figures';
     const file = t.file('figures.jp');
     const s = await FileSession.create(file, password, t.env);
@@ -143,6 +143,16 @@ describe.skipIf(!python)('与独立的 Python 解密实现互通', () => {
     const img = s.vault.addImage(bytes).id;
     const p = (text: string): DocJson => ({ type: 'paragraph', attrs: { textAlign: DEFAULT_ALIGN }, content: [{ type: 'text', text }] });
     const td = (type: string, text: string, colspan = 1): DocJson => ({ type, attrs: { colspan, rowspan: 1 }, content: [p(text)] });
+    /** 一段聊天记录：对方的名字（可以空着），两条消息，题注（可以没有）。 */
+    const chat = (name: string, caption: string): DocJson => {
+      const words = (text: string): Partial<DocJson> => (text ? { content: [{ type: 'text', text }] } : {});
+      const lines: DocJson[] = [
+        { type: 'chatName', ...words(name) },
+        { type: 'chatMessage', attrs: { side: 'them' }, ...words('到了吗') },
+        { type: 'chatMessage', attrs: { side: 'me' }, content: [{ type: 'text', text: '还有两站' }, { type: 'hardBreak' }, { type: 'text', text: '你先点菜' }] },
+      ];
+      return { type: 'figure', attrs: { align: 'center', width: null }, content: [{ type: 'chat', content: lines }, { type: 'caption', ...words(caption) }] };
+    };
     const figures: DocJson = {
       type: 'doc',
       content: [
@@ -168,6 +178,8 @@ describe.skipIf(!python)('与独立的 Python 解密实现互通', () => {
             { type: 'caption' },
           ],
         },
+        chat('小林', '约饭'),
+        chat('', ''),
       ],
     };
     const id = s.vault.createArticle({ categoryId: diary, title: '有图有表', doc: figures }, t.clock.now).id;
@@ -190,6 +202,7 @@ describe.skipIf(!python)('与独立的 Python 解密实现互通', () => {
     execFileSync(python!, [TOOL, file, '--text', out], { env });
     const body = readFileSync(join(out, readdirSync(out)[0]!), 'utf8');
     expect(body).toContain(`前面\n〔图片 ${img}.png：傍晚的海边〕\n日期 | 去了哪儿\n周六 | 海边\n一整天都在下雨\n`);
+    expect(body).toContain('小林：到了吗\n我：还有两站 你先点菜\n〔和小林的聊天记录：约饭〕\n对方：到了吗\n我：还有两站 你先点菜\n〔聊天记录〕');
   });
 
   it('密码错误时 Python 实现同样打不开', async () => {

@@ -100,6 +100,7 @@ export const en: Messages = {
     insert: 'Insert',
     insertImage: 'Image…',
     insertTable: 'Table',
+    insertChat: 'Chat',
     article: 'Entry',
     newArticle: 'New Entry',
     citeBack: 'Back to Citation',
@@ -502,6 +503,7 @@ export const en: Messages = {
     justify: 'Justify',
     image: 'Insert Image',
     table: 'Table',
+    chat: 'Chat',
   },
 
   fonts: {
@@ -630,6 +632,26 @@ export const en: Messages = {
       deleteTable: 'Delete Table',
     },
     saveImage: 'Save Image As…',
+  },
+
+  chat: {
+    them: 'Them',
+    me: 'Me',
+    nameHint: 'Their name',
+    says: { them: 'They said…', me: 'I said…' },
+    select: 'Select the whole chat (with its caption)',
+    ops: {
+      themAbove: 'Insert Their Message Above',
+      meAbove: 'Insert My Message Above',
+      themBelow: 'Insert Their Message Below',
+      meBelow: 'Insert My Message Below',
+      switchSide: 'Switch Speaker',
+      deleteMessage: 'Delete Message',
+      deleteChat: 'Delete Chat',
+    },
+    pickHint: 'Click a bubble to switch its speaker. Later, press Enter after a message to add another.',
+    remove: 'Remove this message',
+    insert: (n) => (n === 1 ? 'Insert 1 Message' : `Insert ${n} Messages`),
   },
 
   status: {
@@ -887,12 +909,13 @@ export const en: Messages = {
         ],
       },
       {
-        heading: 'Images and Tables',
+        heading: 'Images, Tables and Chats',
         items: [
           'Click the image button in the toolbar (or choose Insert › Image…) to pick images, or paste a screenshot, or drag image files into the text. Images are stored in the file as they are (encrypted, like everything else); HEIC photos from an iPhone are converted to JPEG first.',
           `Insert a table with the table button in the toolbar, dragging to choose the number of rows and columns. [[Tab]] moves to the next cell, and [[Tab]] in the last cell adds a row. With the cursor in a table, the same button (or the right-click menu) inserts and deletes rows and columns, merges and splits cells, and turns the header row on and off. Drag the line between two columns to change their widths.`,
-          'Images and tables sit on a line of their own. Click an image (or the small square at the top left of a table) to select it; then you can delete, copy or drag it elsewhere, and align it with the left, center and right buttons. Drag a corner to resize it; double-click a corner handle to restore the automatic size.',
-          'When an image or a table is selected, “Add a caption” appears below it: click it and type. The caption travels with the image or table, and isn’t shown when it’s empty.',
+          'Insert a chat with the speech-bubble button in the toolbar: first lay out how many messages there are and who said each one, then fill in the other person’s name and the messages. [[Enter]] goes on to the next message, [[Tab]] switches the speaker, and [[⇧Enter]] starts a new line within a message; [[Enter]] in an empty last message takes you back to the text below. With the cursor in a chat, the same button (or the right-click menu) inserts and deletes messages.',
+          'Images, tables and chats sit on a line of their own. Click an image (or the small square at the top left of a table or chat) to select it; then you can delete, copy or drag it elsewhere, and align it with the left, center and right buttons. Drag a corner to resize it; double-click a corner handle to restore the automatic size.',
+          'When one of them is selected, “Add a caption” appears below it: click it and type. The caption travels with it, and isn’t shown when it’s empty.',
         ],
       },
       {

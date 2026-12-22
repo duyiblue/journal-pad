@@ -12,6 +12,7 @@ import type {
   BootState,
   Category,
   Change,
+  ChatOp,
   DayWords,
   DocJson,
   IpcResult,
@@ -117,6 +118,8 @@ export interface ContextMenuSpec {
   image: boolean;
   /** 点在表格里：表格的那些操作，以及哪几项能用（只读的文章里是 null）。 */
   table: { header: boolean; merge: boolean; split: boolean; deleteRow: boolean; deleteColumn: boolean } | null;
+  /** 点在聊天记录里：聊天记录的那些操作，以及能不能用（见 editor/chat.ts 的 ChatState；只读的文章里是 null）。 */
+  chat: { message: boolean; deletable: boolean } | null;
 }
 
 export interface ConfirmOptions {
@@ -163,8 +166,10 @@ export type Command =
   | 'citeBack'
   | 'insertImage'
   | 'insertTable'
+  | 'insertChat'
   | 'saveImage'
   | `table:${TableOp}`
+  | `chat:${ChatOp}`
   | 'zoomIn'
   | 'zoomOut'
   | 'zoomReset'

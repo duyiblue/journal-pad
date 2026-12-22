@@ -1,5 +1,5 @@
 /**
- * 随机交错测试：把打字、改格式、用格式刷、引用（复制、粘贴、点过去、返回）、图片和表格（放图片要等主进程存好，期间别的操作照常）、
+ * 随机交错测试：把打字、改格式、用格式刷、引用（复制、粘贴、点过去、返回）、图片、表格和聊天记录（放图片要等主进程存好，期间别的操作照常）、
  * 改标题、切换、新建、删除、还原、撤销、保存……按随机的顺序和间隔混在一起，
  * 线路延迟和写盘耗时（保存要多久才写完）也各不相同，然后检查“无论怎么交错都必须成立”的几条：
  *
@@ -45,7 +45,7 @@ import type { ConfirmOptions } from '../../src/shared/api';
 import { JournalPadError } from '../../src/shared/errors';
 import { docAssets } from '../../src/shared/assets';
 import { docToText } from '../../src/shared/text';
-import type { DocJson, TableOp } from '../../src/shared/types';
+import type { ChatOp, DocJson, TableOp } from '../../src/shared/types';
 import { bootRenderer, sleep, typeText } from './harness';
 
 function mulberry32(a: number): () => number {
@@ -65,6 +65,7 @@ const fakePng = (n: number): File =>
   new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...Buffer.from(`图${n}`.repeat(20))])], `图${n}.png`, { type: 'image/png' });
 
 const TABLE_OPS: TableOp[] = ['rowAbove', 'rowBelow', 'columnLeft', 'columnRight', 'deleteRow', 'deleteColumn', 'headerRow', 'deleteTable'];
+const CHAT_OPS: ChatOp[] = ['themAbove', 'meAbove', 'themBelow', 'meBelow', 'switchSide', 'deleteMessage', 'deleteChat'];
 
 async function run(seed: number, mode: Mode, steps: number): Promise<{ problems: string[]; trace: string[]; log: string[] }> {
   const rnd = mulberry32(seed);
@@ -374,8 +375,8 @@ async function run(seed: number, mode: Mode, steps: number): Promise<{ problems:
           }
         }
       } else if (r < 0.975) {
-        // 物体：放一张图片（要等主进程存好、量出大小，这期间别的操作照常进行）、放一个表格、对一个表格做一种操作、
-        // 改一个物体的对齐、在一个物体的题注里写字。
+        // 物体：放一张图片（要等主进程存好、量出大小，这期间别的操作照常进行）、放一个表格、放一段聊天记录、
+        // 对一个表格（一段聊天记录）做一种操作、改一个物体的对齐、在一个物体的题注里写字。
         if (cur && controller.editor.isEditable && mayType) {
           const view = controller.editor.view;
           const how = rnd();
@@ -384,9 +385,14 @@ async function run(seed: number, mode: Mode, steps: number): Promise<{ problems:
             if (node.type.name === 'figure') figures.push({ pos, node });
           });
           if (how < 0.3 || !figures.length) {
-            if (rnd() < 0.5) {
+            const kind = rnd();
+            if (kind < 0.4) {
               trace.push(`image -> ${cur}`);
               actions.insertImageFiles([fakePng(n++)]);
+            } else if (kind < 0.7) {
+              const sides = Array.from({ length: 1 + Math.floor(rnd() * 4) }, () => pick(['them', 'me'] as const));
+              trace.push(`chat ${sides.join()} -> ${cur}`);
+              controller.insertChat(sides);
             } else {
               const rows = 1 + Math.floor(rnd() * 3);
               const cols = 1 + Math.floor(rnd() * 3);
@@ -401,11 +407,21 @@ async function run(seed: number, mode: Mode, steps: number): Promise<{ problems:
               trace.push(`figure-align ${align} -> ${cur}`);
               view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, pos)));
               controller.setAlign(align);
-            } else if (what < 0.6 || node.firstChild?.type.name !== 'table') {
+            } else if (what < 0.6 || node.firstChild?.type.name === 'image') {
               const tok = `〔${n++}〕`;
               trace.push(`caption ${tok} -> ${cur}`);
               view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos + node.nodeSize - 2)));
               typeText(controller, tok);
+            } else if (node.firstChild?.type.name === 'chat') {
+              // 光标放到名字或者随便哪条消息里，做一种操作，再写几个字
+              const lines = node.firstChild;
+              let at = pos + 3;
+              for (let k = Math.floor(rnd() * lines.childCount); k > 0; k--) at += lines.child(k - 1).nodeSize;
+              const op = pick(CHAT_OPS);
+              trace.push(`chat-op ${op} -> ${cur}`);
+              view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, at)));
+              controller.chatCommand(op);
+              typeText(controller, `〔${n++}〕`);
             } else {
               const op = pick(TABLE_OPS);
               trace.push(`table-op ${op} -> ${cur}`);

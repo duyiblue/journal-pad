@@ -126,6 +126,18 @@ describe('文档 → 纯文本', () => {
     expect(docToText(rich)).toBe('普通加粗\n换行后\n\n第一项\n第二项\n嵌套');
   });
 
+  it('聊天记录：对方的名字、每条消息、题注各是一行', () => {
+    const line = (type: string, text: string, attrs?: Record<string, unknown>): DocJson => ({ type, ...(attrs && { attrs }), content: [{ type: 'text', text }] });
+    const chat: DocJson = {
+      type: 'figure',
+      content: [
+        { type: 'chat', content: [line('chatName', '小林'), line('chatMessage', '到了吗', { side: 'them' }), line('chatMessage', '还有两站', { side: 'me' })] },
+        line('caption', '约饭'),
+      ],
+    };
+    expect(docToLines({ type: 'doc', content: [chat] })).toEqual(['小林', '到了吗', '还有两站', '约饭']);
+  });
+
   it('空文档与异常输入', () => {
     expect(hasContent(doc())).toBe(false);
     expect(hasContent(doc('', '  '))).toBe(false);

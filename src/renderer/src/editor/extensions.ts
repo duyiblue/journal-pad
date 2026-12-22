@@ -2,7 +2,7 @@
  * 编辑器的文档模型（schema）与行为。
  *
  * 节点：段落、项目符号列表、编号列表、列表项、硬换行、文本、引用（指向另一篇文章的行内节点，见 citation.ts），
- * 以及物体（图片、表格，独占一行，自带题注，见 figure.ts）。
+ * 以及物体（图片、表格、聊天记录，独占一行，自带题注，见 figure.ts）。
  * 标记：加粗、斜体、下划线、删除线、textStyle（字体、字号）。段落可设对齐方式，物体也可以（左、中、右）。
  * 新加的格式要不要跟着格式刷走，见 painter.ts（标记自动跟着走；段落上的属性要在那里写明）。
  *
@@ -14,13 +14,14 @@ import TextAlign from '@tiptap/extension-text-align';
 import { TextStyle } from '@tiptap/extension-text-style';
 import { Placeholder } from '@tiptap/extensions';
 import { Fragment, Slice, type Mark, type Node as PMNode, type TagParseRule } from '@tiptap/pm/model';
-import { NodeSelection, Plugin, PluginKey, type Transaction } from '@tiptap/pm/state';
+import { Plugin, PluginKey, type Transaction } from '@tiptap/pm/state';
 import { Mapping } from '@tiptap/pm/transform';
 import StarterKit from '@tiptap/starter-kit';
 import { t } from '../../../shared/i18n';
 import { ALIGNS, DEFAULT_ALIGN, isAlign, type Align } from '../../../shared/text';
+import { Chat, ChatMessage, ChatName, fitPasted } from './chat';
 import { Citation, type CiteHost } from './citation';
-import { Caption, Doc, Figure, figureAt, inCaption } from './figure';
+import { alignedFigure, Caption, Doc, Figure, touchesFigure } from './figure';
 import { findPlugin } from './find';
 import { ImageNode, type ImageHost } from './image';
 import { painterPlugin, type PainterHost } from './painter';
@@ -151,6 +152,20 @@ const CursorMarks = Extension.create({
   },
 });
 
+/**
+ * 选区碰到物体时，列表的开关什么都不做：物体放不进列表，列表也放不进物体。
+ * 不拦下来的话，TipTap 的 toggleList 发现包不成列表，会先把选中的每一块还原成最普通的样子再试一次——
+ * 列表照样没有，段落的对齐、聊天记录里每一句是谁说的，却都被它还原掉了。
+ */
+const ListsBesideFigures = Extension.create({
+  name: 'jpListsBesideFigures',
+  addCommands() {
+    return {
+      toggleList: (...args) => (props) => !touchesFigure(props.tr.selection) && builtin.toggleList(...args)(props),
+    };
+  },
+});
+
 // ---------------------------------------------------------------------------
 // 对齐
 // ---------------------------------------------------------------------------
@@ -223,11 +238,12 @@ function alignPlugin(): Plugin {
           return false;
         },
       },
-      transformPasted(slice, view) {
+      transformPasted(pasted, view) {
         const { doc, selection } = view.state;
         const pos = dropAt ?? selection.from;
-        const content = settleAlign(slice.content, alignAt(doc, pos) ?? DEFAULT_ALIGN);
         const $pos = doc.resolve(pos);
+        const slice = fitPasted(pasted, $pos); // 聊天记录里外能放的东西不一样
+        const content = settleAlign(slice.content, alignAt(doc, pos) ?? DEFAULT_ALIGN);
         const first = slice.openStart > 0 ? firstParagraph(content) : null;
         const empty = $pos.parent.type.name === 'paragraph' && $pos.parent.content.size === 0 && (dropAt !== null || selection.empty);
         intoEmpty = first && empty && isAlign(first.attrs.textAlign) ? { at: $pos.before(), align: first.attrs.textAlign } : null;
@@ -271,8 +287,8 @@ const AlignExtension = TextAlign.extend({
       ...this.parent?.(),
       /**
        * 把选区碰到的每一段（没有选区就是光标所在的那一段）设成这种对齐方式。本来就是的不动：什么都没变时，不留下撤销的一步。
-       * 物体：选中了它、或者光标在它的题注里，改的是这个物体的对齐（题注跟着它）；选区整个盖住的物体（比如全选之后）也跟着改。
-       * “两端对齐”对物体没有意义，物体不动。
+       * 物体：选中了它、或者光标在它里面（表格的格子除外，见 alignedFigure），改的是这个物体的对齐（题注跟着它）；
+       * 选区整个盖住的物体（比如全选之后）也跟着改。“两端对齐”对物体没有意义，物体不动。
        * 改段落会让 ProseMirror 丢掉“接下来要输入的文字用什么格式”（比如在空行上刚点了斜体、选了字号，还没开始打字）。
        * Word 不会丢，这里也把它带过去。
        */
@@ -285,8 +301,8 @@ const AlignExtension = TextAlign.extend({
           const setFigure = (pos: number, node: PMNode): void => {
             if (align !== 'justify' && node.attrs.align !== align) tr.setNodeAttribute(pos, 'align', align);
           };
-          const fig = figureAt(tr.selection);
-          if (fig && (tr.selection instanceof NodeSelection || inCaption(tr.selection))) setFigure(fig.pos, fig.node);
+          const fig = alignedFigure(tr.selection);
+          if (fig) setFigure(fig.pos, fig.node);
           else {
             for (const { $from, $to } of tr.selection.ranges) {
               tr.doc.nodesBetween($from.pos, $to.pos, (node, pos) => {
@@ -372,6 +388,7 @@ export function createExtensions(host: { cite: CiteHost; painter?: PainterHost; 
     }),
     FontStyle,
     CursorMarks,
+    ListsBesideFigures,
     AlignExtension.configure({
       types: ['paragraph'],
       alignments: [...ALIGNS],
@@ -388,6 +405,9 @@ export function createExtensions(host: { cite: CiteHost; painter?: PainterHost; 
     TableCell,
     TableHeader,
     TableRoles,
+    Chat,
+    ChatName,
+    ChatMessage,
     ExtraKeys,
     Find,
     ...(painter ? [Painter(painter)] : []),

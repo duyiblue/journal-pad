@@ -202,6 +202,9 @@ Nodes:
 | `table` | The body of a table figure; its children are `tableRow` | `widths` |
 | `tableRow` | A row of a table; its children are `tableHeader` and `tableCell` | |
 | `tableHeader` / `tableCell` | A cell (a header cell is drawn bold, on a light background); its children are paragraphs | `colspan`, `rowspan` |
+| `chat` | The body of a chat figure, a conversation between the writer and one other person: a `chatName`, then one or more `chatMessage` | |
+| `chatName` | The other person’s name: inline content like a paragraph’s, possibly empty | |
+| `chatMessage` | One message: inline content like a paragraph’s | `side` |
 | `caption` | The caption of a figure: inline content like a paragraph’s, empty when there is no caption | |
 
 Marks:
@@ -240,6 +243,7 @@ Example:
 ```
 
 Images and tables were added in payload version 2: an app that knows only version 1 refuses to open such a file and asks for an upgrade, rather than open it and drop the images when saving.
+Chats were added within version 2: an app that doesn’t know them loses nothing, since it opens an entry that contains one read-only and writes its text back unchanged.
 
 ### 4.1 Citations
 
@@ -270,9 +274,9 @@ A `citation` node says which entry is cited and how the citation is displayed; i
 - **In plain text a citation is one U+FFFC**: it counts for no words or characters, can’t be found by search, and leaves a gap in the excerpt.
   It is content all the same: an entry containing nothing but a citation is not empty.
 
-### 4.2 Objects: images and tables
+### 4.2 Objects: images, tables and chats
 
-An object is a `figure` node: a body (an `image` or a `table`), then a `caption`. It stands on a line of its own and is only ever a child of `doc` (never inside a list or a table).
+An object is a `figure` node: a body (an `image`, a `table` or a `chat`), then a `caption`. It stands on a line of its own and is only ever a child of `doc` (never inside a list or a table).
 
 ```json
 { "type": "figure", "attrs": { "align": "center", "width": null }, "content": [
@@ -283,17 +287,28 @@ An object is a `figure` node: a body (an `image` or a `table`), then a `caption`
 | Attribute | Type | Meaning |
 | --- | --- | --- |
 | `figure.align` | string | `"left"`, `"center"` or `"right"`: where the body sits in the text column. The caption is aligned the same way |
-| `figure.width` | number or `null` | The body’s width in CSS pixels at 100 % zoom, as the user dragged it; `null`: the automatic width (an image’s own width, a table as wide as the text). Either way the body is never wider than the text column |
+| `figure.width` | number or `null` | The body’s width in CSS pixels at 100 % zoom, as the user dragged it; `null`: the automatic width (an image’s own width, a table as wide as the text, a chat 23 times the default font size). Either way the body is never wider than the text column |
 | `image.src` | string | The `id` of the image in the index’s `assets` (section 3.2). An image that isn’t there is shown as missing |
 | `image.width`, `image.height` | number | The image’s size in pixels, with any orientation recorded in the image already applied; used to lay the page out before the image is loaded |
 | `table.widths` | array of numbers or `null` | The share of each column, in percent (they add up to about 100); `null`, or a list whose length isn’t the number of columns: all columns equally wide |
 | `tableCell.colspan`, `rowspan` | number | How many columns and rows a merged cell spans (1 when not merged). Same on `tableHeader` |
+| `chatMessage.side` | string | Who said it: `"them"` (the person named in `chatName`, drawn on the left) or `"me"` (the writer, on the right) |
 
 - A table’s rows all span the same number of columns once `colspan` and `rowspan` are counted; each cell holds one or more paragraphs (no lists, images or tables).
   The header row is the first row made of `tableHeader` cells.
+- A chat has exactly two people and holds text only. `chatName` may be empty, and so may any message; the order of the messages is the order of the conversation:
+
+```json
+{ "type": "chat", "content": [
+  { "type": "chatName", "content": [ { "type": "text", "text": "Lin" } ] },
+  { "type": "chatMessage", "attrs": { "side": "them" }, "content": [ { "type": "text", "text": "Are you here yet?" } ] },
+  { "type": "chatMessage", "attrs": { "side": "me" }, "content": [ { "type": "text", "text": "Two more stops" } ] } ] }
+```
+
 - **Plain text** (word count, search, excerpts, citations, section 4.1): an image is a line of its own holding one U+FFFC, so it counts for no words; every paragraph in a table cell is a line,
-  row by row, and the caption is a line after the body. An entry containing nothing but an image or an empty table is not empty.
-- `tools/decrypt.py --text` writes an image as `〔图片 <id>.<ext>：caption〕`, a table as one line per row with the cells separated by ` | `, followed by `〔表格：caption〕` when it has a caption;
+  row by row; the name in a chat is a line, and so is every message (who said it is not part of the text); the caption is a line after the body. An entry containing nothing but an image, an empty table or an empty chat is not empty.
+- `tools/decrypt.py --text` writes an image as `〔图片 <id>.<ext>：caption〕`, a table as one line per row with the cells separated by ` | `, followed by `〔表格：caption〕` when it has a caption,
+  and a chat as one line per message, `name：message` or `我：message` (`对方` when the name is empty), followed by `〔和name的聊天记录：caption〕`;
   `--images DIR` writes out the images themselves.
 
 ---
