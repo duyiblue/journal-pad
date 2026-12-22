@@ -19,9 +19,9 @@ import { Mapping } from '@tiptap/pm/transform';
 import StarterKit from '@tiptap/starter-kit';
 import { t } from '../../../shared/i18n';
 import { ALIGNS, DEFAULT_ALIGN, isAlign, type Align } from '../../../shared/text';
-import { Chat, ChatMessage, ChatName, fitPasted } from './chat';
+import { Chat, ChatMessage, ChatName } from './chat';
 import { Citation, type CiteHost } from './citation';
-import { alignedFigure, Caption, Doc, Figure, touchesFigure } from './figure';
+import { alignedFigure, Caption, dispatchPaste, Doc, Figure, figureOf, fitPasted, touchesFigure } from './figure';
 import { findPlugin } from './find';
 import { ImageNode, type ImageHost } from './image';
 import { painterPlugin, type PainterHost } from './painter';
@@ -153,9 +153,12 @@ const CursorMarks = Extension.create({
 });
 
 /**
- * 选区碰到物体时，列表的开关什么都不做：物体放不进列表，列表也放不进物体。
- * 不拦下来的话，TipTap 的 toggleList 发现包不成列表，会先把选中的每一块还原成最普通的样子再试一次——
- * 列表照样没有，段落的对齐、聊天记录里每一句是谁说的，却都被它还原掉了。
+ * 物体放不进列表，列表也放不进物体。TipTap 不知道这一点，有两处要拦下来：
+ *   - 选区碰到物体时，列表的开关什么都不做。不拦的话，toggleList 发现包不成列表，会先把选中的每一块还原成最普通的样子再试一次——
+ *     列表照样没有，段落的对齐、聊天记录里每一句是谁说的，却都被它还原掉了。
+ *   - 光标在物体里时，粘贴的内容由这里放进去（做法和编辑器自己的一样）。不拦的话，“1. …”“2. …”这样的纯文字，
+ *     它不看光标在哪儿就换成一个编号列表，把物体拆成两个。这个扩展写在 StarterKit 后面，才比它先处理粘贴；
+ *     写在表格、聊天记录、图片前面，该它们处理的还是它们先处理。
  */
 const ListsBesideFigures = Extension.create({
   name: 'jpListsBesideFigures',
@@ -163,6 +166,19 @@ const ListsBesideFigures = Extension.create({
     return {
       toggleList: (...args) => (props) => !touchesFigure(props.tr.selection) && builtin.toggleList(...args)(props),
     };
+  },
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        key: new PluginKey('jpListsBesideFigures'),
+        props: {
+          handlePaste(view, _event, slice) {
+            const { selection, tr } = view.state;
+            return dispatchPaste(view, slice.size && figureOf(selection.$from) ? tr.replaceSelection(slice).scrollIntoView() : null);
+          },
+        },
+      }),
+    ];
   },
 });
 
@@ -242,7 +258,7 @@ function alignPlugin(): Plugin {
         const { doc, selection } = view.state;
         const pos = dropAt ?? selection.from;
         const $pos = doc.resolve(pos);
-        const slice = fitPasted(pasted, $pos); // 聊天记录里外能放的东西不一样
+        const slice = fitPasted(pasted, $pos); // 物体里外能放的东西不一样
         const content = settleAlign(slice.content, alignAt(doc, pos) ?? DEFAULT_ALIGN);
         const first = slice.openStart > 0 ? firstParagraph(content) : null;
         const empty = $pos.parent.type.name === 'paragraph' && $pos.parent.content.size === 0 && (dropAt !== null || selection.empty);

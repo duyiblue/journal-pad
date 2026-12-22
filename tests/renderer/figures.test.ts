@@ -1,18 +1,21 @@
 /**
- * 物体（图片、表格）的规则：放在哪儿、光标去哪儿、一步撤销；放图片要等一会儿时（期间打字、换文章、变只读）怎么办；
- * 对齐；表格的增删行列、合并拆分、列宽、新格子的对齐；和主进程的同步、字数，空白草稿，只读。
+ * 物体（图片、表格）的规则：放在哪儿、光标去哪儿、一步撤销；往物体里粘贴（不拆开它）、从物体里复制；
+ * 放图片要等一会儿时（期间打字、换文章、变只读）怎么办；对齐；表格的增删行列、合并拆分、列宽、新格子的对齐；
+ * 和主进程的同步、字数，空白草稿，只读。
  * 鼠标和键盘在真实页面里的手势（点选、拖角、拖列线、方向键、粘贴、拖进来）见 tests/e2e/figures.e2e.ts。
  */
 
-import { CellSelection, TableMap } from '@tiptap/pm/tables';
+import { closeHistory } from '@tiptap/pm/history';
+import { Fragment, Slice } from '@tiptap/pm/model';
 import { NodeSelection } from '@tiptap/pm/state';
+import { CellSelection, TableMap } from '@tiptap/pm/tables';
 import type { DecorationSet } from '@tiptap/pm/view';
 import { afterEach, expect, it, vi } from 'vitest';
 import { JournalPadError } from '../../src/shared/errors';
 import { zh } from '../../src/shared/i18n/zh';
 import { countText, DEFAULT_ALIGN, docToText } from '../../src/shared/text';
 import type { DocJson } from '../../src/shared/types';
-import { blockAt, bootRenderer, caretIn, copyPaste, pickFigure, rangeOf, select, typeText, type Rig } from './harness';
+import { blockAt, bootRenderer, caretIn, copyPaste, paste, pickFigure, rangeOf, select, selectFrom, typeText, type Rig } from './harness';
 
 let rig: Rig | undefined;
 const fake = globalThis as { __jpImageSize?: unknown; __jpImageDecode?: unknown };
@@ -34,7 +37,8 @@ function png(seed: number): Uint8Array<ArrayBuffer> {
   return new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...Buffer.from(`图片${seed}`.repeat(30))]);
 }
 
-const textOf = (node: DocJson | undefined): string => (node?.content ?? []).map((c) => (c.type === 'text' ? c.text : '')).join('');
+/** 一段文字，换行写成 ⏎。 */
+const textOf = (node: DocJson | undefined): string => (node?.content ?? []).map((c) => (c.type === 'hardBreak' ? '⏎' : (c.text ?? ''))).join('');
 
 /** 文档的大样：一段是“p:文字”，物体是“image[题注]”“table2x3[题注]”，列表是“ul(一项|一项)”。 */
 function outline(doc: DocJson): string[] {
@@ -176,6 +180,165 @@ it('光标在题注里、表格里，或者选中了一个物体：新的物体�
   // 光标在表格里（插表格之后光标在第一格）：再放一张图片，放在表格后面
   insertImage(r, 3);
   expect(screen()).toEqual(['p:开头', 'image[一号]', 'table2x2[]', 'image[]', 'p:', 'image[]', 'p:']);
+});
+
+// ---------------------------------------------------------------------------
+// 复制、粘贴
+// ---------------------------------------------------------------------------
+
+/** 一块文字（段落、题注、名字、一句话），没有写明对齐方式，像网页来的那样。 */
+const block = (type: string, text: string): DocJson => ({ type, ...(text && { content: [{ type: 'text', text }] }) });
+const para = (text: string): DocJson => block('paragraph', text);
+const list = (...items: string[]): DocJson => ({ type: 'bulletList', content: items.map((text) => ({ type: 'listItem', content: [para(text)] })) });
+const row = (...cells: string[]): DocJson => ({ type: 'tableRow', content: cells.map((text) => ({ type: 'tableCell', content: [para(text)] })) });
+const table = (...rows: DocJson[]): DocJson => ({ type: 'table', content: rows });
+const figure = (body: DocJson, caption = ''): DocJson => ({ type: 'figure', content: [body, block('caption', caption)] });
+
+/** 新建一篇文章，内容就是这几块。 */
+async function article(...blocks: DocJson[]): Promise<{ r: Rig; screen: () => string[] }> {
+  const { r, screen } = await entry();
+  const { state, view } = r.controller.editor;
+  view.dispatch(state.tr.replaceWith(0, state.doc.content.size, Fragment.fromJSON(state.schema, blocks)));
+  view.dispatch(closeHistory(view.state.tr)); // 后面的操作另算一步撤销
+  return { r, screen };
+}
+
+/** 一段话、一个表格、又一段话。 */
+const trip = () => article(para('前面这段'), figure(table(row('日期', '地点'), row('周六', '海边')), '行程表'), para('后面这段'));
+
+/** 网页来的内容，解析出来的样子：两头和粘贴处的字接得上。 */
+const web = (r: Rig, ...blocks: DocJson[]): Slice => Slice.maxOpen(Fragment.fromJSON(r.controller.editor.schema, blocks), false);
+
+/** 正文里第一个表格每一格的文字；一格里有几段的，用“/”隔开。 */
+function cells(r: Rig): string[] {
+  const { node, map } = tableAt(r);
+  return map.map.map((pos) => node.nodeAt(pos)!.children.map((p) => p.textContent).join('/'));
+}
+
+it('网页的列表、几段文字、带编号的纯文字：粘贴到格子中间，一项（一段）是这一格里的一段；粘贴到题注中间，都写在题注里，换行隔开；表格都不会断开', async () => {
+  for (const [blocks, text, inCell, inCaption] of [
+    [[list('一', '二')], '', '海一/二边', '行一⏎二程表'],
+    [[para('一'), para('二'), para('三')], '', '海一/二/三边', '行一⏎二⏎三程表'],
+    // 剪贴板上只有这样的纯文字时，TipTap 自己的处理是不管光标在哪儿，都放进一个编号列表
+    [[para('1. 一'), para('2. 二')], '1. 一\n2. 二', '海1. 一/2. 二边', '行1. 一⏎2. 二程表'],
+  ] as const) {
+    const { r, screen } = await trip();
+    caretIn(r, '海边', 1);
+    r.controller.setAlign('center');
+    paste(r, web(r, ...blocks), text);
+    expect(cells(r)).toEqual(['日期', '地点', '周六', inCell]);
+    expect(new Set(tableAt(r).node.lastChild!.lastChild!.children.map((p) => p.attrs.textAlign))).toEqual(new Set(['center'])); // 对齐跟着这一格
+    caretIn(r, '行程表', 1);
+    paste(r, web(r, ...blocks), text);
+    expect(screen()).toEqual(['p:前面这段', `table2x2[${inCaption}]`, 'p:后面这段']);
+  }
+});
+
+it('网页的表格：粘贴到题注中间，题注不动，表格放在物体后面，光标到它下面；粘贴到格子里，一格对一格地放', async () => {
+  const { r, screen } = await trip();
+  caretIn(r, '行程表', 1);
+  paste(r, web(r, table(row('子', '丑'))));
+  typeText(r.controller, '接着写，');
+  expect(screen()).toEqual(['p:前面这段', 'table2x2[行程表]', 'table1x2[]', 'p:接着写，后面这段']);
+  // 从格子里一直选到题注：光标不在格子里，也放在物体后面
+  selectFrom(r, '海边', 1, '行程表', 1);
+  paste(r, web(r, table(row('寅', '卯'))));
+  expect(cells(r)).toEqual(['日期', '地点', '周六', '海程表']);
+  expect(screen()).toEqual(['p:前面这段', 'table2x2[]', 'table1x2[]', 'table1x2[]', 'p:接着写，后面这段']);
+  intoCell(r, 1, 0);
+  paste(r, web(r, table(row('子', '丑'))));
+  expect(cells(r)).toEqual(['日期', '地点', '子', '丑']);
+});
+
+it('从题注中间选到下面的段落，复制：题注那一截也是文字，粘贴到哪儿都不会多出一张空图片；从上面的段落选到题注：是文字和一个完整的表格，后面的字不会接进它的题注', async () => {
+  const { r, screen } = await trip();
+  const copy = (at: () => void): void => {
+    selectFrom(r, '行程表', 1, '后面这段', 2);
+    copyPaste(r, at);
+  };
+  copy(() => caretIn(r, '前面这段', 4));
+  expect(screen()).toEqual(['p:前面这段程表', 'p:后面', 'table2x2[行程表]', 'p:后面这段']);
+  r.controller.undo();
+  copy(() => caretIn(r, '海边', 1));
+  expect(cells(r)).toEqual(['日期', '地点', '周六', '海程表/后面边']);
+  copy(() => caretIn(r, '行程表', 0));
+  expect(screen()).toEqual(['p:前面这段', 'table2x2[程表⏎后面行程表]', 'p:后面这段']);
+  r.controller.undo();
+  r.controller.undo();
+
+  selectFrom(r, '前面这段', 2, '行程表', 2);
+  copyPaste(r, () => caretIn(r, '后面这段', 2));
+  expect(screen()).toEqual(['p:前面这段', 'table2x2[行程表]', 'p:后面这段', 'table2x2[行程]', 'p:这段']);
+});
+
+it('从上面的文字一直删到（粘贴到）物体里面：只剩下题注的，题注成为一段文字，不会补上一张空图片', async () => {
+  const { r, screen } = await trip();
+  selectFrom(r, '前面这段', 2, '海边', 1);
+  r.controller.editor.commands.deleteSelection();
+  expect(screen()).toEqual(['p:前面边', 'p:行程表', 'p:后面这段']);
+  r.controller.undo();
+  selectFrom(r, '前面这段', 2, '行程表', 1);
+  paste(r, web(r, figure(table(row('子')), '新的')));
+  expect(screen()).toEqual(['p:前面', 'table1x1[新的]', 'p:程表', 'p:后面这段']);
+  r.controller.undo();
+  expect(screen()).toEqual(['p:前面这段', 'table2x2[行程表]', 'p:后面这段']);
+  // 没有题注的：什么都不留下
+  const bare = await article(para('前面这段'), figure(table(row('周六', '海边'))), para('后面这段'));
+  selectFrom(r, '前面这段', 2, '海边', 1);
+  r.controller.editor.commands.deleteSelection();
+  expect(bare.screen()).toEqual(['p:前面边', 'p:后面这段']);
+});
+
+it('不管光标在哪儿、粘贴什么：物体不会断开，没有空图片，原来的字和粘贴的字一个不丢，撤销一步就回去', async () => {
+  const chat = { type: 'chat', content: [block('chatName', '小林'), block('chatMessage', '到了'), block('chatMessage', '还有')] };
+  const { r } = await article(
+    para('前面'),
+    figure(table(row('日期', '地点'), row('周六', '海边')), '行程表'),
+    figure({ type: 'image', attrs: { src: '图片的编号' } }, '晚霞'),
+    figure(chat, '约饭'),
+    para(''),
+    list('甲项', '乙项'),
+    para('后面'),
+  );
+  const { editor } = r.controller;
+  const { doc } = editor.state;
+  const between = (a: string, b: string): Slice => doc.slice(rangeOf(r, a).from + 1, rangeOf(r, b).from + 1, true);
+  const clips = [
+    web(r, list('一', '二')),
+    web(r, table(row('子', '丑'))),
+    web(r, para('一'), figure(table(row('子'))), list('二')),
+    between('前面', '海边'),
+    between('地点', '周六'),
+    between('海边', '行程表'),
+    between('行程表', '晚霞'),
+    between('晚霞', '还有'),
+    between('还有', '约饭'),
+    between('约饭', '乙项'),
+  ];
+  const letters = (node: { textContent: string }): string => [...node.textContent.replace(/\s/g, '')].sort().join('');
+  doc.descendants((node, pos) => {
+    if (!node.isTextblock) return true;
+    for (let at = pos + 1; at <= pos + 1 + node.content.size; at++) {
+      const index = doc.resolve(at).index(0);
+      const host = doc.child(index);
+      for (const clip of clips) {
+        const where = `${clip.content} → ${node}（${at - pos - 1}）`;
+        editor.commands.setTextSelection(at);
+        paste(r, clip);
+        const now = editor.state.doc;
+        now.check();
+        now.descendants((n) => void (n.type.name === 'image' && expect(n.attrs.src, where).toBe('图片的编号')));
+        // 物体：要么粘贴的都写在它里面，要么它一点没动
+        if (host.type.name === 'figure' && now.childCount !== doc.childCount) expect(now.child(index).eq(host), where).toBe(true);
+        // 光标在格子里，粘贴的是格子：一格对一格地顶替，字当然会变
+        const grid = host.firstChild?.type.name === 'table' && node.type.name === 'paragraph' && now.childCount === doc.childCount;
+        if (!grid) expect(letters(now), where).toBe(letters({ textContent: doc.textContent + clip.content.textBetween(0, clip.content.size) }));
+        r.controller.undo();
+        expect(editor.state.doc.eq(doc), where).toBe(true);
+      }
+    }
+    return false;
+  });
 });
 
 it('光标在格子里、题注里，粘贴的内容里有物体：都放到那个物体后面，不会从光标处把它拆成两个；光标到粘贴的内容末尾', async () => {

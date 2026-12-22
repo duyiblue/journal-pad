@@ -8,7 +8,7 @@
  * 扣在路上（gateReply），在这个空当里让“用户”打字、切换文章——这类时序在真实应用里只有碰巧才遇得到。
  */
 
-import type { Node as PMNode } from '@tiptap/pm/model';
+import type { Node as PMNode, Slice } from '@tiptap/pm/model';
 import { NodeSelection } from '@tiptap/pm/state';
 import { vi } from 'vitest';
 import { sanitizePrefs } from '../../src/main/app/config';
@@ -455,6 +455,11 @@ export function caretIn(r: Rig, needle: string, offset: number): void {
   r.controller.editor.commands.setTextSelection(rangeOf(r, needle).from + offset);
 }
 
+/** 从某段文字的第 i 个字符之后，选到另一段文字的第 j 个字符之后。 */
+export function selectFrom(r: Rig, a: string, i: number, b: string, j: number): void {
+  r.controller.editor.commands.setTextSelection({ from: rangeOf(r, a).from + i, to: rangeOf(r, b).from + j });
+}
+
 /** 正文最外层的第 index 块：它的位置和节点。 */
 export function blockAt(r: Rig, index: number): { pos: number; node: PMNode } {
   const { doc } = r.controller.editor.state;
@@ -469,16 +474,28 @@ export function pickFigure(r: Rig, index: number): void {
   view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, blockAt(r, index).pos)));
 }
 
-/** 复制选中的内容（和放上剪贴板的一样，套着外面的层次），粘贴到 at() 挪到的地方：走的是编辑器自己的那些插件。 */
-export function copyPaste(r: Rig, at: () => void): void {
+/**
+ * 在选区处粘贴（slice 是剪贴板上的内容解析出来的样子），步骤和 ProseMirror 处理粘贴时一样，走的是编辑器自己的那些插件。
+ * text：剪贴板上只有纯文字时，这段文字本身。
+ */
+export function paste(r: Rig, slice: Slice, text = ''): void {
   const { view } = r.controller.editor;
-  const { from, to } = view.state.selection;
-  let slice = view.state.doc.slice(from, to, true);
-  at();
-  const plugins = view.state.plugins;
+  const { plugins, tr } = view.state;
   for (const p of plugins) slice = p.props.transformPasted?.call(p, slice, view, false) ?? slice;
-  const event = {} as ClipboardEvent;
-  if (!plugins.some((p) => p.props.handlePaste?.call(p, view, event, slice))) view.dispatch(view.state.tr.replaceSelection(slice));
+  const clipboardData = { files: [], getData: (type: string) => (type === 'text/plain' ? text : '') };
+  const event = { clipboardData } as unknown as ClipboardEvent;
+  if (plugins.some((p) => p.props.handlePaste?.call(p, view, event, slice))) return;
+  const { firstChild, childCount } = slice.content;
+  if (childCount === 1 && !slice.openStart && !slice.openEnd) tr.replaceSelectionWith(firstChild!, false);
+  else tr.replaceSelection(slice);
+  view.dispatch(tr.setMeta('paste', true).setMeta('uiEvent', 'paste'));
+}
+
+/** 复制选中的内容（和放上剪贴板的一样，套着外面的层次），粘贴到 at() 挪到的地方。 */
+export function copyPaste(r: Rig, at: () => void): void {
+  const { doc, selection } = r.controller.editor.state;
+  at();
+  paste(r, doc.slice(selection.from, selection.to, true));
 }
 
 export function paraDoc(...lines: string[]): DocJson {

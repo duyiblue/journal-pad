@@ -512,6 +512,59 @@ test('复制粘贴：这个窗口里复制的物体粘贴回来，图片还在�
   expect(await doc(r).locator('.jp-figure').count()).toBe(2);
 });
 
+test('网页来的内容粘贴、拖进物体里：列表在格子里是几段，在题注里是几行；表格放在物体后面；物体不会断开，每一样撤销一步就回去', async () => {
+  const { page } = r;
+  await writeArticle(r, '行程', '前面这段');
+  await page.getByTestId('tb-table').click();
+  await page.getByTestId('grid-2-2').click();
+  await page.keyboard.type('日期');
+  for (const text of ['地点', '周六', '海边']) {
+    await page.keyboard.press('Tab');
+    await page.keyboard.type(text);
+  }
+  const cell = doc(r).locator('td').last();
+  const caption = doc(r).locator('figcaption');
+  await caption.click();
+  await page.keyboard.type('行程表');
+  const before = ['p:前面这段', 'table2x2[行程表]', 'p:'];
+  await expect.poll(() => blocks(r)).toEqual(before);
+
+  /** 在这一块的第一个字后面粘贴，或者拖到那里松开。 */
+  const put = (how: 'paste' | 'drop', at: Locator, html: string): Promise<void> =>
+    at.evaluate(
+      (block, { how, html }) => {
+        type Root = HTMLElement & { editor: { view: { posAtDOM(node: Node, offset: number): number }; commands: { setTextSelection(pos: number): void } } };
+        const root = block.closest('.ProseMirror') as Root;
+        const text = document.createTreeWalker(block, NodeFilter.SHOW_TEXT).nextNode()!;
+        const first = document.createRange();
+        first.setStart(text, 0);
+        first.setEnd(text, 1);
+        const { right, top, height } = first.getBoundingClientRect();
+        const data = new DataTransfer();
+        data.setData('text/html', html);
+        if (how === 'paste') {
+          root.editor.commands.setTextSelection(root.editor.view.posAtDOM(text, 1));
+          root.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+        } else {
+          root.dispatchEvent(new DragEvent('drop', { dataTransfer: data, clientX: right, clientY: top + height / 2, bubbles: true, cancelable: true }));
+        }
+      },
+      { how, html },
+    );
+  const list = '<ul><li>一</li><li>二</li></ul>';
+  for (const how of ['paste', 'drop'] as const) {
+    await put(how, cell, list);
+    await expect(cell.locator('p')).toHaveText(['海一', '二边']);
+    await put(how, caption, list);
+    await expect.poll(() => caption.innerText()).toBe('行一\n二程表');
+    await put(how, caption, '<table><tr><td>子</td><td>丑</td></tr></table>');
+    await expect.poll(() => blocks(r)).toEqual(['p:前面这段', 'table2x2[行一二程表]', 'table1x2[]', 'p:']);
+    for (let i = 0; i < 3; i++) await sendCommand(r, 'undo');
+    await expect.poll(() => blocks(r)).toEqual(before);
+    await expect(cell.locator('p')).toHaveText(['海边']);
+  }
+});
+
 test('磁盘上没有明文；没保存就被强行杀掉：重新打开时连图片一起恢复', async () => {
   const { page } = r;
   await writeArticle(r, '崩溃之前', '这张照片还没保存。');

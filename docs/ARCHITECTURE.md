@@ -356,9 +356,16 @@ These were all learned the hard way; please keep them when changing the interfac
   *Inserting* follows one rule (`insertFigures`): in the middle of a paragraph the paragraph is split at the cursor and the object goes between the halves, with the cursor at the start of the second half,
   so what comes next is what was after the cursor; at the start of a paragraph the object goes before it; at its end, or on an empty line, after it, with the cursor on an empty line below
   (the existing one if there is one). Inside a list, the list is split. With the cursor inside an object, or an object selected, the new one goes after that object.
-  *Pasting* an object while the cursor is inside another one (a caption, a cell, a message) follows the same rule (`pasteAfterFigure`); left to the editor, it would split the outer object in two at the cursor.
+  *Pasting and dropping never split an object.* Content that doesn’t fit where it is put makes the editor cut the object in two there, so `fitPasted` refits it first (from `transformPasted`).
+  If it contains objects, all of it goes after the object the cursor is in (`pasteAfterFigure`; a drop puts it beside that object). If it is only text, it is written right there:
+  in a caption as lines of the caption, however many paragraphs there are; in a cell as paragraphs, one for each list item. Copied cells, or a table from a web page, still fill a table cell by cell from the cursor.
+  A copy that starts or ends inside an object carries only part of it (`tidy`): a few words of it, or some of its caption alone, are plain text; anything more is completed into a whole object,
+  closed at both ends so that the text around the paste doesn’t run into its caption or cells.
+  *An object that has lost its body is no longer an object* (`dropHollow`): deleting from the text above into an object can leave only the caption, for which the editor would make up an empty image;
+  the caption becomes a paragraph instead.
   *Lists and objects don’t mix*, so the list commands do nothing when the selection touches an object (`ListsBesideFigures`). TipTap’s own command, finding that no list can be made,
   first turns everything selected into its plainest form and tries again: still no list, but the paragraphs’ alignment and every message’s speaker would be gone.
+  The same extension puts in what is pasted inside an object, ahead of TipTap’s own handler, which turns plain text like “1. …”, “2. …” into a numbered list wherever the cursor is and so splits the object.
   *Keys* (`figureKeys`): an arrow key that would move into an object selects it first; from a selected object, down or right goes in (a table’s first cell, the name in a chat, an image’s caption), up or left goes out;
   going back out of the first text in an object selects the object again. Enter on a selected object, or in a caption, starts a paragraph below it.
   Backspace at the start of a caption or a cell, and Delete at the end, do nothing: left to the browser, they would delete through the object’s structure.
@@ -411,8 +418,8 @@ These were all learned the hard way; please keep them when changing the interfac
   so the two commands they all end in (`joinBackward`, `deleteCurrentNode`) are overridden, not the keys.
   *A message is a whole row.* The bubble is drawn inside a block as wide as the chat, with no gaps between the rows: a click beside a bubble puts the cursor in that message.
   With the bubbles themselves as the blocks, the browser puts it in the next one.
-  *Pasting* (`fitPasted`, `pasteMessages`): a copy of several messages arrives still wrapped in its `figure` and `chat`, which is how it is recognized (`isPartOfFigure`).
-  Pasted into the text it becomes a chat of its own; pasted into a message, the messages go after it, each with its speaker. Any other text pasted into a message becomes lines of that one message.
+  *Pasting* (`fitPasted` in `figure.ts`, `pasteMessages`): a copy of several messages arrives still wrapped in its `figure` and `chat`, which is how it is recognized (`partOfFigure`).
+  Pasted into the text it becomes a chat of its own; pasted into a message, the messages go after it, each with its speaker. Any other text pasted into a message becomes lines of that one message, as in a caption.
 - **The right-click menu in the text is chosen by the interface.** Only the interface knows whether the click was on an image, in a table or in a chat, so the editor handles `contextmenu` itself:
   a right-click on an image selects it, one outside the selection moves the cursor there, and then `contextMenu` asks the main process to pop up a native menu with exactly those items
   (cut, copy and paste always; “Save Image As…”; the operations of the table or chat, greyed where they can’t apply, none of them in a read-only entry). Its items come back as ordinary commands.
@@ -515,7 +522,8 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   (what is picked up, where it is painted, when the alignment comes along) and its state (one-shot and kept in hand, across entries, read-only entries, undo).
   `citation.test.ts` covers citations: what is copied and pasted, every display style in both languages, undo, read-only entries, a citation as the only content of a new entry,
   finding the passage again (duplicates, edited text), the trail back, and following a citation while replies are held back or the user goes elsewhere.
-  `figures.test.ts` covers objects: where an insertion goes and where the cursor ends up, one undo step, inserting while the image is still on its way (typing meanwhile, switching entries or going away and back, the image arriving while a switch waits for its content, discarding all changes, the entry becoming read-only, the main process refusing it),
+  `figures.test.ts` covers objects: where an insertion goes and where the cursor ends up, one undo step, what each kind of paste turns into inside an object or when copied out of one
+  (and, for every cursor position, that no paste splits an object, makes up an empty image or loses a character), inserting while the image is still on its way (typing meanwhile, switching entries or going away and back, the image arriving while a switch waits for its content, discarding all changes, the entry becoming read-only, the main process refusing it),
   the dialog with a file that isn’t an image, alignment, the table operations with their widths and the alignment of new cells, plain text and word counts, blank drafts and read-only entries.
   `chat.test.ts` covers chats: Enter, Tab, Backspace and Delete at every kind of place, the menu operations, what each kind of paste turns into, plain text and word counts, blank drafts and read-only entries.
   `stats.test.ts` covers the word count: the details, the status bar and the main process agree for any selection, looking at statistics syncs nothing and changes nothing, and the sums behind the charts are right.
@@ -540,7 +548,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   It also steps through every zoom level in a narrow and in a default-sized window: the page never needs sideways scrolling, its margins give way before the text column does,
   and everything in the row under the title, the date in particular, stays inside its own frame.
   `figures.e2e.ts` goes through images and tables in the real app: the dialog, pasting a screenshot, dropping a file, a HEIC photo, clicking, the caption, alignment, dragging a corner and a column line,
-  the arrow keys, Enter and Backspace around objects, typing a caption and table cells with an input method, Tab in a table, the table and right-click menus, copy and paste, saving and reopening with identical image bytes,
+  the arrow keys, Enter and Backspace around objects, typing a caption and table cells with an input method, Tab in a table, the table and right-click menus, copy and paste, web content pasted and dropped into a cell and a caption, saving and reopening with identical image bytes,
   no plaintext on disk, `kill -9` with an unsaved image, the history preview, a read-only entry, and a narrow window at 300 %.
   `chat.e2e.ts` does the same for chats: laying out the messages before inserting, writing one with Enter and Tab, which side the bubbles are on, a click beside a bubble, an input method, both menus,
   the clipboard, saving and reopening, `kill -9`, the history preview, a read-only entry, and a narrow window at 300 %.
@@ -569,7 +577,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   selecting, aligning, the caption, the keys and dragging (section 6); the body decides what it looks like, whether its automatic width is its own or the text column’s (CSS on its class),
   how it is inserted (a `controller` method that builds a `figure` and calls `insertFigures`), and, if it holds text, how that text reads as plain text
   (`figureText` in `figure.ts`, `BLOCK_LEAF_TYPES` in `src/shared/text.ts` for a body without text, and `doc_to_text` in `tools/decrypt.py`). Add its parse rule only for the app’s own clipboard HTML.
-  `chat.ts` is a worked example of a body that holds text and has its own keys and paste rules; a body with operations also adds them to the toolbar, the right-click menu (`ContextMenuSpec`) and `Command` in `src/shared/api.ts`.
+  `chat.ts` is a worked example of a body that holds text and has its own keys and paste rules (what fits into its text blocks is decided in `fitPasted`); a body with operations also adds them to the toolbar, the right-click menu (`ContextMenuSpec`) and `Command` in `src/shared/api.ts`.
   A body that needs binary data stores it as an asset (`Vault.addImage` is the model: content-addressed, saved only while used); a new kind of asset needs its MIME type accepted in `assets.ts` and `codec.ts`.
 - **File-level settings**: the index reserves `settings`.
 - **New IPC calls**: add a line to `InvokeApi` in `src/shared/api.ts`, then implement it in `src/main/app/ipc.ts`; the types force both sides to agree.

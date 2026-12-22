@@ -4,10 +4,11 @@
  * 气泡的样子、鼠标、输入法、真实的剪贴板见 tests/e2e/chat.e2e.ts。
  */
 
+import { Fragment, Slice } from '@tiptap/pm/model';
 import { afterEach, expect, it } from 'vitest';
 import { countText, docToText } from '../../src/shared/text';
 import type { DocJson } from '../../src/shared/types';
-import { blockAt, bootRenderer, caretIn, copyPaste, pickFigure, rangeOf, select, typeText, type Rig } from './harness';
+import { blockAt, bootRenderer, caretIn, copyPaste, paste, pickFigure, rangeOf, select, selectFrom, typeText, type Rig } from './harness';
 
 let rig: Rig | undefined;
 afterEach(async () => {
@@ -71,11 +72,6 @@ function caret(r: Rig): string {
   const { $from, $to, empty } = r.controller.editor.state.selection;
   const at = ($pos: typeof $from): string => `${$pos.parent.type.name}“${$pos.parent.textContent}”${$pos.parentOffset}`;
   return empty ? at($from) : `${at($from)} – ${at($to)}`;
-}
-
-/** 从一段文字的第 i 个字选到另一段文字的第 j 个字。 */
-function selectFrom(r: Rig, a: string, i: number, b: string, j: number): void {
-  r.controller.editor.commands.setTextSelection({ from: rangeOf(r, a).from + i, to: rangeOf(r, b).from + j });
 }
 
 // ---------------------------------------------------------------------------
@@ -284,6 +280,12 @@ it('别的文字粘贴到一条消息里：不管几段都在这一条里，段�
   select(r, '两站');
   copyPaste(r, () => caretIn(r, '第二段', 0));
   expect(screen()[1]).toBe('p:两站第二段');
+  // 剪贴板上只有带编号的纯文字：也还是文字，不会换成一个编号列表把聊天记录断开
+  const { schema } = r.controller.editor;
+  const lines = ['1. 一', '2. 二'].map((text) => schema.nodes.paragraph!.create(null, schema.text(text)));
+  caretIn(r, '还有两站', 2);
+  paste(r, new Slice(Fragment.from(lines), 1, 1), '1. 一\n2. 二');
+  expect(chat()).toEqual(['小林上面 第二段', '<到了吗上面⏎第二段', '>还有1. 一⏎2. 二两站']);
 });
 
 it('光标在一条消息里，粘贴整个物体：放在这段聊天记录后面，不会把它拆成两段', async () => {

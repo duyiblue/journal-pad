@@ -20,13 +20,18 @@
  *      题注是普通的文字：能设格式，能检索到，算字数。在题注里按回车，就到物体下面接着写正文。
  *   7. 键盘：方向键碰到物体先选中它；选中时再往下（往右）按一下是进去（表格进第一格，聊天记录进名字，图片进题注），
  *      往上（往左）是出来；从物体里往回走到头，又是选中它。选中物体时按回车，在它下面另起一段。
+ *   8. 往物体里粘贴、拖放，从不把它拆开（fitPasted）：内容里有物体的，整个放到它后面（拖放的，放到它旁边）；只有文字的，
+ *      就写在那里——题注里不管几段都写进题注，段与段之间换行；表格的格子里，列表的一项成为一段。
+ *   9. 没有主体，就不再是物体（dropHollow）：从上面的文字一直删到物体里面，只剩下题注的，题注成为一段文字。
  */
 
 import { Node } from '@tiptap/core';
 import { closeHistory } from '@tiptap/pm/history';
 import { GapCursor } from '@tiptap/pm/gapcursor';
-import { Fragment, type Node as PMNode, type ResolvedPos, type Slice } from '@tiptap/pm/model';
+import { Fragment, Slice, type Node as PMNode, type ResolvedPos } from '@tiptap/pm/model';
 import { NodeSelection, Plugin, PluginKey, Selection, TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state';
+import { isInTable } from '@tiptap/pm/tables';
+import { ReplaceAroundStep } from '@tiptap/pm/transform';
 import { Decoration, DecorationSet, type EditorView, type NodeView, type ViewMutationRecord } from '@tiptap/pm/view';
 import { t } from '../../../shared/i18n';
 import { DEFAULT_ALIGN, isAlign, type Align } from '../../../shared/text';
@@ -278,32 +283,104 @@ export function onFigureControl(event: Event): boolean {
 // ---------------------------------------------------------------------------
 
 /**
- * 复制的只是一个物体里的一部分（一格里的几个字、几句话、题注里的一截）。这样的内容在剪贴板上也套着外面的 figure，
- * 只是不齐全：主体和题注少了一样。
+ * 复制的只是一个物体里的一部分（一格里的几个字、几句话、题注里的一截）：它的主体（题注）里的这一部分。别的内容：null。
+ * 这样的内容在剪贴板上也套着外面的 figure，只是不齐全：主体和题注少了一样。
  */
-export function isPartOfFigure({ content }: Slice): boolean {
-  return content.childCount === 1 && content.firstChild!.type.name === 'figure' && content.firstChild!.childCount === 1;
+function partOfFigure({ content }: Slice): PMNode | null {
+  const figure = content.childCount === 1 && content.firstChild!.type.name === 'figure' ? content.firstChild! : null;
+  return figure?.childCount === 1 ? figure.firstChild : null;
 }
 
-/** 粘贴的内容里有物体（只是一个物体里的一部分不算）。 */
-export function hasFigure(slice: Slice): boolean {
-  return !isPartOfFigure(slice) && slice.content.content.some((node) => node.type.name === 'figure');
+/** 内容里的一段段文字，不管套在列表、格子、题注里多深，都成为普通的段落。 */
+function paragraphsIn(content: Fragment): PMNode[] {
+  const out: PMNode[] = [];
+  content.descendants((node) => {
+    if (node.isTextblock) out.push(node.type.name === 'paragraph' ? node : node.type.schema.nodes.paragraph!.create(null, node.content));
+    return !node.isTextblock;
+  });
+  return out;
+}
+
+/** slice 里的内容换成了 nodes：两头还照原来那样和粘贴处的字接上，只是物体接不上，它总是单独的一个。 */
+function reopen(slice: Slice, nodes: readonly PMNode[]): Slice {
+  const content = Fragment.from(nodes);
+  const most = Slice.maxOpen(content, false);
+  return new Slice(content, Math.min(slice.openStart, most.openStart), Math.min(slice.openEnd, most.openEnd));
 }
 
 /**
- * 光标在一个物体里（题注、格子、一句话里），粘贴的内容里又有物体：物体里放不下物体，都放到它后面。不是这种情况：null。
- * 不这样的话，编辑器会把光标所在的物体从光标处拆成两个。
+ * 把复制的内容理成一段段文字和一个个完整的物体。从一个物体里面开始（到里面结束）复制的，那个物体不齐全：
+ * 只剩题注的、只是它里面几个字的，就是文字；别的补齐，成为完整的一个。
+ */
+function tidy(slice: Slice): Slice {
+  const whole = (node: PMNode): PMNode =>
+    node.isTextblock || node.isLeaf ? node : node.type.createAndFill(node.attrs, node.children.map(whole))!;
+  const part = partOfFigure(slice);
+  const nodes = slice.content.content.flatMap((node) => {
+    if (node.type.name !== 'figure') return node;
+    return part || node.firstChild?.type.name === 'caption' ? paragraphsIn(node.content) : whole(node);
+  });
+  return reopen(slice, nodes);
+}
+
+/**
+ * 粘贴、拖放的内容，换成放的地方（$pos）装得下的样子。装不下的话，编辑器会把 $pos 所在的物体从那里拆成两个。
+ *   - 从聊天记录里复制的几句：放进一句话里，还是一句一句的，各是谁说的不变（见 chat.ts 的 pasteMessages；名字不是一句话，不带进来）；
+ *     放到聊天记录外面，是一段新的聊天记录。
+ *   - 别的内容里有物体（放进题注的一张表格也算）：$pos 在物体里的话，整个放到那个物体旁边（粘贴见 pasteAfterFigure）。
+ *   - 只有文字：放进题注、一句话里，不管几段都写在里面，段与段之间换行；放进名字里，连成一行；
+ *     放进格子里，一段还是一段，列表的一项成为一段（复制的是格子的不改：prosemirror-tables 一格对一格地放）。
+ */
+export function fitPasted(pasted: Slice, $pos: ResolvedPos): Slice {
+  const { schema } = $pos.doc.type;
+  const { figure, caption, table, chat, chatName, chatMessage, hardBreak } = schema.nodes;
+  const place = $pos.parent.type;
+  const closed = (nodes: Fragment | readonly PMNode[]): Slice => new Slice(Fragment.from(nodes), 0, 0);
+  const object = (body: PMNode): Slice => closed([figure!.createAndFill(null, body)!]);
+
+  const part = partOfFigure(pasted);
+  if (part?.type.name === 'chat' && part.childCount > 1 && place !== chatName) {
+    if (place === chatMessage) return closed(part.children.filter((line) => line.type === chatMessage));
+    return object(chat!.createAndFill(null, part.content)!);
+  }
+  // 选中的字跨了几格的，也是一张表格
+  if (part?.type.name === 'table' && (part.childCount > 1 || part.firstChild!.childCount > 1)) pasted = closed([part]);
+  const { firstChild: only, childCount } = pasted.content;
+  if (place === caption && childCount === 1 && only!.type === table) return object(only!);
+
+  const slice = tidy(pasted);
+  const first = slice.content.firstChild;
+  if (!first || !figureOf($pos)) return slice;
+  if (slice.content.content.some((node) => node.type === figure)) return closed(slice.content);
+  if (place === caption || place === chatMessage || place === chatName) {
+    const lines = first.isInline ? [slice.content] : paragraphsIn(slice.content).map((p) => p.content).filter((line) => line.size > 0);
+    const inline = lines.flatMap((line, i) => (i ? [hardBreak!.create(), ...line.content] : line.content));
+    return closed(place === chatName ? inline.map((n) => (n.type === hardBreak ? schema.text(' ') : n)) : inline);
+  }
+  return first.isInline || first.type.spec.tableRole ? slice : reopen(slice, paragraphsIn(slice.content));
+}
+
+/**
+ * 光标（选区的两头）在一个物体里，粘贴的内容里又有物体：物体里放不下物体，都放到它后面。不是这种情况：null。
+ * 单独的一张表格（没有套着 figure）也是物体；只有光标在格子里时不是，留给 prosemirror-tables 一格对一格地放。
  */
 export function pasteAfterFigure(state: EditorState, slice: Slice): Transaction | null {
+  const host = figureOf(state.selection.$from);
+  const isObject = ({ type }: PMNode): boolean => type.name === 'figure' || (type.name === 'table' && !isInTable(state));
+  if (!host || figureOf(state.selection.$to)?.pos !== host.pos || !slice.content.content.some(isObject)) return null;
   const tr = state.tr.deleteSelection();
-  const host = figureOf(tr.selection.$from);
-  if (!host || !hasFigure(slice)) return null;
-  const at = host.pos + host.node.nodeSize;
+  const at = tr.mapping.map(host.pos + host.node.nodeSize);
   const before = tr.steps.length;
   tr.replace(at, at, slice);
   // 光标到粘贴的内容末尾；最后是一个物体的，到它下面
   const end = tr.doc.resolve(tr.mapping.slice(before).map(at));
-  return tr.setSelection(Selection.near(end, slice.content.lastChild!.type.name === 'figure' ? 1 : -1)).scrollIntoView();
+  return tr.setSelection(Selection.near(end, isObject(slice.content.lastChild!) ? 1 : -1)).scrollIntoView();
+}
+
+/** 执行一步粘贴，记号和编辑器自己粘贴时的一样（对齐、TipTap 的粘贴规则都看它）。null 是没有要做的，返回 false。 */
+export function dispatchPaste(view: EditorView, tr: Transaction | null): boolean {
+  if (tr) view.dispatch(tr.setMeta('paste', true).setMeta('uiEvent', 'paste'));
+  return tr !== null;
 }
 
 /** 行内的叶子节点（引用、硬换行）在纯文字里写成什么：用它自己的 renderText（TipTap 把它放在节点规格的 toText 上）。 */
@@ -563,7 +640,7 @@ function holdEdge(view: EditorView, dir: -1 | 1): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// 插件：哪个物体正“在用”、正在放进来的图片、点图片选中物体、往物体里粘贴物体
+// 插件：哪个物体正“在用”、正在放进来的图片、点图片选中物体、往物体里粘贴物体、没了主体的物体
 // ---------------------------------------------------------------------------
 
 const figureKey = new PluginKey<DecorationSet>('jpFigure');
@@ -619,6 +696,24 @@ function imageFigureAt(view: EditorView, event: MouseEvent): number | null {
   return figureOf(view.state.doc.resolve(hit.inside))?.pos ?? null;
 }
 
+/**
+ * 没了主体的物体：选区从上面的文字一直到物体里面，删掉（换成别的内容）之后可能只剩下题注，编辑器会补一张空的图片（没有 id）凑成物体。
+ * 题注成为一段文字；题注空着、光标也不在里面的，整个去掉。
+ */
+function dropHollow(state: EditorState): Transaction | null {
+  const { doc, schema, selection, tr } = state;
+  doc.forEach((node, pos) => {
+    if (node.firstChild?.type.name !== 'image' || node.firstChild.attrs.src) return;
+    const from = tr.mapping.map(pos);
+    const to = from + node.nodeSize;
+    if (node.lastChild!.content.size === 0 && figureOf(selection.$from)?.pos !== pos) return tr.delete(from, to);
+    // 只换掉外面的几层（figure、image、caption），里面的字和光标原地不动
+    const paragraph = schema.nodes.paragraph!.create({ textAlign: alignBefore(tr.doc, from) });
+    return tr.step(new ReplaceAroundStep(from, to, from + 3, to - 2, new Slice(Fragment.from(paragraph), 0, 0), 1));
+  });
+  return tr.docChanged ? tr : null;
+}
+
 function figurePlugin(): Plugin<DecorationSet> {
   const selectFigure = (view: EditorView, pos: number): void => {
     const sel = view.state.selection;
@@ -661,11 +756,8 @@ function figurePlugin(): Plugin<DecorationSet> {
       },
       handleDoubleClickOn: (_view, _pos, node, _nodePos, _event, direct) => direct && node.type.name === 'image',
       handleTripleClickOn: (_view, _pos, node, _nodePos, _event, direct) => direct && node.type.name === 'image',
-      handlePaste(view, _event, slice) {
-        const tr = pasteAfterFigure(view.state, slice);
-        if (tr) view.dispatch(tr.setMeta('paste', true).setMeta('uiEvent', 'paste'));
-        return tr !== null;
-      },
+      handlePaste: (view, _event, slice) => dispatchPaste(view, pasteAfterFigure(view.state, slice)),
     },
+    appendTransaction: (transactions, _oldState, state) => (transactions.some((t) => t.docChanged) ? dropHollow(state) : null),
   });
 }

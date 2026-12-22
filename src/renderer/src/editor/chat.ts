@@ -18,22 +18,12 @@
  */
 
 import { commands as builtin, Node } from '@tiptap/core';
-import { Fragment, Slice, type Node as PMNode, type ResolvedPos, type Schema } from '@tiptap/pm/model';
+import type { Node as PMNode, Schema, Slice } from '@tiptap/pm/model';
 import { Plugin, PluginKey, Selection, TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state';
 import { Decoration, DecorationSet, type EditorView, type NodeView, type ViewMutationRecord } from '@tiptap/pm/view';
 import { t } from '../../../shared/i18n';
 import type { ChatOp, ChatSide } from '../../../shared/types';
-import {
-  addGrip,
-  addResizeHandles,
-  deleteFigure,
-  figureOf,
-  figurePosOf,
-  hasFigure,
-  isPartOfFigure,
-  onFigureControl,
-  paragraphAfter,
-} from './figure';
+import { addGrip, addResizeHandles, deleteFigure, dispatchPaste, figureOf, figurePosOf, onFigureControl, paragraphAfter } from './figure';
 
 /** 最窄能拖到多宽（像素，100% 缩放下）：再窄气泡里就放不下几个字了。 */
 const MIN_WIDTH = 160;
@@ -46,11 +36,8 @@ export function otherSide(side: unknown): ChatSide {
 }
 
 /** 一段空的聊天记录，放在一个物体里；sides：一句一句各是谁说的。 */
-export function chatFigure(schema: Schema, sides: readonly ChatSide[]): PMNode {
-  return figureWith(schema, [schema.nodes.chatName!.create(), ...sides.map((side) => schema.nodes.chatMessage!.create({ side }))]);
-}
-
-function figureWith({ nodes }: Schema, lines: readonly PMNode[]): PMNode {
+export function chatFigure({ nodes }: Schema, sides: readonly ChatSide[]): PMNode {
+  const lines = [nodes.chatName!.create(), ...sides.map((side) => nodes.chatMessage!.create({ side }))];
   return nodes.figure!.create(null, [nodes.chat!.create(null, lines), nodes.caption!.create()]);
 }
 
@@ -206,41 +193,10 @@ function deleteAtEdge(tr: Transaction, dir: -1 | 1, dispatch: boolean): boolean 
 // 粘贴
 // ---------------------------------------------------------------------------
 
-/** 复制的是一段聊天记录里的几句（剪贴板上还套着外面的 figure、chat）：就是这几句。别的内容，包括只有一句里的几个字，是 null。 */
-function copiedLines(slice: Slice): readonly PMNode[] | null {
-  const chat = isPartOfFigure(slice) ? slice.content.firstChild!.firstChild! : null;
-  return chat?.type.name === 'chat' && chat.childCount > 1 ? chat.children : null;
-}
-
 /**
- * 粘贴、拖放的内容，换成放的地方（$pos）装得下的样子：
- *   - 从聊天记录里复制的几句，粘贴到聊天记录外面，是一段新的聊天记录；粘贴到一句话里，还是一句一句的，各是谁说的不变
- *     （见 pasteMessages；连名字一起复制的，名字不带进来，它不是一句话）；
- *   - 别的文字（包括从一句里复制的几个字），粘贴到一句话里，不管几段都写进这一句，段与段之间换行；粘贴到名字里，连成一行。
- * 内容里有物体的，在聊天记录里不动它：整个放到聊天记录后面（见 figure.ts 的 handlePaste）。
+ * 把复制的几句话粘贴进聊天记录：接在光标所在的那一句后面（那一句空着就顶替它），光标到最后一句的末尾。粘贴的不是几句话：null。
+ * 别的内容粘贴进来是什么样子，见 figure.ts 的 fitPasted。
  */
-export function fitPasted(slice: Slice, $pos: ResolvedPos): Slice {
-  const { schema } = $pos.doc.type;
-  const { chatName, chatMessage, hardBreak } = schema.nodes;
-  const target = $pos.parent.type;
-  const lines = copiedLines(slice);
-  if (target !== chatName && target !== chatMessage) {
-    if (!lines) return slice;
-    return new Slice(Fragment.from(figureWith(schema, lines[0]!.type === chatName ? lines : [chatName!.create(), ...lines])), 0, 0);
-  }
-  if (target === chatMessage && lines) return new Slice(Fragment.from(lines.filter((line) => line.type === chatMessage)), 0, 0);
-  if (hasFigure(slice)) return slice;
-  const inline: PMNode[] = [];
-  const collect = (content: Fragment): void => {
-    if (!content.firstChild?.isInline) return content.forEach((n) => collect(n.content));
-    if (inline.length) inline.push(hardBreak!.create());
-    inline.push(...content.content);
-  };
-  collect(slice.content);
-  return new Slice(Fragment.from(target === chatName ? inline.map((n) => (n.type === hardBreak ? schema.text(' ') : n)) : inline), 0, 0);
-}
-
-/** 把复制的几句话粘贴进聊天记录：接在光标所在的那一句后面（那一句空着就顶替它），光标到最后一句的末尾。粘贴的不是几句话：null。 */
 export function pasteMessages(state: EditorState, slice: Slice): Transaction | null {
   if (slice.content.firstChild?.type.name !== 'chatMessage') return null;
   const tr = state.tr.deleteSelection();
@@ -306,11 +262,7 @@ function chatPlugin(): Plugin {
     key: new PluginKey('jpChat'),
     props: {
       decorations: hints,
-      handlePaste(view, _event, slice) {
-        const tr = pasteMessages(view.state, slice);
-        if (tr) view.dispatch(tr.setMeta('paste', true).setMeta('uiEvent', 'paste'));
-        return tr !== null;
-      },
+      handlePaste: (view, _event, slice) => dispatchPaste(view, pasteMessages(view.state, slice)),
     },
   });
 }
