@@ -1,6 +1,5 @@
-import { History, Image, Minus, Plus } from 'lucide-react';
+import { History, Minus, Plus } from 'lucide-react';
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { ASSET_LIMIT_BYTES, ASSET_WARN_BYTES } from '../../../shared/assets';
 import { formatInstant } from '../../../shared/time';
 import type { ArticleMeta } from '../../../shared/types';
 import { saveFile, showUnsynced, zoomBy } from '../actions';
@@ -83,13 +82,6 @@ export function StatusBar({ meta }: { meta: ArticleMeta | null }): React.JSX.Ele
         <span className="status-dim status-time">{t.status.noArticle}</span>
       )}
       </div>
-      {info && info.imageBytes >= ASSET_WARN_BYTES && (
-        // 文件里的图片已经很多了：文件越大，打开、保存越慢；到了上限就放不进新图片（见 shared/assets.ts）。
-        <span className="status-images" title={t.status.imagesTitle(t.common.bytes(ASSET_LIMIT_BYTES))} data-testid="image-usage">
-          <Image size={13} />
-          {t.status.images(t.common.bytes(info.imageBytes))}
-        </span>
-      )}
       <button
         className={`save-state ${dirty ? 'dirty' : ''} ${stuck ? 'stuck' : ''} ${flash && !dirty ? 'flash' : ''}`}
         onClick={() => void (stuckElsewhere ? showUnsynced() : saveFile())}

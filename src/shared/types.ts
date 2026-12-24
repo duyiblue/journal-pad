@@ -122,8 +122,6 @@ export interface SessionInfo {
   fileCreatedAt: number;
   savedAt: number;
   saveCount: number;
-  /** 下次保存时文件里的图片大约有多少字节（到了一定程度，状态栏提醒：文件越大，保存越慢）。 */
-  imageBytes: number;
 }
 
 export interface SessionState {

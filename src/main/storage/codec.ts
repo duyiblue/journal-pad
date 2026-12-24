@@ -1,29 +1,32 @@
 /**
- * 明文 payload 的布局（解密之后看到的东西）：
+ * 明文 payload 的布局（正文块解密之后看到的东西）：
  *
  *    0.. 3  魔数 "JPDB"
- *    4.. 7  payload 版本（大端 u32，目前为 1）
+ *    4.. 7  payload 版本（大端 u32，目前为 3）
  *    8..11  索引长度 L（大端 u32）
  *   12..15  保留（0）
  *   16..    索引：L 字节的 UTF-8 JSON
- *   之后    内容块区：各篇文章（及其历史版本）的正文、图片，首尾相接
+ *   之后    内容块区：各篇文章（及其历史版本）的正文，首尾相接
  *
- * 索引里保存所有元数据；正文、图片通过 [偏移, 长度, 编码] 三元组引用内容块区。
+ * 索引里保存所有元数据；正文通过 [偏移, 长度, 编码] 三元组引用内容块区。
  * 这样打开文件时只需解析索引，正文按需解压；保存时未改动的正文原样拷贝，不必重新序列化。
+ *
+ * 图片不在 payload 里，在文件的图片区（见 container.ts）；索引的 assets 记着每一张在哪儿、用哪把密钥解。
  */
 
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import { JournalPadError } from '../../shared/errors';
-import { isAssetId, isImageType } from '../../shared/assets';
+import { isAssetId, isImageType, type ImageType } from '../../shared/assets';
 import { t, type Messages } from '../../shared/i18n';
 import { isValidStamp } from '../../shared/time';
 import type { Category, FileSettings, Tag } from '../../shared/types';
+import { FILE_PAD_BLOCK, sealedImageSize } from './container';
 
 export const PAYLOAD_MAGIC = Buffer.from('JPDB', 'latin1');
-export const PAYLOAD_VERSION = 2;
+export const PAYLOAD_VERSION = 3;
 export const PAYLOAD_HEAD_SIZE = 16;
 
-/** 内容块编码：0 = 原样（正文是 UTF-8 JSON；图片就是图片文件的字节）；1 = raw deflate 压缩后的 UTF-8 JSON（只用于正文）。 */
+/** 内容块编码：0 = 原样的 UTF-8 JSON；1 = raw deflate 压缩后的 UTF-8 JSON。 */
 export const CODEC_RAW = 0;
 export const CODEC_DEFLATE = 1;
 
@@ -37,7 +40,7 @@ export interface VersionEntry {
   title: string;
   words: number;
   blob: BlobRef;
-  /** 这一版正文里用到的图片（文件里有的那些）；没有就省略。 */
+  /** 这一版正文里用到的图片；没有就省略。 */
   assets?: string[];
 }
 
@@ -55,19 +58,36 @@ export interface ArticleEntry {
   excerpt: string;
   modified: number[];
   blob: BlobRef;
-  /** 正文里用到的图片（文件里有的那些）；没有就省略。保存时据此只写还用得着的图片，不必解开每一篇正文去找。 */
+  /**
+   * 正文里用到的图片；没有就省略。保存时据此只留还用得着的图片，不必解开每一篇正文去找。
+   * 正文里有的就写上，哪怕文件里没有那张图（找不到了）：以后把它重新放进来，才知道这里也用着它。
+   */
   assets?: string[];
   versions: VersionEntry[];
 }
 
-/** 文件里的一份二进制内容（目前只有图片）。 */
-export interface AssetEntry {
-  /** 字节 SHA-256 的前 16 字节，base64url。 */
-  id: string;
-  /** MIME 类型，例如 image/jpeg。 */
-  type: string;
-  /** 编码总是 0：存的就是原来的字节。 */
-  blob: BlobRef;
+/** 一张图片：索引、恢复日志里记的都是这几样。字节另外存放，封成一段（见 container.ts 的 sealImage），凭 key 解开。 */
+export interface ImageRecord {
+  /** 原图字节 SHA-256 的前 16 字节，base64url。 */
+  readonly id: string;
+  readonly type: ImageType;
+  /** 原图有多少字节。 */
+  readonly size: number;
+  /** HEIC 照片的那一段里，原图后面还跟着一份 JPEG（显示时用它），这是它的字节数；别的格式没有。 */
+  readonly jpeg?: number;
+  /** 这一段的密钥：32 字节随机数，base64url。 */
+  readonly key: string;
+}
+
+/** 文件里的一张图片：再加上它在图片区里的位置。 */
+export interface AssetEntry extends ImageRecord {
+  /** 那一段从图片区的第几个字节开始（FILE_PAD_BLOCK 的整数倍）；长度由 sealedLength 算出来。 */
+  readonly at: number;
+}
+
+/** 一张图片加密好的那一段有多长。 */
+export function sealedLength(image: ImageRecord): number {
+  return sealedImageSize(image.size + (image.jpeg ?? 0));
 }
 
 export interface IndexJson {
@@ -132,17 +152,18 @@ export function encodePayload(index: IndexJson, blobs: readonly Buffer[]): Buffe
   return [head, indexBuf, ...blobs];
 }
 
-export function decodePayload(payload: Buffer): { index: IndexJson; blobArea: Buffer } {
+/** imageBytes：文件的图片区有多长（在文件头里），索引里的图片都得落在里面。 */
+export function decodePayload(payload: Buffer, imageBytes: number): { index: IndexJson; blobArea: Buffer } {
   const end = PAYLOAD_HEAD_SIZE + (payload.length >= PAYLOAD_HEAD_SIZE ? payload.readUInt32BE(8) : 0);
   const blobArea = payload.subarray(Math.min(end, payload.length));
-  return { index: readIndex(payload.subarray(0, end), blobArea.length), blobArea };
+  return { index: readIndex(payload.subarray(0, end), blobArea.length, imageBytes), blobArea };
 }
 
 /**
- * encodePayload 的结果（还没拼成一整块）读回来：保存前自检用，不必为此再拼出一份和整个文件一样大的内存。
+ * encodePayload 的结果（还没拼成一整块）读回来：保存前自检用，不必为此再拼出一份同样大的内存。
  * blob(ref)：内容块区里 ref 指的那一段。
  */
-export function decodeParts(parts: readonly Buffer[]): { index: IndexJson; blob: (ref: BlobRef) => Buffer } {
+export function decodeParts(parts: readonly Buffer[], imageBytes: number): { index: IndexJson; blob: (ref: BlobRef) => Buffer } {
   const [head, indexBuf, ...blobs] = parts;
   const starts: number[] = [];
   let areaLen = 0;
@@ -150,10 +171,10 @@ export function decodeParts(parts: readonly Buffer[]): { index: IndexJson; blob:
     starts.push(areaLen);
     areaLen += b.length;
   }
-  const index = readIndex(Buffer.concat([head ?? Buffer.alloc(0), indexBuf ?? Buffer.alloc(0)]), areaLen);
+  const index = readIndex(Buffer.concat([head ?? Buffer.alloc(0), indexBuf ?? Buffer.alloc(0)]), areaLen, imageBytes);
   const blob = (ref: BlobRef): Buffer => {
     if (blobs.length === 0) return Buffer.alloc(0);
-    // 正文、图片都是一块一块放进去的：找到 ref 开始的那一块（二分查找）。跨了块的 ref 取出来会短一截，比对时自然对不上。
+    // 正文是一块一块放进去的：找到 ref 开始的那一块（二分查找）。跨了块的 ref 取出来会短一截，比对时自然对不上。
     let lo = 0;
     let hi = starts.length - 1;
     while (lo < hi) {
@@ -167,8 +188,8 @@ export function decodeParts(parts: readonly Buffer[]): { index: IndexJson; blob:
   return { index, blob };
 }
 
-/** payload 开头的 16 字节加上索引：认出版本，解析并校验索引。blobAreaLen 是后面的内容块区有多长。 */
-function readIndex(start: Buffer, blobAreaLen: number): IndexJson {
+/** payload 开头的 16 字节加上索引：认出版本，解析并校验索引。blobAreaLen 是后面的内容块区有多长，imageBytes 是文件的图片区有多长。 */
+function readIndex(start: Buffer, blobAreaLen: number, imageBytes: number): IndexJson {
   if (start.length < PAYLOAD_HEAD_SIZE || !start.subarray(0, 4).equals(PAYLOAD_MAGIC)) {
     throw new JournalPadError('CORRUPT', t().errors.payloadUnrecognized);
   }
@@ -185,7 +206,7 @@ function readIndex(start: Buffer, blobAreaLen: number): IndexJson {
   } catch {
     throw new JournalPadError('CORRUPT', t().errors.indexUnparsable);
   }
-  return validateIndex(parsed, blobAreaLen);
+  return validateIndex(parsed, blobAreaLen, imageBytes);
 }
 
 // ---------------------------------------------------------------------------
@@ -196,6 +217,8 @@ function readIndex(start: Buffer, blobAreaLen: number): IndexJson {
 // ---------------------------------------------------------------------------
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+/** 32 字节的 base64url。 */
+const IMAGE_KEY_RE = /^[A-Za-z0-9_-]{43}$/;
 
 /** 索引里出问题的是哪一部分（说明文字见 i18n 的 errors.indexPart）。 */
 type IndexPart = keyof Messages['errors']['indexPart'];
@@ -229,10 +252,38 @@ function checkBlob(v: unknown, areaLen: number): BlobRef {
   return [off, len, codec];
 }
 
-/** 一份正文用到的图片列表：要么没有，要么每一项都是文件里有的图片。 */
-function checkAssetList(v: unknown, known: ReadonlySet<string>, part: IndexPart): string[] | undefined {
+/** 校验一张图片的记录（索引、恢复日志里都有）；不合法就返回 null。 */
+export function checkImageRecord(v: unknown): ImageRecord | null {
+  if (!isObj(v) || !isAssetId(v.id) || !isImageType(v.type) || !isCount(v.size) || v.size === 0) return null;
+  if (typeof v.key !== 'string' || !IMAGE_KEY_RE.test(v.key)) return null;
+  const record: ImageRecord = { id: v.id, type: v.type, size: v.size, key: v.key };
+  // 后面跟着 JPEG 的只有 HEIC，而 HEIC 一定跟着（没有它就显示不出来）。
+  if (v.type !== 'image/heic') return v.jpeg === undefined ? record : null;
+  return isCount(v.jpeg) && v.jpeg > 0 ? { ...record, jpeg: v.jpeg } : null;
+}
+
+/** 图片表：每一张都合法、都在图片区里面，互不重复，也互不重叠。 */
+function checkAssets(list: readonly unknown[], imageBytes: number): AssetEntry[] {
+  const assets = list.map((x): AssetEntry => {
+    const record = checkImageRecord(x);
+    const at = (x as { at?: unknown } | null)?.at;
+    if (!record || !isCount(at) || at % FILE_PAD_BLOCK !== 0) bad('asset');
+    return { ...record, at };
+  });
+  if (new Set(assets.map((x) => x.id)).size !== assets.length) bad('duplicateAsset');
+  let end = 0;
+  for (const x of [...assets].sort((a, b) => a.at - b.at)) {
+    if (x.at < end) bad('assetRange');
+    end = x.at + sealedLength(x);
+  }
+  if (end > imageBytes) bad('assetRange');
+  return assets;
+}
+
+/** 一份正文用到的图片列表。 */
+function checkAssetList(v: unknown, part: IndexPart): string[] | undefined {
   if (v === undefined) return undefined;
-  if (!Array.isArray(v) || !v.every((id) => typeof id === 'string' && known.has(id))) bad(part);
+  if (!Array.isArray(v) || !v.every(isAssetId)) bad(part);
   return [...new Set(v as string[])];
 }
 
@@ -241,7 +292,7 @@ function checkNamed(v: unknown, what: 'category' | 'tag'): Category {
   return { id: v.id as string, name: v.name as string, createdAt: v.createdAt as number };
 }
 
-export function validateIndex(raw: unknown, blobAreaLen: number): IndexJson {
+export function validateIndex(raw: unknown, blobAreaLen: number, imageBytes: number): IndexJson {
   if (!isObj(raw)) bad('root');
   if (raw.v !== PAYLOAD_VERSION) bad('version');
   if (!isId(raw.fileId)) bad('fileId');
@@ -249,14 +300,7 @@ export function validateIndex(raw: unknown, blobAreaLen: number): IndexJson {
   if (typeof raw.rev !== 'string' || raw.rev.length === 0 || raw.rev.length > 64) bad('rev');
   if (!Array.isArray(raw.categories) || !Array.isArray(raw.tags) || !Array.isArray(raw.articles) || !Array.isArray(raw.assets)) bad('lists');
 
-  const assets: AssetEntry[] = raw.assets.map((x) => {
-    if (!isObj(x) || !isAssetId(x.id) || !isImageType(x.type)) bad('asset');
-    const blob = checkBlob(x.blob, blobAreaLen);
-    if (blob[2] !== CODEC_RAW) bad('contentCodec');
-    return { id: x.id as string, type: x.type as string, blob };
-  });
-  const assetIds = new Set(assets.map((x) => x.id));
-  if (assetIds.size !== assets.length) bad('duplicateAsset');
+  const assets = checkAssets(raw.assets, imageBytes);
 
   const categories = raw.categories.map((c) => checkNamed(c, 'category'));
   const tags: Tag[] = raw.tags.map((t) => checkNamed(t, 'tag'));
@@ -282,7 +326,7 @@ export function validateIndex(raw: unknown, blobAreaLen: number): IndexJson {
     const versions: VersionEntry[] = a.versions.map((v) => {
       if (!isObj(v) || !isTime(v.t) || typeof v.title !== 'string' || !isCount(v.words)) bad('versionEntry');
       const entry: VersionEntry = { t: v.t as number, title: v.title as string, words: v.words as number, blob: checkBlob(v.blob, blobAreaLen) };
-      const used = checkAssetList(v.assets, assetIds, 'versionEntry');
+      const used = checkAssetList(v.assets, 'versionEntry');
       if (used) entry.assets = used;
       return entry;
     });
@@ -302,7 +346,7 @@ export function validateIndex(raw: unknown, blobAreaLen: number): IndexJson {
       blob: checkBlob(a.blob, blobAreaLen),
       versions,
     };
-    const used = checkAssetList(a.assets, assetIds, 'articleAssets');
+    const used = checkAssetList(a.assets, 'articleAssets');
     if (used) entry.assets = used;
     return entry;
   });

@@ -8,9 +8,9 @@
  *   1. 生成一个用“正式强度”密钥派生（scrypt N = 2^18）加密的示例文件；
  *   2. 启动打包好的应用并让它打开这个文件：第一次打开先选界面语言（这里选英文，顺便确认英文那套文案在包里），
  *      然后错误的密码被拒绝，正确的密码能进去；
- *   3. 新建一篇文章、加粗、保存；粘贴一张 PNG 和一张 HEIC 照片（HEIC 由 macOS 自己转成 JPEG），都显示得出来，再保存；
+ *   3. 新建一篇文章、加粗、保存；粘贴一张 PNG 和一张 HEIC 照片（显示 HEIC 用的 JPEG 由 macOS 自己转），都显示得出来，再保存；
  *      确认自带的字体都在包里、读得进来；确认这期间整个进程树没有任何对外的网络连接；
- *   4. 退出后用独立的 Python 解密工具确认改动和图片确实写进了文件（PNG 一字节不差），且磁盘上没有明文（图片的字节也算）；
+ *   4. 退出后用独立的 Python 解密工具确认改动和图片确实写进了文件（两张都是原图，一字节不差），且磁盘上没有明文（图片的字节也算）；
  *   5. 再启动一次：不再问语言，仍是英文界面；从“最近打开”进入，确认内容和格式都在。
  *
  * 动手之前先核对成品的 Info.plist：应用名、标识、关联的文件扩展名都和配置一致。
@@ -25,7 +25,7 @@
 import { chromium } from '@playwright/test';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -244,7 +244,7 @@ async function main() {
     step('新建文章、加粗、⌘S 保存（保存之前文件一个字节都没变）');
 
     // 图片：粘贴一张 PNG、一张 HEIC 照片（和粘贴截图、复制来的图片走同一条路）。页面要显示得出来：
-    // blob: 网址没有被页面的安全策略挡住；HEIC 由打包后的主进程交给 macOS 转成 JPEG，大小不变。
+    // blob: 网址没有被页面的安全策略挡住；显示 HEIC 用的 JPEG 由打包后的主进程交给 macOS 去转，这张不大，像素大小不变。
     const png = makePng(320, 200);
     const pngPath = join(tmp, 'photo.png');
     const heicPath = join(tmp, 'IMG_0001.HEIC');
@@ -264,11 +264,26 @@ async function main() {
     await page.keyboard.press('Meta+ArrowDown');
     await pasteFile(png, 'photo.png', 'image/png');
     await waitFor('粘贴的 PNG 显示出来', async () => (await shownSizes()).join() === '320x200');
-    await pasteFile(await readFile(heicPath), 'IMG_0001.HEIC', 'image/heic');
+    const heic = await readFile(heicPath);
+    await pasteFile(heic, 'IMG_0001.HEIC', 'image/heic');
     await waitFor('粘贴的 HEIC 照片转好、显示出来', async () => (await shownSizes()).join() === '320x200,320x200');
     await page.keyboard.press('Meta+s');
     await waitFor('保存完成', async () => !/dirty/.test((await page.getByTestId('save-state').getAttribute('class')) ?? ''));
-    step('粘贴一张 PNG、一张 HEIC 照片：都显示得出来（HEIC 转好了，大小不变），保存');
+    step('粘贴一张 PNG、一张 HEIC 照片：都显示得出来，保存');
+
+    // 图片存进去以后，再保存不会碰它们：新文件从旧文件克隆来（创建时间跟着旧文件），图片区一个字节都不变。
+    const withImages = await readFile(file);
+    const imageArea = (raw) => raw.subarray(80, 80 + raw.readUInt32BE(76) * 65536); // 见 docs/FILE_FORMAT.md
+    const { birthtimeMs } = await stat(file);
+    if (imageArea(withImages).length === 0) fail('图片没有写进文件的图片区');
+    await page.keyboard.press('Meta+ArrowDown');
+    await page.keyboard.type('照片下面又写了一句');
+    await page.keyboard.press('Meta+s');
+    await waitFor('又保存了一次', async () => !(await readFile(file)).equals(withImages));
+    await waitFor('保存完成', async () => !/dirty/.test((await page.getByTestId('save-state').getAttribute('class')) ?? ''));
+    if (!imageArea(await readFile(file)).equals(imageArea(withImages))) fail('只改了文字，文件里的图片却动了');
+    if ((await stat(file)).birthtimeMs !== birthtimeMs) fail('保存时没有用上克隆，图片又重新写了一遍');
+    step('又写了一句再保存：文件里的图片原封不动，没有重写');
 
     // 自带字体：每一款都读得进来（放在查网络连接之前：读字体也不许碰网络）；许可文件带在成品里
     const faces = await page.evaluate(
@@ -298,7 +313,7 @@ async function main() {
     const secrets = [BODY, PASSWORD, '日记', '今天起得很早'].map((text) => Buffer.from(text));
     // 图片也是内容：它压缩之后的那段字节不能原样出现在磁盘上
     const idat = png.subarray(png.indexOf('IDAT') + 4, png.indexOf('IDAT') + 4 + 48);
-    secrets.push(idat);
+    secrets.push(idat, heic.subarray(-48));
     const others = await filesUnder(userData);
     for (const p of [file, ...others]) {
       const raw = await readFile(p);
@@ -328,11 +343,11 @@ async function main() {
       execFileSync('python3', [join(ROOT, 'tools', 'decrypt.py'), file, '--images', exported], { env: { ...process.env, JOURNAL_PAD_PASSWORD: PASSWORD }, stdio: 'ignore' });
       const names = (await readdir(exported)).sort();
       const pngs = names.filter((n) => n.endsWith('.png'));
-      const jpgs = names.filter((n) => n.endsWith('.jpg'));
-      if (names.length !== 2 || pngs.length !== 1 || jpgs.length !== 1) fail(`导出的图片不对：${names.join('、') || '一张都没有'}`);
+      const heics = names.filter((n) => n.endsWith('.heic'));
+      if (names.length !== 2 || pngs.length !== 1 || heics.length !== 1) fail(`导出的图片不对：${names.join('、') || '一张都没有'}`);
       if (!(await readFile(join(exported, pngs[0]))).equals(png)) fail('导出的 PNG 和粘贴进去的不是同一份字节');
-      if ((await readFile(join(exported, jpgs[0]))).subarray(0, 3).toString('hex') !== 'ffd8ff') fail('HEIC 照片存进去的不是 JPEG');
-      step(`独立的 Python 工具解密成功：${data.articles.length} 篇，刚写的那一篇内容和格式都在；两张图片都在（PNG 一字节不差，HEIC 存成了 JPEG）`);
+      if (!(await readFile(join(exported, heics[0]))).equals(heic)) fail('导出的 HEIC 和粘贴进去的不是同一份字节');
+      step(`独立的 Python 工具解密成功：${data.articles.length} 篇，刚写的那一篇内容和格式都在；两张图片都在，都是原图，一字节不差`);
     }
 
     // 5. 再次启动：不再问语言；从“最近打开”进入

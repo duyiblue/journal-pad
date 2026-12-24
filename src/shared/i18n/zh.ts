@@ -49,8 +49,6 @@ export const zh = {
     /** 按钮提示里带上快捷键：“加粗（⌘B）” */
     shortcut: (label: string, keys: string) => `${label}（${keys}）`,
     words,
-    /** 多少字节，写成 MB 或 GB。 */
-    bytes: (n: number) => (n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(2)} GB` : `${Math.max(1, Math.round(n / 1024 ** 2))} MB`),
   },
 
   time: {
@@ -197,6 +195,7 @@ export const zh = {
   notices: {
     backupFailed: (reason: string) => `自动备份没有成功（${reason}）。不影响正常保存。`,
     journalFailed: (reason: string) => `崩溃恢复数据没有写入成功（${reason}）。不影响正常保存。`,
+    imageLost: '有图片找不到了，没能存进文件：存着它的地方被别的程序删掉或者改写了。文字照常保存。显示“图片缺失”的地方，请重新放一次图片（也可以到自动备份里找）。',
   },
 
   errors: {
@@ -259,11 +258,10 @@ export const zh = {
     // 图片
     imageUnsupported: '不认识这种图片格式。能放进来的是 JPEG、PNG、GIF、WebP、AVIF 和 HEIC，别的格式请先导出成 JPEG 或 PNG。',
     imageTooLarge: (max: number) => `这张图片太大了：单张不能超过 ${Math.round(max / 1024 / 1024)} MB`,
-    imagesFull: '这个文件里的图片太多了：再放进来，文件就大到打不开了。可以把一部分文章放到另一个文件里。',
     imageNotFound: '找不到这张图片',
     heicFailed: 'HEIC 照片转换失败。请在“照片”或“预览”里把它导出成 JPEG，再放进来。',
     heicUnsupported: '这台电脑上没法转换 HEIC 照片，请先把它导出成 JPEG。',
-    fileTooLarge: '文件太大了，存下去就再也打不开，所以没有保存（磁盘上的文件没有被改动）。请删掉一些图片再保存。',
+    fileTooLarge: '文件里的文字和历史版本太多了，存下去就再也打不开，所以没有保存（磁盘上的文件没有被改动）。请把一部分文章放到另一个文件里。',
     articleNotFound: '找不到这篇文章',
     versionNotFound: '找不到这个历史版本（可能已被自动精简）',
     categoryNotFound: '类别不存在',
@@ -279,6 +277,7 @@ export const zh = {
     // 文件格式
     notJournalPad: `这不是一个${APP_NAME}文件`,
     tooNew: `这个文件由更新版本的${APP_NAME}创建，请升级软件后再打开`,
+    tooOld: `这个文件是旧版${APP_NAME}存的，格式已经换了，这个版本打不开它。文件本身没有损坏，也没有被改动。`,
     unknownCodec: '文件使用了本版本不认识的内容编码，请升级软件',
     inflateFailed: '文章内容解压失败，文件可能已损坏',
     indexTooLarge: '文件索引过大',
@@ -317,6 +316,7 @@ export const zh = {
       writer: '写入者标识',
       asset: '图片',
       duplicateAsset: '图片重复',
+      assetRange: '图片的位置',
       articleAssets: '文章用到的图片',
     },
     kdfParamsInvalid: '文件头中的密钥参数不合法，文件可能已损坏',
@@ -736,8 +736,6 @@ export const zh = {
     zoomOut: '缩小',
     zoomReset: '恢复 100%',
     zoomIn: '放大',
-    images: (size: string) => `图片 ${size}`,
-    imagesTitle: (limit: string) => `这个文件里的图片已经不少了：文件越大，打开、保存就越慢。一个文件里的图片最多 ${limit}。`,
   },
 
   password: {
@@ -976,7 +974,7 @@ export const zh = {
       {
         heading: '图片、表格与聊天记录',
         items: [
-          '点工具栏上的图片按钮（或者菜单“插入 › 图片…”）选图片，也可以直接粘贴截图、把图片文件拖进正文。图片原样存进文件里（同样是加密的），iPhone 拍的 HEIC 照片会先转成 JPEG。',
+          '点工具栏上的图片按钮（或者菜单“插入 › 图片…”）选图片，也可以直接粘贴截图、把图片文件拖进正文。存进文件的都是原图，一个字节也不改（同样是加密的），放多少张都行。',
           `表格从工具栏上的表格按钮插入，拖着选几行几列。[[Tab]] 到下一格，在最后一格按 [[Tab]] 加一行。光标在表格里时，同一个按钮（或者右键菜单）里有增删行列、合并拆分单元格、标题行。拖两列之间的线可以调列宽。`,
           '聊天记录从工具栏上的气泡按钮插入：先排好有几条消息、各是谁说的，再填上对方的名字和每条消息。写完一条按 [[回车]] 写下一条，按 [[Tab]] 换成另一方说的，[[⇧回车]] 在一条消息里换行；在空着的最后一条上按 [[回车]]，就到下面接着写正文。光标在聊天记录里时，同一个按钮（或者右键菜单）里有插入、删除消息。',
           '图片、表格、聊天记录都独占一行。点图片（表格和聊天记录点左上角的小方块）就选中它，可以删除、复制、拖到别处，用工具栏上的左、中、右对齐；拖四个角改大小，双击角上的把手回到自动大小。',

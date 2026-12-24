@@ -362,25 +362,25 @@ export function registerIpc(deps: Deps): void {
     addImage(ctx, bytes) {
       const s = needEditable(ctx);
       if (!(bytes instanceof Uint8Array) || bytes.length > 4 * MAX_IMAGE_BYTES) throw new JournalPadError('INVALID', t().errors.invalidArg);
-      return addImage(s.vault, bytes);
+      return addImage(s, bytes);
     },
 
     async chooseImages(ctx) {
       needEditable(ctx);
       const paths = await pickImagePaths(ctx.win);
       // 对话框开着的时候，文件可能被关掉了：那就不放了。
-      return paths.length ? addImageFiles(needEditable(ctx).vault, paths) : { added: [], failed: [] };
+      return paths.length ? addImageFiles(needEditable(ctx), paths) : { added: [], failed: [] };
     },
 
     getImage(ctx, id) {
-      return need(ctx).vault.getAsset(str(id));
+      return need(ctx).readImage(str(id));
     },
 
     async saveImage(ctx, id) {
-      const { type, bytes } = need(ctx).vault.getAsset(str(id));
+      const { type, bytes } = await need(ctx).readImage(str(id), true);
       const path = await pickImageSavePath(ctx.win, `${t().files.imageName}.${IMAGE_EXTENSIONS[type]}`);
       if (!path) return false;
-      await writeFileAtomic(path, bytes);
+      await writeFileAtomic(path, Buffer.from(bytes));
       return true;
     },
 

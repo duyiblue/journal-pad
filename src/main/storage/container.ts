@@ -1,15 +1,22 @@
 /**
- * 加密容器：把一段明文（payload）封装成磁盘上的 .jp 文件，以及崩溃恢复日志。
+ * 加密容器：.jp 文件里的两种密文块（正文块、图片），以及崩溃恢复日志。这里只管字节，读写磁盘见 jpFile.ts。
  *
- * 设计目标：拿到文件的人如果没有密码，除了“这是一个日本文件”和它的大致长度之外，什么都看不出来。
- *   - 全部内容（包括文章数量、标题、标签、时间）都在同一个密文块里；
- *   - 密文长度向上填充到 64 KiB 的整数倍，所以连“今天有没有写东西”都很难从文件大小看出来；
- *   - 头部只含解密所必需的公开参数（盐、KDF 参数、随机数），并作为附加数据参与认证，任何篡改都会被发现。
+ * 一个 .jp 文件由三部分组成：
+ *   - 文件头：80 字节，明文；
+ *   - 图片区：一张图片一段，各用各的随机密钥加密（sealImage）。写进去以后不再改动，保存时原样留着；
+ *   - 正文块：除了图片以外的全部内容（索引、每篇文章和它的历史版本），连同每张图片的密钥和位置，都在这一个密文块里，
+ *     一直到文件末尾。它和文件头一起（sealFile），每次保存整块重写。
+ *
+ * 设计目标：拿到文件的人如果没有密码，除了“这是一个日本文件”、图片区和正文块各自的大致长度之外，什么都看不出来。
+ *   - 文章数量、标题、标签、时间、有几张图片，都在正文块里；从外面看，图片区是一整片随机字节，分不出段落；
+ *   - 正文块和每一张图片都填充到 64 KiB 的整数倍，所以连“今天有没有写东西”都很难从文件大小看出来；
+ *   - 头部只含解密所必需的公开参数（盐、KDF 参数、随机数、图片区的长度），并作为附加数据参与认证，任何篡改都会被发现。
  *
  * 密码学选择（全部来自 Node/Electron 内置的 crypto，没有自己实现任何算法）：
  *   - 密钥派生：scrypt（N = 2^18, r = 8, p = 1，约 256 MiB 内存、半秒左右），输出 96 字节，
  *     依次切成 文件密钥 / 恢复日志密钥 / 校验密钥；
- *   - 加密与认证：AES-256-GCM，每次写入使用新的 96 位随机数。
+ *   - 加密与认证：AES-256-GCM，每次写入使用新的 96 位随机数。图片的密钥是随机生成的，和密码无关，一张一把，只用一次：
+ *     改密码只需要重写正文块。
  *
  * 完整的格式说明见 docs/FILE_FORMAT.md；tools/decrypt.py 是一份独立的 Python 解密实现。
  */
@@ -21,7 +28,7 @@ import { t } from '../../shared/i18n';
 // ---- 文件头布局（共 80 字节）------------------------------------------------
 //  0.. 5  魔数 "JNLPAD"（Journal Pad）
 //  6      0x00
-//  7      容器版本（1）
+//  7      容器版本（2）
 //  8      KDF 编号（1 = scrypt）
 //  9      加密算法编号（1 = AES-256-GCM）
 // 10      scrypt log2(N)
@@ -30,16 +37,16 @@ import { t } from '../../shared/i18n';
 // 13..15  保留（0）
 // 16..47  盐（32 字节，每次设置密码时重新随机生成）
 // 48..63  密钥校验值（16 字节）
-// 64..75  GCM 随机数（12 字节，每次写入重新随机生成）
-// 76..79  保留（0）
-// 之后：密文（与明文等长），最后 16 字节是 GCM 认证标签。
+// 64..75  正文块的 GCM 随机数（12 字节，每次写入重新随机生成）
+// 76..79  图片区有多长，以 64 KiB 为单位（大端 u32）
+// 之后：图片区，然后是正文块：密文（与明文等长），最后 16 字节是 GCM 认证标签。
 //
 // 明文 = 8 字节大端 payload 长度 ‖ payload ‖ 全零填充。
 // ---------------------------------------------------------------------------
 
 export const FILE_MAGIC = Buffer.from('JNLPAD', 'latin1');
 export const FILE_HEADER_SIZE = 80;
-export const FILE_VERSION = 1;
+export const FILE_VERSION = 2;
 export const KDF_SCRYPT = 1;
 export const CIPHER_AES_256_GCM = 1;
 export const SALT_SIZE = 32;
@@ -49,10 +56,10 @@ export const TAG_SIZE = 16;
 export const KEY_SIZE = 32;
 export const FILE_PAD_BLOCK = 64 * 1024;
 /**
- * 一个文件最多多大。打开时整个文件是一次读进内存、一次解密的，而这两步一次都只能处理不到 2 GiB：
- * 再大的文件写得出去，却再也打不开。所以宁可不写（见 sealFile）；图片的总量也因此有上限（见 shared/assets.ts）。
+ * 文件头加正文块最多多大。它们是一次读进内存、一次解密的，而这两步一次都只能处理不到 2 GiB：
+ * 再大的写得出去，却再也打不开，所以宁可不写（见 sealFile）。图片不在里面，总量没有限制。
  */
-export const MAX_FILE_BYTES = 2 ** 31 - FILE_PAD_BLOCK;
+export const MAX_SEALED_BYTES = 2 ** 31 - FILE_PAD_BLOCK;
 
 const OFF_VERSION = 7;
 const OFF_KDF = 8;
@@ -63,6 +70,7 @@ const OFF_P = 12;
 const OFF_SALT = 16;
 const OFF_KCV = 48;
 const OFF_NONCE = 64;
+const OFF_IMAGE_BLOCKS = 76;
 
 // ---- 恢复日志头布局（共 32 字节）-------------------------------------------
 //  0.. 5  魔数 "JPJRNL"
@@ -108,6 +116,8 @@ export interface FileHeader {
   salt: Buffer;
   kcv: Buffer;
   nonce: Buffer;
+  /** 图片区有多长（字节，FILE_PAD_BLOCK 的整数倍）。 */
+  imageBytes: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -203,6 +213,7 @@ export function parseFileHeader(buf: Buffer): FileHeader {
   if (version > FILE_VERSION) {
     throw new JournalPadError('TOO_NEW', t().errors.tooNew);
   }
+  if (version > 0 && version < FILE_VERSION) throw new JournalPadError('TOO_OLD', t().errors.tooOld);
   if (version !== FILE_VERSION || buf[OFF_KDF] !== KDF_SCRYPT || buf[OFF_CIPHER] !== CIPHER_AES_256_GCM) {
     throw new JournalPadError('CORRUPT', t().errors.headerUnrecognized);
   }
@@ -214,10 +225,11 @@ export function parseFileHeader(buf: Buffer): FileHeader {
     salt: Buffer.from(buf.subarray(OFF_SALT, OFF_SALT + SALT_SIZE)),
     kcv: Buffer.from(buf.subarray(OFF_KCV, OFF_KCV + KCV_SIZE)),
     nonce: Buffer.from(buf.subarray(OFF_NONCE, OFF_NONCE + NONCE_SIZE)),
+    imageBytes: buf.readUInt32BE(OFF_IMAGE_BLOCKS) * FILE_PAD_BLOCK,
   };
 }
 
-function buildFileHeader(km: KeyMaterial, nonce: Buffer): Buffer {
+function buildFileHeader(km: KeyMaterial, nonce: Buffer, imageBytes: number): Buffer {
   validateKdf(km.kdf);
   const h = Buffer.alloc(FILE_HEADER_SIZE);
   FILE_MAGIC.copy(h, 0);
@@ -230,6 +242,7 @@ function buildFileHeader(km: KeyMaterial, nonce: Buffer): Buffer {
   km.salt.copy(h, OFF_SALT);
   keyCheckValue(km.keys).copy(h, OFF_KCV);
   nonce.copy(h, OFF_NONCE);
+  h.writeUInt32BE(imageBytes / FILE_PAD_BLOCK, OFF_IMAGE_BLOCKS);
   return h;
 }
 
@@ -286,18 +299,21 @@ function unseal(key: Buffer, buf: Buffer, headerSize: number, nonce: Buffer): Bu
   return plain.subarray(LEN_PREFIX, LEN_PREFIX + Number(len));
 }
 
-/** 把 payload（可以分成多段传入，避免额外拼接）加密成完整的文件内容。 */
-export function sealFile(parts: readonly Buffer[], km: KeyMaterial): Buffer {
+/**
+ * 把 payload（可以分成多段传入，避免额外拼接）加密成文件头 ‖ 正文块。
+ * 写进文件时，中间隔着图片区（imageBytes 那么长）；没有图片时，这就是整个文件。
+ */
+export function sealFile(parts: readonly Buffer[], km: KeyMaterial, imageBytes = 0): Buffer {
   let payloadLen = 0;
   for (const p of parts) payloadLen += p.length;
-  if (FILE_HEADER_SIZE + LEN_PREFIX + payloadLen + TAG_SIZE > MAX_FILE_BYTES) throw new JournalPadError('INVALID', t().errors.fileTooLarge);
+  if (FILE_HEADER_SIZE + LEN_PREFIX + payloadLen + TAG_SIZE > MAX_SEALED_BYTES) throw new JournalPadError('INVALID', t().errors.fileTooLarge);
   const nonce = randomBytes(NONCE_SIZE);
-  return seal(km.keys.fileKey, buildFileHeader(km, nonce), nonce, parts, FILE_PAD_BLOCK);
+  return seal(km.keys.fileKey, buildFileHeader(km, nonce, imageBytes), nonce, parts, FILE_PAD_BLOCK);
 }
 
 /**
- * 封装好的文件解开之后，是不是正好就是 parts 这份 payload（连同长度前缀和填充），认证标签也对。
- * 一块一块解密、一块一块比：不必再占一份和整个文件一样大的内存（保存前自检用，见 FileSession）。
+ * 封装好的文件头 ‖ 正文块解开之后，是不是正好就是 parts 这份 payload（连同长度前缀和填充），认证标签也对。
+ * 一块一块解密、一块一块比：不必再占一份同样大的内存（保存前自检用，见 FileSession）。
  */
 export function opensTo(file: Buffer, keys: Keys, parts: readonly Buffer[]): boolean {
   const header = parseFileHeader(file);
@@ -348,7 +364,7 @@ export function checkKeys(header: FileHeader, keys: Keys): boolean {
   return timingSafeEqual(header.kcv, keyCheckValue(keys));
 }
 
-/** 解密文件，返回 payload。密码不对抛 BAD_PASSWORD，内容损坏抛 CORRUPT。 */
+/** 解密文件头 ‖ 正文块，返回 payload。密码不对抛 BAD_PASSWORD，内容损坏抛 CORRUPT。 */
 export function openFile(file: Buffer, keys: Keys): Buffer {
   const header = parseFileHeader(file);
   if (!checkKeys(header, keys)) throw new JournalPadError('BAD_PASSWORD', t().errors.badPassword);
@@ -356,20 +372,43 @@ export function openFile(file: Buffer, keys: Keys): Buffer {
 }
 
 // ---------------------------------------------------------------------------
+// 图片
+//
+// 一张图片一段：随机数（12 字节，兼作附加数据）‖ 密文 ‖ 认证标签，明文的排法和正文块一样，也填充到 64 KiB 的整数倍。
+// 密钥是现生成的随机数，只用来加密这一张。加密好的这一段从此不再改动：放在恢复日志旁边等着保存时、
+// 写进文件之后，都是同样的字节。
+// ---------------------------------------------------------------------------
+
+/** 一张 size 字节的图片加密之后占多长。 */
+export function sealedImageSize(size: number): number {
+  return Math.ceil((NONCE_SIZE + LEN_PREFIX + size + TAG_SIZE) / FILE_PAD_BLOCK) * FILE_PAD_BLOCK;
+}
+
+export function newImageKey(): Buffer {
+  return randomBytes(KEY_SIZE);
+}
+
+export function sealImage(parts: readonly Buffer[], key: Buffer): Buffer {
+  const nonce = randomBytes(NONCE_SIZE);
+  return seal(key, nonce, nonce, parts, FILE_PAD_BLOCK);
+}
+
+/** 解开一张图片。密钥不对、损坏都抛 CORRUPT。 */
+export function openImage(sealed: Buffer, key: Buffer): Buffer {
+  return unseal(key, sealed, NONCE_SIZE, sealed.subarray(0, NONCE_SIZE));
+}
+
+// ---------------------------------------------------------------------------
 // 恢复日志
 // ---------------------------------------------------------------------------
 
-/**
- * 恢复日志用的容器。日志旁边那些图片文件（见 FileSession）也用它，只是按 64 KiB 填充：
- * 和 .jp 文件一样，从文件大小只看得出大致有多大。
- */
-export function sealJournal(payload: Buffer, keys: Keys, padBlock = JOURNAL_PAD_BLOCK): Buffer {
+export function sealJournal(payload: Buffer, keys: Keys): Buffer {
   const nonce = randomBytes(NONCE_SIZE);
   const header = Buffer.alloc(JOURNAL_HEADER_SIZE);
   JOURNAL_MAGIC.copy(header, 0);
   header[7] = JOURNAL_VERSION;
   nonce.copy(header, JOFF_NONCE);
-  return seal(keys.journalKey, header, nonce, [payload], padBlock);
+  return seal(keys.journalKey, header, nonce, [payload], JOURNAL_PAD_BLOCK);
 }
 
 /** 解密恢复日志；任何不对劲（不是日志、密钥不符、损坏）都抛 CORRUPT。 */

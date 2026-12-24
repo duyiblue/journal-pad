@@ -82,12 +82,13 @@ export interface InvokeApi {
   getVersion(id: string, t: number): { title: string; doc: DocJson };
 
   // ---- 图片 ----
-  /** 放进一张图片（粘贴、拖进来的）：认格式，HEIC 先转成 JPEG，存进文件里；返回它的 id。 */
+  /** 放进一张图片（粘贴、拖进来的）：原样存进文件里，返回它的 id。 */
   addImage(bytes: Uint8Array): ImageInfo;
   /** 弹出“插入图片”对话框，把选中的图片一张张放进来（出问题的那几张写在 failed 里：文件名和原因）。用户取消就是空的。 */
   chooseImages(): { added: (ImageInfo & { name: string })[]; failed: { name: string; message: string }[] };
+  /** 取一张图片来显示。HEIC 照片浏览器显示不了，给的是跟着它存的那份 JPEG。 */
   getImage(id: string): { type: ImageType; bytes: Uint8Array };
-  /** “图片另存为…”：弹出保存对话框，把图片原样存出去。返回是否存了。 */
+  /** “图片另存为…”：弹出保存对话框，把原图存出去。返回是否存了。 */
   saveImage(id: string): boolean;
   /** ids 这些文章每天实际写了多少字（从历史版本推算），按日期从旧到新；没动笔的日子不在里面。 */
   getWritingLog(ids: string[]): DayWords[];

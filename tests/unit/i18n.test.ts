@@ -27,7 +27,7 @@ import {
   type Lang,
 } from '../../src/shared/i18n';
 import { formatStampDate, stampWeekday } from '../../src/shared/time';
-import { doc } from './helpers';
+import { doc, payloadOf, vaultOf } from './helpers';
 
 const ROOT = join(__dirname, '..', '..');
 const T0 = Date.UTC(2026, 11, 8, 12, 0, 0);
@@ -394,9 +394,9 @@ describe('跟语言有关的数据', () => {
 
   function saveAndReload(v: Vault, now: number): Vault {
     const prepared = v.prepareSave(now, 'test');
-    const payload = Buffer.concat(prepared.parts);
+    const payload = payloadOf(prepared);
     prepared.commit();
-    return Vault.fromPayload(payload);
+    return vaultOf(payload);
   }
 
   it('保存时兜底建的类别用当前语言起名', () => {

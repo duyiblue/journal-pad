@@ -149,7 +149,7 @@ An image, a table or a chat always stands on a line of its own, with text above 
 
 ![An entry with a photo and a table, each with its caption](docs/images/figures.png)
 
-- **Inserting an image.** Click the image button in the toolbar (or Insert › Image…) and pick one or more images, paste a screenshot or a copied image, or drag image files into the text. The image goes where the cursor is: in the middle of a paragraph, the paragraph is split there. JPEG, PNG, GIF, WebP and AVIF images are stored exactly as they are; HEIC photos from an iPhone are converted to JPEG first. Images are stored inside the `.jp` file, encrypted like everything else; the same image used twice is stored once.
+- **Inserting an image.** Click the image button in the toolbar (or Insert › Image…) and pick one or more images, paste a screenshot or a copied image, or drag image files into the text. The image goes where the cursor is: in the middle of a paragraph, the paragraph is split there. JPEG, PNG, GIF, WebP, AVIF and HEIC (iPhone photos) all work, and the file always keeps the originals, byte for byte: nothing is compressed or converted. Images are stored inside the `.jp` file, encrypted like everything else; the same image used twice is stored once.
 - **Inserting a table.** Click the table button in the toolbar and choose a size on the grid (Insert › Table gives 3 × 3). **Tab** moves to the next cell, **⇧Tab** to the previous one; Tab in the last cell adds a row. While the cursor is in a table, the same button (or a right-click) offers inserting and deleting rows and columns, merging and splitting cells, the header row, and deleting the table. New rows and columns take the alignment of the ones next to them. Drag the line between two columns to change their widths; the table keeps its overall width. Tables pasted from web pages or other applications become tables too.
 - **Inserting a chat.** Click the speech-bubble button in the toolbar and lay out how many messages there are and who said each one: click a bubble to switch its speaker, and add messages with the two buttons below (Insert › Chat gives one message each). Then type the other person’s name and press **Return** to go to the first message, and again after each message to go to the next; after the last one, Return adds another by the same speaker, and **Tab** switches the speaker. **⇧Return** starts a new line within a message. When you are done, press Return once more in the empty message to continue writing below. While the cursor is in a chat, the same button (or a right-click) offers inserting messages above and below, switching the speaker, deleting messages, and deleting the chat. Several messages copied together become a new chat when pasted into the text, and lines that start with who said them when pasted into another application.
 
@@ -158,8 +158,8 @@ An image, a table or a chat always stands on a line of its own, with text above 
 - **Selecting.** Click an image to select it; to select a table or a chat, click the small square at its top left corner (or press an arrow key until it is selected). A selected object can be deleted, cut, copied or dragged elsewhere, always together with its caption.
 - **Alignment and size.** The alignment buttons in the toolbar align a selected object left, center or right; its caption follows. Drag any of the four corner handles to make it smaller or larger (an image keeps its proportions); double-click a handle to return to the automatic size, which is the image’s own size, the full width of the text for a table, and about the width of a phone screen for a chat. Nothing is ever wider than the text column, whatever the window size or zoom.
 - **Captions.** While an object is selected, or the cursor is in a table or a chat, “Add a caption” appears under it: click it and type. The caption stays with its object and is ordinary text: it can be formatted, searched for and counted. An empty caption isn’t shown at all. Press Return in a caption to continue writing below.
-- **Saving an image out.** Right-click an image and choose **Save Image As…** to get the stored image back as a file.
-- **Size.** A file can hold about 1.75 GB of images, at most 50 MB each; from 1 GB on, the status bar shows how much they take. Since every save writes the whole file, very large files save more slowly.
+- **Saving an image out.** Right-click an image and choose **Save Image As…** to get the original back as a file.
+- **Size.** A file can hold as many images as you like; a single one can be at most 50 MB. However many there are, saving takes no longer, because only what changed is written. The exception is a disk that isn’t in Apple’s APFS format, such as most USB sticks: there every save has to copy the whole file, which takes a while once it holds several gigabytes of photos.
 
 ### Citations
 
@@ -252,7 +252,7 @@ python3 tools/decrypt.py journal.jp --images photos/  # export the images (unenc
 | Item | Encrypted? | Notes |
 | --- | --- | --- |
 | `recovery/` crash-recovery data | Yes (same password) | Exists only while there are unsaved changes (images you inserted but haven’t saved are kept here too, each encrypted); deleted after you save or choose not to save |
-| `backups/` automatic backups | Yes (same password) | Before the first save each day, the old file is kept; the latest 7 are kept. You can open this folder from About Journal Pad in the menu. Removed when you change the password |
+| `backups/` automatic backups | Yes (same password) | Before the first save each day, the old file is kept; the latest 7 are kept. On the same disk as the original they take up almost no extra space, even with many photos (from another disk each one is a full copy, so fewer are kept when they are large). You can open this folder from About Journal Pad in the menu. Removed when you change the password |
 | `config.json` | No | Interface language, the **paths** of recently opened files, interface preferences (fonts, zoom, window size). No entry content |
 | `logs/` | No | Diagnostic records when something goes wrong: only time, component, error type and call stack; no entry content, titles or paths |
 
@@ -269,7 +269,7 @@ One thing to be aware of: macOS automatically adds a few of **its own** features
 
 Images you save out with “Save Image As…” are ordinary, unencrypted image files, wherever you put them.
 
-**What it can’t protect against.** Malware that already controls your computer (key loggers, memory readers); the system’s hibernation image and swap files; passwords that are too simple; and disk failure. Automatic backups usually sit on the same drive as the original file, so **copy your `.jp` files somewhere else regularly** (they’re encrypted, so they’re safe anywhere).
+**What it can’t protect against.** Malware that already controls your computer (key loggers, memory readers); the system’s hibernation image and swap files; passwords that are too simple; and disk failure. Automatic backups usually sit on the same drive as the original file and share its data, so **copy your `.jp` files somewhere else regularly** (they’re encrypted, so they’re safe anywhere).
 
 ---
 
@@ -291,7 +291,6 @@ To change the code, start with [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 - Audio, video and other kinds of objects (the existing kinds share one design, so more can join them); text flowing around an image; images inside table cells; cropping and rotating images; numbered captions.
 - Group chats, and pictures, avatars or times in a chat; turning text copied from a chat application into separate messages.
-- Files with more than about 1.75 GB of images (that needs the images to be stored in separately encrypted pieces, so that a save doesn’t rewrite all of them).
 - Text color, heading styles, headers and footers, pagination, printing.
 - Bulk import from Word documents; export to Word / PDF (for now you can copy and paste from Word directly, and common formatting is kept; you can also export plain text with `tools/decrypt.py`).
 - Editing the same file on several computers at the same time.

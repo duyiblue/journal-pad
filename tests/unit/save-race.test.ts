@@ -16,16 +16,16 @@ vi.mock('../../src/main/storage/atomic', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../src/main/storage/atomic')>();
   return {
     ...real,
-    writeFileAtomic: async (target: string, data: Buffer, opts?: Parameters<typeof real.writeFileAtomic>[2]) => {
+    replaceFile: async (...args: Parameters<typeof real.replaceFile>) => {
       const holder = globalThis as unknown as { __jpUnitWriteGate: Gate | null };
       const gate = holder.__jpUnitWriteGate;
-      if (gate && target.endsWith('.jp')) {
+      if (gate && args[0].endsWith('.jp')) {
         holder.__jpUnitWriteGate = null;
         gate.arrived();
         await gate.hold;
         if (gate.fail) throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
       }
-      return real.writeFileAtomic(target, data, opts);
+      return real.replaceFile(...args);
     },
   };
 });

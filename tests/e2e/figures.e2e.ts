@@ -7,7 +7,7 @@
 
 import { expect, test, type Locator } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createFile, doc, launch, openFile, save, sendCommand, writeArticle, writePng, type Running } from './helpers';
 
@@ -365,18 +365,64 @@ test('粘贴截图：放在光标处；拖进来的图片文件：放在松开�
   expect(await doc(r).locator('td').allTextContents()).toEqual(['周六', '海边']);
 });
 
-test('HEIC 照片：按原尺寸转成 JPEG 放进来', async () => {
+test('HEIC 照片：显示的是另外转的 JPEG（很宽的缩到 2560），存着的是原图；保存、重新打开之后，“图片另存为”给回来的一字节不差', async () => {
   test.skip(process.platform !== 'darwin', '只有 macOS 上能转换 HEIC');
+  const { page } = r;
   await writeArticle(r, '照片', '');
-  const { path } = await photo(r, 'src.png', 600, 400);
-  const heic = join(r.dir, 'IMG_0001.HEIC');
-  execFileSync('/usr/bin/sips', ['-s', 'format', 'heic', path, '--out', heic], { stdio: 'ignore' });
-  await insertPhoto(r, heic);
+  const toHeic = async (name: string, width: number, height: number): Promise<string> => {
+    const { path } = await photo(r, `${name}.png`, width, height);
+    const heic = join(r.dir, `${name}.HEIC`);
+    execFileSync('/usr/bin/sips', ['-s', 'format', 'heic', path, '--out', heic], { stdio: 'ignore' });
+    return heic;
+  };
+  const small = await toHeic('IMG_0001', 600, 400);
+  await insertPhoto(r, small);
   expect(await shown(r)).toEqual({ width: 600, height: 400 });
+  await insertPhoto(r, await toHeic('IMG_0002', 3200, 1600));
+  expect(await shown(r, 1)).toEqual({ width: 2560, height: 1280 });
   const [id] = await imageIds(r);
   const { type, bytes } = await stored(r, id!);
   expect(type).toBe('image/jpeg');
   expect(bytes.subarray(0, 3).toString('hex')).toBe('ffd8ff');
+
+  await save(r);
+  await sendCommand(r, 'closeFile');
+  await expect(page.locator('.welcome')).toBeVisible();
+  await openFile(r);
+  await page.getByTestId('article-row').first().click();
+  expect(await shown(r)).toEqual({ width: 600, height: 400 });
+  const out = join(r.dir, '存出来的.heic');
+  await r.queueImageSave(out);
+  await doc(r).locator('.jp-image').first().click();
+  await sendCommand(r, 'saveImage');
+  await expect.poll(async () => (await readFile(out).catch(() => Buffer.alloc(0))).equals(await readFile(small))).toBe(true);
+});
+
+test('一次放进很多张大图片：都显示得出来；之后改一个字再保存，文件里的图片原封不动', async () => {
+  const { page } = r;
+  await writeArticle(r, '旅行', '一路上拍的。');
+  const paths: string[] = [];
+  for (let i = 0; i < 12; i++) paths.push((await photo(r, `${i}.png`, 900 + i, 700)).path);
+  await r.queueImages(paths);
+  await page.getByTestId('tb-image').click();
+  await expect.poll(async () => (await blocks(r)).filter((b) => b.startsWith('image')).length, { timeout: 15_000 }).toBe(12);
+  await save(r);
+  const first = await readFile(r.file());
+  const { birthtimeMs } = await stat(r.file());
+  /** 文件头里记着的图片区长度（见 docs/FILE_FORMAT.md）。 */
+  const area = (file: Buffer): Buffer => file.subarray(80, 80 + file.readUInt32BE(76) * 65536);
+  expect(area(first).length).toBeGreaterThan(12 * 65536 - 1);
+  await doc(r).locator('p').first().click();
+  await page.keyboard.press(END);
+  await page.keyboard.type('又写了一句。');
+  await save(r);
+  const second = await readFile(r.file());
+  expect(second.equals(first)).toBe(false);
+  expect(area(second).equals(area(first))).toBe(true);
+  // 新文件是从旧文件克隆来的，不是把图片重新写了一遍：创建时间跟着旧文件
+  if (process.platform === 'darwin') expect((await stat(r.file())).birthtimeMs).toBe(birthtimeMs);
+  expect(await readdir(join(r.userData, 'recovery')).catch(() => [])).toEqual([]);
+  expect(await shown(r, 0)).toEqual({ width: 900, height: 700 });
 });
 
 test('表格：选几行几列插入，Tab 到下一格、最后一格 Tab 加一行；表格菜单和右键菜单；拖列线；点左上角选中整个表格再删掉', async () => {
@@ -573,9 +619,10 @@ test('磁盘上没有明文；没保存就被强行杀掉：重新打开时连�
   await insertPhoto(r, path);
   await shown(r);
   const recovery = join(r.userData, 'recovery');
+  // 图片放进来时就存在恢复目录里了；要等日志也写好（里面记着正文和图片的密钥），才算恢复得出来
   await expect
-    .poll(async () => (await readdir(recovery).catch(() => [] as string[])).filter((n) => n.endsWith('.jpa')).length, { timeout: 8000 })
-    .toBe(1);
+    .poll(async () => (await readdir(recovery).catch(() => [] as string[])).map((n) => n.split('.').pop()).sort(), { timeout: 8000 })
+    .toEqual(['jpa', 'jpj']);
   const probe = bytes.subarray(Math.floor(bytes.length / 2), Math.floor(bytes.length / 2) + 48);
   for (const name of await readdir(recovery)) expect((await readFile(join(recovery, name))).includes(probe)).toBe(false);
   await r.kill();

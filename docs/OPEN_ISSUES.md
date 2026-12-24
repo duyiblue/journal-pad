@@ -1,6 +1,6 @@
 # Known limitations and things not yet verified
 
-Updated 2026-12-22.
+Updated 2026-12-24.
 
 The 16 issues recorded here from the 2026-12-08 code review (“editor ↔ main-process syncing, switching entries, the close flow”) **have all been fixed**.
 Two more independent reviews followed (2026-12-09, archived locally in `.review-repros/round3` and `round4`, not in the repository), and the issues they found were fixed as well; each one is guarded by automated tests.
@@ -131,14 +131,21 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
 18. **Copying images elsewhere.** Copying an object to another application gives its caption (and a table’s text, a tab between cells, or a chat’s messages, a line each), not the picture: “Save Image As…” is the way out.
     An image copied in one window and pasted in another, or after its file was closed or the app restarted, is left out and its caption becomes a line of text.
     Images inside HTML from other applications (a web page, Word) are left out as well, since the app fetches nothing; image files pasted or dropped on their own are inserted.
-19. **How big a file can get.** A file can hold at most 1.75 GiB of images, 50 MiB each, because the whole file is read and decrypted in one piece; from 1 GB the status bar says so.
-    Every save rewrites the whole file: with 1 GB of photos a save takes about a second and memory peaks at about three times the file’s size (measured on an Apple-silicon Mac).
+19. **Saving is only fast where files can be cloned.** On a Mac’s own disk (APFS) a save takes the same few hundredths of a second however many images a file holds. On a disk that isn’t APFS (most USB sticks: exFAT)
+    every save copies the whole file, as does saving to a different disk with Save As; with gigabytes of photos that takes seconds or, on a slow stick, minutes. The disk also needs that much free space for the moment.
+    Writing into the existing file would avoid the copy, but then a power failure at the wrong moment could damage the only copy; that trade was not made.
     An image stays in the file as long as a kept old version uses it, even after it was removed from the text; it goes once those versions are thinned or the entry is permanently deleted.
-    Storing images in separately encrypted pieces, so that a save rewrites only what changed and the limit can go, is a project of its own.
-20. **HEIC photos are converted, other images kept byte for byte.** A HEIC photo (iPhone) is turned into a JPEG at full size with its orientation applied, and only on macOS;
-    its capture date, location and other metadata don’t survive. Every other image is stored exactly as it came, metadata included, so it travels with the photo when it is saved out.
-21. **An image recovered after a crash comes from its own file next to the journal.** If that file is gone (deleted by hand), the recovered entry shows “Image missing” in its place.
-22. **A chat is two people and their words.** No group chats, pictures, voice messages, avatars or times. Messages copied from a chat application are pasted as ordinary text,
+    The space of images that are gone is given back once it exceeds a quarter of the images still in use (and the disk has room for a second copy of those for a moment); until then the file doesn’t shrink. That save copies the images that stay, so it takes longer.
+    While a file with images is open, the disk it is on can’t be ejected (macOS says it is in use): close the file first.
+20. **Every image is kept byte for byte, metadata included.** A photo’s capture date and location stay in it, and travel with it when it is saved out. A HEIC photo (iPhone) is displayed through a JPEG copy up to 2560 pixels wide,
+    stored next to it, so it can look slightly soft beyond about 185 % zoom; the copy can only be made on macOS, so HEIC photos can’t be added elsewhere (they can be viewed). A single image can be at most 50 MiB.
+21. **Images are not held in memory, so each is in one place only:** the `.jp` file, or, before the first save, a file of its own next to the recovery journal. If that place is gone (the disk was unplugged for good, a cleanup app deleted the file),
+    Save As still saves the text and every image that can be read, and the app says that some couldn’t be found; the automatic backups may have them. Adding such an image again puts it back wherever it was used.
+    An image copied from an entry that is then deleted permanently and saved is gone with it, and pastes as “Image missing”.
+22. **Backups share their data with the original.** On APFS a backup is a clone and takes almost no space, but the two also share the same blocks on disk: if one of those goes bad, the image it belongs to is damaged in every copy.
+    Backups protect against mistakes and against a file that was overwritten, not against a failing disk; for that, a copy on another disk is needed. (An image that is damaged is noticed when it is displayed or exported, not when the file is opened.)
+    A backup of a file on another disk is a full copy, and then fewer than 7 may be kept (10 GiB in total, the latest one always).
+23. **A chat is two people and their words.** No group chats, pictures, voice messages, avatars or times. Messages copied from a chat application are pasted as ordinary text,
     all into the message the cursor is in; they aren’t sorted into bubbles. Deleting a selection that runs from one person’s message into the other’s
     leaves what remains of the last message in the first one’s bubble, as deleting across two paragraphs does.
 

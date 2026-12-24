@@ -54,7 +54,10 @@ End-to-end tests run the build in `out/`: after changing `src/`, run `npm run bu
   the words on screen are looked up from the cited entry’s current title and date. Following one is a switch of entries through `actions.selectArticle`
   and is not an edit: neither entry may become “unsaved” because of it.
 - **Only the user pressing Save writes the `.jp` file**. Unsaved changes go only into the recovery journal (application data folder, encrypted). Closing without saving = the file stays as it was when last saved.
-- **Files are always written through `writeFileAtomic`**, calling `prepareSave()` first and `commit()` only after the write succeeds.
+- **Files are always replaced atomically** (`writeFileAtomic`; for the `.jp` file `replaceFile` with `writeVersion`), calling `prepareSave()` first and `commit()` only after the write succeeds.
+  The old file must stay intact until the rename: never write into it.
+- **An image is encrypted once, with its own key, and saving must not read, write or hold in memory the images already in the file**: `ImageStore` moves only sealed bytes, and a save works on a clone of the file.
+  Images are always the original bytes; nothing may compress or convert them (the JPEG next to a HEIC photo is only for display).
 - **No plaintext content on disk, ever**: files, recovery journals and backups are all encrypted; `config.json` and the logs must not contain titles, text, tag names or passwords. Logs record only the error type and call stack, never `error.message`.
 - **No network**: don’t add dependencies or features that make requests; the renderer stays sandboxed with its CSP.
 - **Built-in fonts come only from version-locked npm packages** imported in `src/renderer/src/styles/fonts.ts`: licenses that allow redistribution, no install scripts, nothing fetched at run time, no font files committed to the repository.
@@ -78,4 +81,5 @@ End-to-end tests run the build in `out/`: after changing `src/`, run `npm run bu
 - `launch()` in the end-to-end tests assumes by default that this “computer” has already chosen Chinese (it writes a `config.json` beforehand), and the existing tests are written against the Chinese interface;
   to test the language picker on a first launch use `launch({ language: null })`, and to start straight in the English interface use `launch({ language: 'en' })`.
 - In test mode (`JOURNAL_PAD_TEST=1`) native dialogs don’t appear; instead they take their answers from a queue in `globalThis.__journalPadTest`, and an empty queue means “Cancel” (after `holdMessages(true)` it waits until an answer arrives instead, to simulate “the dialog is still open”). See `tests/e2e/helpers.ts`.
+- After changing how images are stored (`imageStore.ts`, `jpFile.ts`, `disk.ts`, the journal or backup code), run extra random tests: `IMAGES_SEEDS=200 npx vitest run tests/unit/images-model.test.ts`; replay a failing seed with `IMAGES_ONLY=<seed>`.
 - Don’t write invisible characters, or special characters in `\uXXXX` form, in source code; use `String.fromCharCode(0x…)`.

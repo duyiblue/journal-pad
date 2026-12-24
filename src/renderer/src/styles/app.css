@@ -2851,13 +2851,3 @@ body.resizing * {
 .chat-picker > .btn {
   width: 100%;
 }
-
-/* 状态栏：文件里的图片已经很多了。 */
-.status-images {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
-  padding: 0 6px;
-  color: var(--warn-text);
-}

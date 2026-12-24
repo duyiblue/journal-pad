@@ -6,7 +6,7 @@ import { expect, it } from 'vitest';
 import { Vault } from '../../src/main/vault';
 import { stampDay, toLocalStamp } from '../../src/shared/time';
 import type { DocJson } from '../../src/shared/types';
-import { doc } from './helpers';
+import { doc, payloadOf, vaultOf } from './helpers';
 
 const HOUR = 3600_000;
 /** 2026 年 12 月某日几点（本地时间）。 */
@@ -94,9 +94,10 @@ it('随机写上一百天：旧版本自动精简之后，按天算出来的还�
     expect(v.writingLog(ids).reduce((n, d) => n + d.added - d.removed, 0)).toBe([...size.values()].reduce((n, k) => n + k, 0));
 
     // 存进文件再打开，也一样
-    const { parts, commit } = v.prepareSave(start + 100 * 24 * HOUR, 'test');
-    commit();
-    v = Vault.fromPayload(Buffer.concat(parts));
+    const prepared = v.prepareSave(start + 100 * 24 * HOUR, 'test');
+    const payload = payloadOf(prepared);
+    prepared.commit();
+    v = vaultOf(payload);
     expect(logged(), `seed ${seed}，重新打开`).toEqual(expected);
   }
 });

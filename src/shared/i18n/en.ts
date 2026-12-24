@@ -51,7 +51,6 @@ export const en: Messages = {
     colon: (label, detail) => `${label}: ${detail}`,
     shortcut: (label, keys) => `${label} (${keys})`,
     words,
-    bytes: (n) => (n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(2)} GB` : `${Math.max(1, Math.round(n / 1024 ** 2))} MB`),
   },
 
   time: {
@@ -190,6 +189,7 @@ export const en: Messages = {
   notices: {
     backupFailed: (reason) => `The automatic backup failed (${reason}). Saving is not affected.`,
     journalFailed: (reason) => `The crash-recovery data couldn’t be written (${reason}). Saving is not affected.`,
+    imageLost: 'Some images couldn’t be found, so they weren’t saved into the file: another app deleted or overwrote the place they were stored. The text is saved as usual. Wherever “Image missing” is shown, please add the image again (or look for it in the automatic backups).',
   },
 
   errors: {
@@ -249,11 +249,10 @@ export const en: Messages = {
     // 图片
     imageUnsupported: 'This image format isn’t supported. You can add JPEG, PNG, GIF, WebP, AVIF and HEIC images; export others as JPEG or PNG first.',
     imageTooLarge: (max) => `This image is too large: each image can be at most ${Math.round(max / 1024 / 1024)} MB`,
-    imagesFull: 'This file holds too many images: with more, it would grow too large to open. Consider moving some entries to another file.',
     imageNotFound: 'This image can’t be found',
     heicFailed: 'The HEIC photo couldn’t be converted. Export it as JPEG from Photos or Preview, then add it again.',
     heicUnsupported: 'HEIC photos can’t be converted on this computer. Export the photo as JPEG first.',
-    fileTooLarge: 'The file would be too large to open again, so it wasn’t saved (the file on disk was not changed). Remove some images and save again.',
+    fileTooLarge: 'The text and earlier versions in this file would be too large to open again, so it wasn’t saved (the file on disk was not changed). Consider moving some entries to another file.',
     articleNotFound: 'Entry not found',
     versionNotFound: 'That version wasn’t found (it may have been thinned out automatically)',
     categoryNotFound: 'The category doesn’t exist',
@@ -268,6 +267,7 @@ export const en: Messages = {
     recoveryUnrecognized: 'The recovery data can’t be recognized',
     notJournalPad: `This isn’t a ${APP_NAME_EN} file`,
     tooNew: `This file was created by a newer version of ${APP_NAME_EN}. Please update the app before opening it`,
+    tooOld: `This file was saved by an older version of ${APP_NAME_EN}. The format has changed since, and this version can’t open it. The file itself isn’t damaged and wasn’t changed.`,
     unknownCodec: 'The file uses a content encoding this version doesn’t recognize. Please update the app',
     inflateFailed: 'Entry content couldn’t be decompressed; the file may be damaged',
     indexTooLarge: 'The file index is too large',
@@ -305,6 +305,7 @@ export const en: Messages = {
       writer: 'writer ID',
       asset: 'image',
       duplicateAsset: 'duplicate image',
+      assetRange: 'position of an image',
       articleAssets: 'images used by an entry',
     },
     kdfParamsInvalid: 'The key parameters in the file header are invalid; the file may be damaged',
@@ -682,8 +683,6 @@ export const en: Messages = {
     zoomOut: 'Zoom Out',
     zoomReset: 'Reset to 100%',
     zoomIn: 'Zoom In',
-    images: (size) => `Images: ${size}`,
-    imagesTitle: (limit) => `This file holds a lot of images: the larger a file, the slower it opens and saves. A file can hold at most ${limit} of images.`,
   },
 
   password: {
@@ -911,7 +910,7 @@ export const en: Messages = {
       {
         heading: 'Images, Tables and Chats',
         items: [
-          'Click the image button in the toolbar (or choose Insert › Image…) to pick images, or paste a screenshot, or drag image files into the text. Images are stored in the file as they are (encrypted, like everything else); HEIC photos from an iPhone are converted to JPEG first.',
+          'Click the image button in the toolbar (or choose Insert › Image…) to pick images, or paste a screenshot, or drag image files into the text. The file keeps the originals, byte for byte (encrypted, like everything else), and there is no limit to how many you add.',
           `Insert a table with the table button in the toolbar, dragging to choose the number of rows and columns. [[Tab]] moves to the next cell, and [[Tab]] in the last cell adds a row. With the cursor in a table, the same button (or the right-click menu) inserts and deletes rows and columns, merges and splits cells, and turns the header row on and off. Drag the line between two columns to change their widths.`,
           'Insert a chat with the speech-bubble button in the toolbar: first lay out how many messages there are and who said each one, then fill in the other person’s name and the messages. [[Enter]] goes on to the next message, [[Tab]] switches the speaker, and [[⇧Enter]] starts a new line within a message; [[Enter]] in an empty last message takes you back to the text below. With the cursor in a chat, the same button (or the right-click menu) inserts and deletes messages.',
           'Images, tables and chats sit on a line of their own. Click an image (or the small square at the top left of a table or chat) to select it; then you can delete, copy or drag it elsewhere, and align it with the left, center and right buttons. Drag a corner to resize it; double-click a corner handle to restore the automatic size.',

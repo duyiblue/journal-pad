@@ -5,7 +5,7 @@ import { FileSession } from '../../src/main/fileSession';
 import { FILE_PAD_BLOCK } from '../../src/main/storage/container';
 import { JournalPadError } from '../../src/shared/errors';
 import { docToText } from '../../src/shared/text';
-import { doc, makeTempEnv, type TempEnv } from './helpers';
+import { crash, doc, makeTempEnv, type TempEnv } from './helpers';
 
 const PW = 'correct-horse-battery';
 
@@ -610,7 +610,7 @@ describe('FileSession：崩溃恢复', () => {
     s.noteMutation();
     await s.flushJournal();
     const oldName = (await listDir(t.env.recoveryDir))[0]!;
-    // —— 崩溃；然后用户把文件挪了个地方 ——
+    await crash(s); // 然后用户把文件挪了个地方
     await mkdir(`${t.dir}/moved`);
     const moved = `${t.dir}/moved/改了名字.jp`;
     await rename(t.file(), moved);
@@ -638,6 +638,7 @@ describe('FileSession：崩溃恢复', () => {
     s.vault.updateArticle(id, { doc: doc('不要了') }, t.clock.now + 1);
     s.noteMutation();
     await s.flushJournal();
+    await crash(s);
     await rename(t.file(), t.file('renamed.jp'));
     const later = await FileSession.open(t.file('renamed.jp'), PW, t.env);
     expect(later.recoveryInfo).not.toBeNull();

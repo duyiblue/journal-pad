@@ -10,12 +10,12 @@
  *
  * 历史记录（历次修改时间、可恢复的旧版本）只属于 saved 一侧，只在保存时增长。
  *
- * 图片另外存放（见 Asset）：每一张按内容认，只存一份。正文里的图片节点只记着它的 id；
- * 保存时只把还用得着的图片（各篇文章和它们的历史版本里用到的）写进文件。
+ * 图片按内容认，每一张只存一份。正文里的图片节点只记着它的 id；这里记着有哪些图片、各用哪把密钥（ImageRecord），
+ * 它们的字节不在内存里，放在哪儿由 ImageStore 管。保存时只留还用得着的图片（各篇文章和它们的历史版本里用到的）。
  */
 
 import { createHash, randomBytes } from 'node:crypto';
-import { ASSET_LIMIT_BYTES, docAssets, isAssetId, isImageType, MAX_IMAGE_BYTES, sniffImage, type ImageInfo, type ImageType } from '../shared/assets';
+import { docAssets, isAssetId } from '../shared/assets';
 import { JournalPadError } from '../shared/errors';
 import { catalog, LANGS, t, type NameKind } from '../shared/i18n';
 import { countText, docToText, EMPTY_DOC, hasContent, makeExcerpt } from '../shared/text';
@@ -32,14 +32,14 @@ import type {
   Tag,
 } from '../shared/types';
 import {
-  CODEC_RAW,
-  decodePayload,
+  checkImageRecord,
   encodePayload,
   packJson,
   PAYLOAD_VERSION,
   unpackJson,
   type ArticleEntry,
   type BlobRef,
+  type ImageRecord,
   type IndexJson,
 } from './storage/codec';
 import { thinVersions } from './storage/retention';
@@ -184,6 +184,16 @@ interface HistoryState {
   readonly versions: readonly VersionState[];
 }
 
+/** 写进索引的那几项“这一版是什么时候、第几次、由谁保存的”。 */
+interface SaveMeta {
+  app: string;
+  savedAt: number;
+  saveCount: number;
+  rev: string;
+  writer: string | null;
+  writerSeq: number;
+}
+
 interface Snapshot {
   settings: FileSettings;
   categories: readonly Category[];
@@ -194,6 +204,7 @@ interface Snapshot {
 const NO_TIMES: readonly number[] = Object.freeze([]);
 const NO_VERSIONS: readonly VersionState[] = Object.freeze([]);
 const NO_ASSETS: readonly string[] = Object.freeze([]);
+const NO_IMAGES: ReadonlySet<string> = new Set();
 
 /** 恢复日志里的正文（JSON 字符串）用到的图片。 */
 function assetsOfJson(json: string): string[] {
@@ -244,9 +255,9 @@ export interface JournalData {
   purged: string[];
   /**
    * 日志里的正文用到、磁盘上那一版文件里却还没有的图片。图片本身不在日志里（太大，不能每隔一两秒就重写一遍），
-   * 而是一张一个文件，放在日志旁边（见 FileSession）。
+   * 而是一张一个文件，放在日志旁边（见 FileSession）；解开它们的密钥只在这里有。
    */
-  assets?: ImageInfo[];
+  assets?: ImageRecord[];
 }
 
 /** 这次保存里新打包的一块正文：它在文件里的位置，以及它本来的样子。 */
@@ -255,32 +266,33 @@ export interface FreshBlob {
   json: string;
 }
 
-/** 这次保存写进去的一张图片：它在文件里的位置，以及它本来的字节。 */
-export interface PlacedAsset {
-  ref: BlobRef;
-  bytes: Buffer;
-}
-
-/** 文件里的一张图片。id 由字节算出来（见 assetId），所以同一张图只会有一份。 */
-interface Asset {
-  readonly id: string;
-  readonly type: ImageType;
-  readonly bytes: Buffer;
-}
-
-/** 一份内容的 id：字节 SHA-256 的前 16 字节，base64url。 */
+/** 一份内容的 id：字节 SHA-256 的前 16 字节，base64url。所以同一张图只会有一份。 */
 export function assetId(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest().subarray(0, 16).toString('base64url');
 }
 
-export interface PreparedSave {
+/** 要写进文件的一版内容。它是拍下来的快照：之后 vault 里再怎么改，都与它无关。 */
+export interface SaveContent {
+  /** 用得着的图片（正文、历史版本里用到的），每张一次。 */
+  images: readonly ImageRecord[];
+  /**
+   * 没有文章用着、但这次打开期间还认得的图片：撤销、粘贴可能把它们找回来。文件里要是有，就继续带着，只是索引里不提；
+   * 下次打开就没有谁认得它们了，它们占的地方成了空地。用过它的文章都被永久删除了的不在内：那些跟着文章一起消失。
+   */
+  spare: readonly ImageRecord[];
+  /** 图片在文件里都摆好之后，生成正文块的 payload。at：每张图片从图片区的第几个字节开始。 */
+  build: (at: ReadonlyMap<string, number>) => BuiltPayload;
+}
+
+export interface BuiltPayload {
   /** 要加密写入的 payload（分段）。 */
   parts: Buffer[];
   articleCount: number;
   /** 保存前自检时，要逐一确认“从文件里读回来和原来一模一样”的内容。 */
   fresh: FreshBlob[];
-  /** 写进去的图片：自检时同样逐一核对。 */
-  assets: PlacedAsset[];
+}
+
+export interface PreparedSave extends SaveContent {
   /** 这次保存涉及（相对上一版有改动）的文章 id：保存之后它们的“有改动”标记会变。 */
   touched: string[];
   /** 文件成功落盘之后调用，把内存状态切换到“已保存”。 */
@@ -409,11 +421,11 @@ export class Vault {
    */
   private readonly drafts = new Set<string>();
   /** 这个文件里的图片：从文件里读出来的，加上这次打开期间放进来的（哪怕后来又不用了：撤销还可能把它找回来）。 */
-  private readonly assets: Map<string, Asset>;
+  private readonly images: Map<string, ImageRecord>;
   /** 磁盘上那一版文件里有的图片。 */
-  private savedAssets: ReadonlySet<string>;
-  /** assetBytes() 上次算出来的结果，以及那时的 mutationCount（图片只有被正文用上、或者不再用了才会变，而那都是修改）。 */
-  private usage = { at: -1, bytes: 0 };
+  private savedImages: Set<string>;
+  /** 这次打开期间，每篇文章的正文里出现过的图片（后来去掉了的也算：撤销还可能把它找回来）。 */
+  private readonly seenImages = new Map<string, Set<string>>();
 
   private constructor(init: {
     fileId: string;
@@ -425,7 +437,7 @@ export class Vault {
     writerSeq: number;
     saved: Snapshot;
     hist: Map<string, HistoryState>;
-    assets: Map<string, Asset>;
+    images: Map<string, ImageRecord>;
   }) {
     this.fileId = init.fileId;
     this.createdAt = init.createdAt;
@@ -442,8 +454,8 @@ export class Vault {
       articles: new Map(init.saved.articles),
     };
     this.hist = init.hist;
-    this.assets = init.assets;
-    this.savedAssets = new Set(init.assets.keys());
+    this.images = init.images;
+    this.savedImages = new Set(init.images.keys());
   }
 
   static createEmpty(now: number): Vault {
@@ -457,16 +469,15 @@ export class Vault {
       writerSeq: 0,
       saved: { settings: {}, categories: [], tags: [], articles: new Map() },
       hist: new Map(),
-      assets: new Map(),
+      images: new Map(),
     });
   }
 
-  /** 从解密后的 payload 重建。 */
-  static fromPayload(payload: Buffer): Vault {
-    const { index, blobArea } = decodePayload(payload);
+  /** 从解开的正文块（见 codec.ts 的 decodePayload）重建。 */
+  static fromIndex(index: IndexJson, blobArea: Buffer): Vault {
     const slice = (ref: BlobRef): Buffer => blobArea.subarray(ref[0], ref[0] + ref[1]);
-    const assets = new Map<string, Asset>();
-    for (const x of index.assets) assets.set(x.id, { id: x.id, type: x.type as ImageType, bytes: slice(x.blob) });
+    const images = new Map<string, ImageRecord>();
+    for (const { at: _at, ...image } of index.assets) images.set(image.id, image);
     const contents = new Map<string, Content>();
     // 几处引用同一块正文时（比如只改了标题的那一版），它们用到的图片当然也一样。
     const contentAt = (ref: BlobRef, used: readonly string[] = NO_ASSETS): Content => {
@@ -510,7 +521,7 @@ export class Vault {
       writerSeq: index.wseq ?? 0,
       saved: { settings: index.settings, categories: index.categories, tags: index.tags, articles },
       hist,
-      assets,
+      images,
     });
   }
 
@@ -674,54 +685,69 @@ export class Vault {
   // ---- 图片 ----------------------------------------------------------------
 
   /**
-   * 放进一张图片，返回它的 id 和格式。字节完全一样的图片已经在了，就直接用那一份。
-   * 只认浏览器能直接显示的格式（HEIC 要先转成 JPEG，见 app/images.ts）。
+   * 记下一张放进来的图片（字节已经由 FileSession 存好了）。
    * 放进来本身不算改动：正文里用上它（界面插入图片节点，同步过来）才算；一直没用上的不会写进文件。
    */
-  addImage(data: Uint8Array): ImageInfo {
-    const type = sniffImage(data);
-    if (type === null || type === 'heic') throw new JournalPadError('INVALID', t().errors.imageUnsupported);
-    if (data.length > MAX_IMAGE_BYTES) throw new JournalPadError('INVALID', t().errors.imageTooLarge(MAX_IMAGE_BYTES));
-    const id = assetId(data);
-    if (!this.assets.has(id)) {
-      if (this.assetBytes() + data.length > ASSET_LIMIT_BYTES) throw new JournalPadError('INVALID', t().errors.imagesFull);
-      this.assets.set(id, { id, type, bytes: Buffer.from(data) });
-    }
-    return { id, type };
+  addImage(image: ImageRecord): void {
+    if (!this.images.has(image.id)) this.images.set(image.id, image);
   }
 
-  /** 取一张图片（界面显示它、另存为）。 */
-  getAsset(id: string): { type: ImageType; bytes: Buffer } {
-    const asset = isAssetId(id) ? this.assets.get(id) : undefined;
-    if (!asset) throw new JournalPadError('NOT_FOUND', t().errors.imageNotFound);
-    return { type: asset.type, bytes: asset.bytes };
+  /** 不再认这张图片（它的字节找不到了，或者放弃了全部修改）。以后要是又放进来一次，就是一张新图片。 */
+  forgetImage(id: string): void {
+    this.images.delete(id);
+    this.savedImages.delete(id);
+  }
+
+  hasImage(id: string): boolean {
+    return this.images.has(id);
+  }
+
+  getImage(id: string): ImageRecord {
+    const image = isAssetId(id) ? this.images.get(id) : undefined;
+    if (!image) throw new JournalPadError('NOT_FOUND', t().errors.imageNotFound);
+    return image;
   }
 
   /**
-   * 下次保存时文件里的图片大约有多少字节。往多里算：各篇文章现在的正文、上次保存时的正文，以及所有历史版本用到的，
-   * 都算在内（旧版本自动精简掉一些之后，实际会少一点）。
+   * 这份正文用到了文件里还没有的图片：就算文字和文件里的一模一样，也得再保存一次。
+   * （一张图片找不到了，照原样重新放一次，正文就是这样。）
    */
-  assetBytes(): number {
-    if (this.usage.at === this.mutationCount) return this.usage.bytes;
-    const used = new Set<string>();
-    const add = (c: Content): void => {
-      for (const id of c.assets) used.add(id);
-    };
-    for (const a of this.w.articles.values()) add(a.content);
-    for (const a of this.s.articles.values()) add(a.content);
-    for (const h of this.hist.values()) for (const v of h.versions) add(v.content);
-    let bytes = 0;
-    for (const id of used) bytes += this.assets.get(id)?.bytes.length ?? 0;
-    this.usage = { at: this.mutationCount, bytes };
-    return bytes;
+  private usesUnsavedImage(content: Content): boolean {
+    return content.assets.some((id) => this.images.has(id) && !this.savedImages.has(id));
   }
 
   // ---- 修改：文章 -----------------------------------------------------------
 
+  /** 和文件里的那一版（saved）没有差别，不需要再保存。 */
+  private matchesFile(a: ArticleState, saved: ArticleState): boolean {
+    return sameArticle(a, saved) && !this.usesUnsavedImage(a.content);
+  }
+
+  /** 一篇文章用过的图片：现在的正文、历史版本里的，加上这次打开期间出现过的。 */
+  private everUsedBy(id: string): Set<string> {
+    const out = new Set(this.seenImages.get(id));
+    const versions = this.hist.get(id)?.versions ?? NO_VERSIONS;
+    for (const c of [this.s.articles.get(id)?.content, this.w.articles.get(id)?.content, ...versions.map((v) => v.content)]) {
+      for (const image of c?.assets ?? NO_ASSETS) out.add(image);
+    }
+    return out;
+  }
+
+  /** 用过它的文章都已经永久删除了的图片。 */
+  private orphanedImages(): Set<string> {
+    const out = new Set<string>();
+    for (const id of new Set([...this.s.articles.keys(), ...this.seenImages.keys()])) {
+      if (!this.w.articles.has(id)) for (const image of this.everUsedBy(id)) out.add(image);
+    }
+    if (out.size) for (const id of this.w.articles.keys()) for (const image of this.everUsedBy(id)) out.delete(image);
+    return out;
+  }
+
   private put(next: ArticleState): ArticleState {
+    if (next.content.assets.length) this.seenImages.set(next.id, new Set([...(this.seenImages.get(next.id) ?? []), ...next.content.assets]));
     const saved = this.s.articles.get(next.id);
     // 改回了和磁盘上一模一样的内容：直接换回已保存的那个对象，这篇文章就不再算“有改动”。
-    const rec = saved && sameArticle(next, saved) ? saved : next;
+    const rec = saved && this.matchesFile(next, saved) ? saved : next;
     this.w.articles.set(rec.id, rec);
     if (rec === saved) this.dirtyIds.delete(rec.id);
     else this.dirtyIds.add(rec.id);
@@ -795,7 +821,8 @@ export class Vault {
         const stats = countText(text);
         // 如果正好改回了磁盘上那一版的内容，直接复用同一个对象（省空间，也便于判断“没有改动”）。
         const savedContent = this.s.articles.get(id)?.content;
-        const content = savedContent && savedContent.json === json ? savedContent : Content.fromJson(json, assets);
+        const fresh = Content.fromJson(json, assets);
+        const content = savedContent && savedContent.json === json && !this.usesUnsavedImage(fresh) ? savedContent : fresh;
         textCache.set(content, text);
         next = { ...next, content, words: stats.words, chars: stats.chars, excerpt: makeExcerpt(text) };
       }
@@ -995,17 +1022,19 @@ export class Vault {
     };
     this.dirtyIds.clear();
     this.drafts.clear();
+    this.seenImages.clear(); // 界面也重新来过，撤销历史都不在了
     this.mutationCount++;
   }
 
   // ---- 保存 ----------------------------------------------------------------
 
   /**
-   * 生成要写入磁盘的 payload。此时内存状态还没有变；
+   * 拍下要写入磁盘的内容。此时内存状态还没有变；
    * 只有文件确实写成功、调用了 commit() 之后，working 才成为新的 saved。
    * 这样写盘失败（磁盘满、无权限……）时，未保存的改动和脏标记都原样保留。
+   * without：这些图片当作没有（字节找不到了，见 FileSession.writeFile）。
    */
-  prepareSave(now: number, appVersion: string): PreparedSave {
+  prepareSave(now: number, appVersion: string, without: ReadonlySet<string> = NO_IMAGES): PreparedSave {
     // 兜底：万一内存里出现了悬空引用（所有修改入口都会校验，按理不会发生），
     // 先就地修好再保存。“任何时候都能把当前内容存下来”比“发现不一致就拒绝保存”重要。
     if (this.repairReferences(now)) this.mutationCount++;
@@ -1037,10 +1066,11 @@ export class Vault {
       nextHist.set(id, old && old.modified === modified && old.versions === versions ? old : { modified, versions });
     }
 
+    const orphans = this.orphanedImages();
     const rev = newId();
     const saveCount = this.saveCount + 1;
     const writerSeq = this.mutationCount; // 这一刻为止的所有修改都在这次保存里
-    const built = this.buildPayload({ settings, categories, tags, articles }, nextHist, {
+    const content = this.contentOf({ settings, categories, tags, articles }, nextHist, { without, orphans }, {
       app: appVersion,
       savedAt: now,
       saveCount,
@@ -1050,12 +1080,13 @@ export class Vault {
     });
 
     return {
-      parts: built.parts,
-      articleCount: built.articleCount,
-      fresh: built.fresh,
-      assets: built.assets,
+      ...content,
       touched,
       commit: () => {
+        // 永久删除了：图片和它的密钥也一起忘掉。（写盘期间又被粘贴到别处的除外；再算一遍要赶在换成新的 saved 之前。）
+        const stillOrphans = this.orphanedImages();
+        for (const id of orphans) if (stillOrphans.has(id)) this.images.delete(id);
+        for (const id of [...this.seenImages.keys()]) if (!this.w.articles.has(id)) this.seenImages.delete(id);
         for (const id of articles.keys()) this.drafts.delete(id); // 已经进了文件，就是普通文章了
         this.s = { settings, categories, tags, articles };
         this.hist = nextHist;
@@ -1064,31 +1095,34 @@ export class Vault {
         this.rev = rev;
         this.savedWriter = this.sessionId;
         this.savedWriterSeq = writerSeq;
+        this.savedImages = new Set(content.images.map((image) => image.id));
         // 保存期间（写盘是异步的）用户可能又改了东西：重新对比一遍。
         this.dirtyIds.clear();
         for (const [id, rec] of this.w.articles) {
           const saved = articles.get(id);
           if (saved === rec) continue;
-          if (saved && sameArticle(rec, saved)) this.w.articles.set(id, saved);
+          if (saved && this.matchesFile(rec, saved)) this.w.articles.set(id, saved);
           else this.dirtyIds.add(id);
         }
         for (const id of articles.keys()) if (!this.w.articles.has(id)) this.dirtyIds.add(id);
         if (sameNamedList(this.w.categories, categories)) this.w.categories = categories;
         if (sameNamedList(this.w.tags, tags)) this.w.tags = tags;
         if (sameSettings(this.w.settings, settings)) this.w.settings = settings;
-        for (const c of built.contents) c.releaseJson();
-        this.savedAssets = built.assetIds;
+        for (const [id, a] of articles) {
+          a.content.releaseJson();
+          for (const v of nextHist.get(id)?.versions ?? NO_VERSIONS) v.content.releaseJson();
+        }
         this.mutationCount++;
       },
     };
   }
 
   /**
-   * 把“上次保存的那一版”原样序列化出来。修改密码时使用：
+   * “上次保存的那一版”的内容。修改密码时使用：
    * 换一把密钥重写磁盘文件，但不把尚未保存的改动带进去。
    */
-  serializeSaved(appVersion: string): { parts: Buffer[]; articleCount: number; fresh: FreshBlob[]; assets: PlacedAsset[] } {
-    const built = this.buildPayload(this.s, this.hist, {
+  savedContent(appVersion: string, without: ReadonlySet<string> = NO_IMAGES): SaveContent {
+    return this.contentOf(this.s, this.hist, { without, orphans: NO_IMAGES }, {
       app: appVersion,
       savedAt: this.savedAt,
       saveCount: this.saveCount,
@@ -1096,25 +1130,42 @@ export class Vault {
       writer: this.savedWriter,
       writerSeq: this.savedWriterSeq,
     });
-    return { parts: built.parts, articleCount: built.articleCount, fresh: built.fresh, assets: built.assets };
+  }
+
+  /** without：当作没有的图片；orphans：以后没有谁再用得着的图片，不必带着（见 SaveContent.spare）。 */
+  private contentOf(
+    snap: Snapshot,
+    hist: Map<string, HistoryState>,
+    { without, orphans }: { without: ReadonlySet<string>; orphans: ReadonlySet<string> },
+    meta: SaveMeta,
+  ): SaveContent {
+    const used = new Map<string, ImageRecord>();
+    const add = (c: Content): void => {
+      for (const id of c.assets) {
+        const image = this.images.get(id);
+        // 图片不在（比如恢复日志旁边的图片文件丢了）：正文里那个图片节点显示成“图片缺失”。
+        if (image && !without.has(id)) used.set(id, image);
+      }
+    };
+    for (const [id, a] of snap.articles) {
+      add(a.content);
+      for (const v of hist.get(id)?.versions ?? NO_VERSIONS) add(v.content);
+    }
+    const images = [...used.values()];
+    const spare = [...this.images.values()].filter(({ id }) => !used.has(id) && !orphans.has(id) && !without.has(id));
+    return { images, spare, build: (at) => this.buildPayload(snap, hist, meta, images, at) };
   }
 
   private buildPayload(
     snap: Snapshot,
     hist: Map<string, HistoryState>,
-    meta: { app: string; savedAt: number; saveCount: number; rev: string; writer: string | null; writerSeq: number },
-  ): {
-    parts: Buffer[];
-    contents: Content[];
-    articleCount: number;
-    fresh: FreshBlob[];
-    assets: PlacedAsset[];
-    assetIds: ReadonlySet<string>;
-  } {
+    meta: SaveMeta,
+    images: readonly ImageRecord[],
+    at: ReadonlyMap<string, number>,
+  ): BuiltPayload {
     const blobs: Buffer[] = [];
     const placed = new Map<Content, BlobRef>();
     const fresh: FreshBlob[] = [];
-    const placedAssets = new Map<string, PlacedAsset>();
     let offset = 0;
     const place = (c: Content): BlobRef => {
       let ref = placed.get(c);
@@ -1129,22 +1180,8 @@ export class Vault {
       }
       return ref;
     };
-    /** 把一份正文用到的图片写进去（每张只写一次），返回其中文件里真有的那些；一张也没有就是 undefined（索引里省略）。 */
-    const placeAssets = (ids: readonly string[]): string[] | undefined => {
-      const present: string[] = [];
-      for (const id of ids) {
-        if (!placedAssets.has(id)) {
-          const asset = this.assets.get(id);
-          // 图片不在（比如恢复日志旁边的图片文件丢了）：正文里那个图片节点显示成“图片缺失”，文件里就不提它。
-          if (!asset) continue;
-          placedAssets.set(id, { ref: [offset, asset.bytes.length, CODEC_RAW], bytes: asset.bytes });
-          blobs.push(asset.bytes);
-          offset += asset.bytes.length;
-        }
-        present.push(id);
-      }
-      return present.length ? present : undefined;
-    };
+    /** 一份正文用到的图片；一张也没有就是 undefined（索引里省略）。 */
+    const imagesOf = (c: Content): string[] | undefined => (c.assets.length ? [...c.assets] : undefined);
 
     const entries: ArticleEntry[] = [];
     for (const [id, cur] of snap.articles) {
@@ -1163,13 +1200,13 @@ export class Vault {
         excerpt: cur.excerpt,
         modified: [...(h?.modified ?? NO_TIMES)],
         blob: place(cur.content),
-        assets: placeAssets(cur.content.assets),
+        assets: imagesOf(cur.content),
         versions: (h?.versions ?? NO_VERSIONS).map((v) => ({
           t: v.t,
           title: v.title,
           words: v.words,
           blob: place(v.content),
-          assets: placeAssets(v.content.assets),
+          assets: imagesOf(v.content),
         })),
       });
     }
@@ -1186,20 +1223,13 @@ export class Vault {
       categories: [...snap.categories],
       tags: [...snap.tags],
       articles: entries,
-      assets: [...placedAssets].map(([id, { ref }]) => ({ id, type: this.assets.get(id)!.type, blob: ref })),
+      assets: images.map(({ key, ...image }) => ({ ...image, at: at.get(image.id)!, key })),
     };
     if (meta.writer !== null) {
       index.writer = meta.writer;
       index.wseq = meta.writerSeq;
     }
-    return {
-      parts: encodePayload(index, blobs),
-      contents: [...placed.keys()],
-      articleCount: entries.length,
-      fresh,
-      assets: [...placedAssets.values()],
-      assetIds: new Set(placedAssets.keys()),
-    };
+    return { parts: encodePayload(index, blobs), articleCount: entries.length, fresh };
   }
 
   // ---- 崩溃恢复 -------------------------------------------------------------
@@ -1208,7 +1238,7 @@ export class Vault {
   exportJournal(now: number): JournalData {
     const articles: JournalArticle[] = [];
     const purged: string[] = [];
-    const assets = new Map<string, ImageInfo>();
+    const assets = new Map<string, ImageRecord>();
     for (const id of this.dirtyIds) {
       const cur = this.w.articles.get(id);
       const saved = this.s.articles.get(id);
@@ -1230,13 +1260,11 @@ export class Vault {
         chars: cur.chars,
         excerpt: cur.excerpt,
       };
-      if (!saved || cur.content !== saved.content) {
-        entry.doc = cur.content.json;
-        // 正文用到、文件里却还没有的图片：要另外存一份在日志旁边。
-        for (const asset of cur.content.assets) {
-          const a = this.assets.get(asset);
-          if (a && !this.savedAssets.has(asset)) assets.set(asset, { id: asset, type: a.type });
-        }
+      if (!saved || cur.content !== saved.content) entry.doc = cur.content.json;
+      // 正文用到、文件里却还没有的图片：要另外存一份在日志旁边。
+      for (const asset of cur.content.assets) {
+        const image = this.images.get(asset);
+        if (image && !this.savedImages.has(asset)) assets.set(asset, image);
       }
       articles.push(entry);
     }
@@ -1290,6 +1318,8 @@ export class Vault {
    * （例如保存成功之后、删除日志之前断电）。是的话就不必打扰用户。
    */
   journalIsNoop(j: JournalData): boolean {
+    // 文字都一样，图片却不是文件里的那一份（找不到了、坏了，重新放进来的）。
+    if (j.assets?.some((image) => this.images.get(image.id)?.key !== image.key)) return false;
     if (j.settings && !sameSettings(j.settings, this.s.settings)) return false;
     if (j.categories && !sameNamedList(j.categories, this.s.categories)) return false;
     if (j.tags && !sameNamedList(j.tags, this.s.tags)) return false;
@@ -1317,15 +1347,12 @@ export class Vault {
    * 日志正好基于磁盘上这一版时，结果就是崩溃前的样子。
    * 基于另一版时（文件在崩溃之后被换成了别的版本），只把日志里提到的东西加进来，
    * 不动日志没提到的文章：类别表、标签表按“并集”合并，而不是整张替换。
-   * images：日志旁边找回来的图片（id → 字节）。和 id 对不上的不要；没找回来的，正文里那张图显示成“图片缺失”。
+   * found：日志用到的图片里，在它旁边找到了的那些（id）；没找到的，正文里那张图显示成“图片缺失”。
+   * 文件里已经有的图片不用日志旁边的那一份（文件里的坏了，FileSession 会先让这里忘掉它）。
    */
-  applyJournal(j: JournalData, now: number, images: ReadonlyMap<string, Uint8Array> = new Map()): { applied: number; skipped: number } {
+  applyJournal(j: JournalData, now: number, found: { has(id: string): boolean } = new Set<string>()): { applied: number; skipped: number } {
     if (j.fileId !== this.fileId) throw new JournalPadError('INVALID', t().errors.recoveryWrongFile);
-    for (const { id } of j.assets ?? []) {
-      const bytes = images.get(id);
-      const type = bytes ? sniffImage(bytes) : null;
-      if (bytes && isImageType(type) && !this.assets.has(id) && assetId(bytes) === id) this.assets.set(id, { id, type, bytes: Buffer.from(bytes) });
-    }
+    for (const image of j.assets ?? []) if (found.has(image.id)) this.addImage(image);
     const sameBase = j.baseRev === this.rev;
     const catMap = new Map<string, string>();
     const tagMap = new Map<string, string>();
@@ -1543,7 +1570,7 @@ export function parseJournal(raw: unknown): JournalData {
   if (raw.tags !== undefined) data.tags = named(raw.tags);
   if (raw.assets !== undefined) {
     if (!Array.isArray(raw.assets)) return fail();
-    data.assets = raw.assets.map((x) => (isObj(x) && isAssetId(x.id) && isImageType(x.type) ? { id: x.id, type: x.type } : fail()));
+    data.assets = raw.assets.map((x) => checkImageRecord(x) ?? fail());
   }
   return data;
 }

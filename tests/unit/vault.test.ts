@@ -5,7 +5,7 @@ import { parseJournal, Vault } from '../../src/main/vault';
 import { JournalPadError } from '../../src/shared/errors';
 import { DEFAULT_ALIGN, docToText } from '../../src/shared/text';
 import type { DocJson } from '../../src/shared/types';
-import { doc } from './helpers';
+import { doc, payloadOf, vaultOf } from './helpers';
 
 const T0 = Date.UTC(2026, 11, 8, 12, 0, 0);
 
@@ -22,14 +22,14 @@ function codeOf(fn: () => unknown): string {
 /** 模拟“保存到磁盘再重新打开”。 */
 function saveAndReload(v: Vault, now: number): Vault {
   const prepared = v.prepareSave(now, 'test');
-  const payload = Buffer.concat(prepared.parts);
+  const payload = payloadOf(prepared);
   prepared.commit();
-  return Vault.fromPayload(payload);
+  return vaultOf(payload);
 }
 
 function save(v: Vault, now: number): Buffer {
   const prepared = v.prepareSave(now, 'test');
-  const payload = Buffer.concat(prepared.parts);
+  const payload = payloadOf(prepared);
   prepared.commit();
   return payload;
 }
@@ -256,7 +256,7 @@ describe('Vault：未保存改动的跟踪', () => {
     v.updateArticle(a.id, { doc: doc('第一版，又加了一句') }, T0 + 11);
     const c = v.createArticle({ categoryId: diary, doc: doc('丙') }, T0 + 12);
     v.purge([b.id]);
-    const onDisk = Vault.fromPayload(Buffer.concat(prepared.parts));
+    const onDisk = vaultOf(payloadOf(prepared));
     prepared.commit();
 
     expect(docToText(onDisk.getDoc(a.id))).toBe('第一版');
@@ -294,9 +294,9 @@ describe('Vault：空白草稿（新建之后什么都没写、什么都没改�
     v.updateArticle(kept.id, { doc: doc('正文改了') }, T0 + 3);
     const prepared = v.prepareSave(T0 + 4, 'test');
     expect(prepared.touched).toEqual([kept.id]);
-    const payload = Buffer.concat(prepared.parts);
+    const payload = payloadOf(prepared);
     prepared.commit();
-    expect(Vault.fromPayload(payload).articleCount).toBe(1);
+    expect(vaultOf(payload).articleCount).toBe(1);
     expect(v.hasArticle(a.id)).toBe(true);
     expect(v.isBlankDraft(a.id)).toBe(true);
     expect(v.getMeta(a.id).isNew).toBe(true);
@@ -526,7 +526,7 @@ describe('Vault：保存、历史版本、修改记录', () => {
     v.updateArticle(a.id, { doc: doc('改一下') }, T0 + 3);
     v.updateArticle(a.id, { doc: body }, T0 + 4); // 正文改回原样，只有标题变了
     const p2 = save(v, T0 + 5);
-    const { index } = decodePayload(p2);
+    const { index } = decodePayload(p2, 0);
     const entry = index.articles[0]!;
     expect(entry.versions.length).toBe(1);
     expect(entry.versions[0]!.blob).toEqual(entry.blob);
@@ -537,7 +537,7 @@ describe('Vault：保存、历史版本、修改记录', () => {
     const { v, diary } = seeded();
     v.createArticle({ categoryId: diary, doc: doc('x'.repeat(1000)) }, T0);
     const payload = save(v, T0);
-    const { index } = decodePayload(payload);
+    const { index } = decodePayload(payload, 0);
     expect(index.articles.length).toBe(1);
 
     const head = payload.subarray(0, 16);
@@ -551,10 +551,10 @@ describe('Vault：保存、历史版本、修改记录', () => {
       h.writeUInt32BE(body.length, 8);
       return Buffer.concat([h, body, rest]);
     };
-    expect(codeOf(() => Vault.fromPayload(rebuild(() => undefined)))).toBe('NO_ERROR');
+    expect(codeOf(() => vaultOf(rebuild(() => undefined)))).toBe('NO_ERROR');
     expect(
       codeOf(() =>
-        Vault.fromPayload(
+        vaultOf(
           rebuild((idx) => {
             (idx.articles as { blob: number[] }[])[0]!.blob = [0, 10_000_000, 1];
           }),
@@ -563,21 +563,21 @@ describe('Vault：保存、历史版本、修改记录', () => {
     ).toBe('CORRUPT');
     expect(
       codeOf(() =>
-        Vault.fromPayload(
+        vaultOf(
           rebuild((idx) => {
             idx.categories = [];
           }),
         ),
       ),
     ).toBe('CORRUPT');
-    expect(codeOf(() => Vault.fromPayload(Buffer.from('garbage garbage garbage')))).toBe('CORRUPT');
+    expect(codeOf(() => vaultOf(Buffer.from('garbage garbage garbage')))).toBe('CORRUPT');
     const newer = Buffer.from(payload);
     newer.writeUInt32BE(PAYLOAD_VERSION + 1, 4);
-    expect(codeOf(() => Vault.fromPayload(newer))).toBe('TOO_NEW');
+    expect(codeOf(() => vaultOf(newer))).toBe('TOO_NEW');
     // 不认识的内容编码
     expect(
       codeOf(() =>
-        Vault.fromPayload(
+        vaultOf(
           rebuild((idx) => {
             (idx.articles as { blob: number[] }[])[0]!.blob[2] = 7;
           }),
@@ -591,14 +591,14 @@ describe('Vault：保存、历史版本、修改记录', () => {
     const good = v.createArticle({ categoryId: diary, title: '完好', doc: doc('这一篇没问题') }, T0);
     const bad = v.createArticle({ categoryId: diary, title: '损坏', doc: doc('要找的词'.repeat(200)) }, T0);
     const payload = save(v, T0);
-    const { index } = decodePayload(payload);
+    const { index } = decodePayload(payload, 0);
     const ref = index.articles.find((x) => x.id === bad.id)!.blob;
     expect(ref[2]).toBe(1); // 压缩存放
     const areaStart = 16 + payload.readUInt32BE(8); // 内容块区紧跟在索引后面
     const damaged = Buffer.from(payload);
     damaged.fill(0xff, areaStart + ref[0], areaStart + ref[0] + 8);
 
-    const broken = Vault.fromPayload(damaged); // 索引没问题，文件照常打开
+    const broken = vaultOf(damaged); // 索引没问题，文件照常打开
     expect(broken.articleCount).toBe(2);
     expect(docToText(broken.getDoc(good.id))).toBe('这一篇没问题');
     expect(codeOf(() => broken.getDoc(bad.id))).toBe('CORRUPT');
@@ -654,10 +654,10 @@ describe('Vault：保存、历史版本、修改记录', () => {
     }
     const t1 = performance.now();
     const prepared = v.prepareSave(T0 + N, 'test');
-    const payload = Buffer.concat(prepared.parts);
+    const payload = payloadOf(prepared);
     prepared.commit();
     const t2 = performance.now();
-    const r = Vault.fromPayload(payload);
+    const r = vaultOf(payload);
     const t3 = performance.now();
     expect(r.articleCount).toBe(N);
     expect(r.listMetas().length).toBe(N);
@@ -756,7 +756,7 @@ describe('Vault：崩溃恢复日志', () => {
     expect(journal.articles.find((x) => x.id === b.id)?.doc).toBeUndefined(); // 正文没变的不重复存
     expect(journal.articles.find((x) => x.id === a.id)?.doc).toBeTypeOf('string');
 
-    const r = Vault.fromPayload(payload);
+    const r = vaultOf(payload);
     expect(r.isDirty).toBe(false);
     const info = r.describeJournal(journal);
     expect(info).toEqual({ writtenAt: T0 + 20, articleCount: 4, otherChanges: true, baseMatches: true, baseSavedAt: T0 + 1 });
@@ -774,7 +774,7 @@ describe('Vault：崩溃恢复日志', () => {
     expect(r.tags).toEqual(v.tags);
 
     // 恢复之后如果不保存就关掉，磁盘上仍是崩溃前最后一次保存的样子
-    const untouched = Vault.fromPayload(payload);
+    const untouched = vaultOf(payload);
     expect(docToText(untouched.getDoc(a.id))).toBe('甲的正文');
     // 恢复之后保存，一切落盘
     const final = saveAndReload(r, T0 + 40);
@@ -789,7 +789,7 @@ describe('Vault：崩溃恢复日志', () => {
     v.updateArticle(a.id, { doc: doc('新内容') }, T0 + 2);
     const journal = parseJournal(JSON.parse(JSON.stringify(v.exportJournal(T0 + 3))));
     const payloadAfter = save(v, T0 + 4); // 保存成功，但假设日志还没来得及删就断电了
-    const r = Vault.fromPayload(payloadAfter);
+    const r = vaultOf(payloadAfter);
     expect(r.describeJournal(journal).baseMatches).toBe(false);
     expect(r.journalIsNoop(journal)).toBe(true);
   });
@@ -806,7 +806,7 @@ describe('Vault：崩溃恢复日志', () => {
     v.updateArticle(a.id, { doc: doc('后来的内容') }, T0 + 4);
     const journal = parseJournal(JSON.parse(JSON.stringify(v.exportJournal(T0 + 5))));
     // 却被套到更旧的一版文件上
-    const old = Vault.fromPayload(oldPayload);
+    const old = vaultOf(oldPayload);
     expect(old.describeJournal(journal).baseMatches).toBe(false);
     old.applyJournal(journal, T0 + 6);
     const meta = old.getMeta(a.id);
@@ -824,7 +824,7 @@ describe('Vault：崩溃恢复日志', () => {
     const base = save(v, T0 + 1);
 
     // 这台电脑上：在旧版基础上新建了标签“旅游”和类别“事件”，改了甲，然后崩溃。
-    const crashed = Vault.fromPayload(base);
+    const crashed = vaultOf(base);
     const travelOld = crashed.addTag('旅游', T0 + 2).id;
     const eventOld = crashed.addCategory('事件', T0 + 2).id;
     crashed.setMeta(a.id, { tagIds: [travelOld, school], categoryId: eventOld });
@@ -837,7 +837,7 @@ describe('Vault：崩溃恢复日志', () => {
     const reading = v.addTag('读书', T0 + 5).id;
     v.setMeta(u.id, { tagIds: [reading, travelNew] });
     v.updateArticle(u.id, { doc: doc('乙：另一版里的新内容，篇幅变长了不少') }, T0 + 6);
-    const other = Vault.fromPayload(save(v, T0 + 7));
+    const other = vaultOf(save(v, T0 + 7));
     expect(other.describeJournal(journal).baseMatches).toBe(false);
 
     other.applyJournal(journal, T0 + 8);
@@ -862,13 +862,13 @@ describe('Vault：崩溃恢复日志', () => {
     const { v, diary, school } = seeded();
     const a = v.createArticle({ categoryId: diary, title: '甲', doc: doc('短') }, T0);
     const base = save(v, T0 + 1);
-    const crashed = Vault.fromPayload(base);
+    const crashed = vaultOf(base);
     crashed.setMeta(a.id, { tagIds: [school] }); // 只改了标签，正文没动
     const journal = parseJournal(JSON.parse(JSON.stringify(crashed.exportJournal(T0 + 2))));
     expect(journal.articles[0]!.doc).toBeUndefined();
 
     v.updateArticle(a.id, { doc: doc('文件里的正文后来变长了很多很多') }, T0 + 3);
-    const other = Vault.fromPayload(save(v, T0 + 4));
+    const other = vaultOf(save(v, T0 + 4));
     other.applyJournal(journal, T0 + 5);
     const meta = other.getMeta(a.id);
     expect(meta.tagIds).toEqual([school]);
@@ -881,7 +881,7 @@ describe('Vault：崩溃恢复日志', () => {
     const a = v.createArticle({ categoryId: diary, title: '甲', doc: doc('第一句') }, T0);
     const first = save(v, T0 + 1);
 
-    const session = Vault.fromPayload(first);
+    const session = vaultOf(first);
     session.updateArticle(a.id, { doc: doc('第一句', '第二句') }, T0 + 2);
     const lagging = parseJournal(JSON.parse(JSON.stringify(session.exportJournal(T0 + 3)))); // 日志只跟到这里
     session.updateArticle(a.id, { doc: doc('第一句', '第二句', '第三句') }, T0 + 4);
@@ -890,18 +890,18 @@ describe('Vault：崩溃恢复日志', () => {
     const during = parseJournal(JSON.parse(JSON.stringify(session.exportJournal(T0 + 7))));
     prepared.commit();
 
-    const reopened = Vault.fromPayload(Buffer.concat(prepared.parts));
+    const reopened = vaultOf(payloadOf(prepared));
     expect(reopened.journalIsNoop(lagging)).toBe(false); // 内容确实比文件旧
     expect(reopened.isJournalSuperseded(lagging)).toBe(true); // ……但不该再提示
     expect(reopened.isJournalSuperseded(during)).toBe(false); // 保存期间的新内容不在文件里，必须提示
 
     // 另一台电脑（另一次打开）在同一版基础上的日志，不能被当成“已盖过”
-    const elsewhere = Vault.fromPayload(first);
+    const elsewhere = vaultOf(first);
     elsewhere.updateArticle(a.id, { doc: doc('别处写的') }, T0 + 2);
     const foreign = parseJournal(JSON.parse(JSON.stringify(elsewhere.exportJournal(T0 + 3))));
     expect(reopened.isJournalSuperseded(foreign)).toBe(false);
     // 改密码（原样重写已保存的那一版）不会改变这个判断
-    const rekeyed = Vault.fromPayload(Buffer.concat(reopened.serializeSaved('test').parts));
+    const rekeyed = vaultOf(payloadOf(reopened.savedContent('test')));
     expect(rekeyed.isJournalSuperseded(lagging)).toBe(true);
     expect(rekeyed.isJournalSuperseded(during)).toBe(false);
   });

@@ -5,7 +5,7 @@
  */
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FileSession } from '../../src/main/fileSession';
@@ -136,11 +136,19 @@ describe.skipIf(!python)('与独立的 Python 解密实现互通', () => {
   it('图片、表格和聊天记录：Python 读到的正文一模一样，导出的图片一字节不差；纯文本里图片写成一行说明，表格一行一行写出来，聊天记录写明每条是谁说的', async () => {
     const password = 'figures';
     const file = t.file('figures.jp');
-    const s = await FileSession.create(file, password, t.env);
+    const s = await FileSession.create(file, '以前用的密码', t.env);
     const diary = s.vault.addCategory('日记', t.clock.now).id;
     // 一张“图片”：PNG 的签名加上一些字节（存取不解码）
     const bytes = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('海边的照片'.repeat(50))]);
-    const img = s.vault.addImage(bytes).id;
+    const img = (await s.addImage(bytes)).id;
+    // 一张“HEIC 照片”：原图后面跟着一份显示用的 JPEG。它比前一张大，占好几个 64 KiB
+    const photo = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypheic\0\0\0\0mif1heic', 'latin1'), Buffer.from('原图'.repeat(30_000))]);
+    const heic = (await s.addImage(photo, Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.from('显示用'.repeat(9000))]))).id;
+    const picture = (src: string, caption: DocJson): DocJson => ({
+      type: 'figure',
+      attrs: { align: 'center', width: 320 },
+      content: [{ type: 'image', attrs: { src, width: 640, height: 480 } }, caption],
+    });
     const p = (text: string): DocJson => ({ type: 'paragraph', attrs: { textAlign: DEFAULT_ALIGN }, content: [{ type: 'text', text }] });
     const td = (type: string, text: string, colspan = 1): DocJson => ({ type, attrs: { colspan, rowspan: 1 }, content: [p(text)] });
     /** 一段聊天记录：对方的名字（可以空着），两条消息，题注（可以没有）。 */
@@ -157,11 +165,8 @@ describe.skipIf(!python)('与独立的 Python 解密实现互通', () => {
       type: 'doc',
       content: [
         p('前面'),
-        {
-          type: 'figure',
-          attrs: { align: 'center', width: 320 },
-          content: [{ type: 'image', attrs: { src: img, width: 640, height: 480 } }, { type: 'caption', content: [{ type: 'text', text: '傍晚的海边' }] }],
-        },
+        picture(img, { type: 'caption', content: [{ type: 'text', text: '傍晚的海边' }] }),
+        picture(heic, { type: 'caption' }),
         {
           type: 'figure',
           attrs: { align: 'left', width: null },
@@ -184,6 +189,7 @@ describe.skipIf(!python)('与独立的 Python 解密实现互通', () => {
     };
     const id = s.vault.createArticle({ categoryId: diary, title: '有图有表', doc: figures }, t.clock.now).id;
     await s.save();
+    await s.changePassword('以前用的密码', password); // 图片没有重新加密，换了密码照样解得开
     await s.close('discard');
 
     const env = { ...process.env, JOURNAL_PAD_PASSWORD: password };
@@ -191,18 +197,36 @@ describe.skipIf(!python)('与独立的 Python 解密实现互通', () => {
       assets: { id: string; type: string; size: number }[];
       articles: { id: string; doc: DocJson; assets?: string[] }[];
     };
-    expect(db.assets).toEqual([{ id: img, type: 'image/png', size: bytes.length }]);
-    expect(db.articles.find((x) => x.id === id)).toMatchObject({ doc: figures, assets: [img] });
+    expect(db.assets).toEqual([
+      { id: img, type: 'image/png', size: bytes.length },
+      { id: heic, type: 'image/heic', size: photo.length, jpeg: 81_003 },
+    ]);
+    expect(db.articles.find((x) => x.id === id)).toMatchObject({ doc: figures, assets: [img, heic] });
 
     const pics = join(t.dir, 'pictures');
     execFileSync(python!, [TOOL, file, '--images', pics], { env });
+    expect(readdirSync(pics).sort()).toEqual([`${img}.png`, `${heic}.heic`].sort());
     expect(readFileSync(join(pics, `${img}.png`)).equals(bytes)).toBe(true);
+    expect(readFileSync(join(pics, `${heic}.heic`)).equals(photo)).toBe(true);
 
     const out = join(t.dir, 'figures-text');
     execFileSync(python!, [TOOL, file, '--text', out], { env });
     const body = readFileSync(join(out, readdirSync(out)[0]!), 'utf8');
-    expect(body).toContain(`前面\n〔图片 ${img}.png：傍晚的海边〕\n日期 | 去了哪儿\n周六 | 海边\n一整天都在下雨\n`);
+    expect(body).toContain(`前面\n〔图片 ${img}.png：傍晚的海边〕\n〔图片 ${heic}.heic〕\n日期 | 去了哪儿\n周六 | 海边\n一整天都在下雨\n`);
     expect(body).toContain('小林：到了吗\n我：还有两站 你先点菜\n〔和小林的聊天记录：约饭〕\n对方：到了吗\n我：还有两站 你先点菜\n〔聊天记录〕');
+  });
+
+  it('一张图片坏了：Python 说出是哪一张，别的照样导出', async () => {
+    const env = { ...process.env, JOURNAL_PAD_PASSWORD: 'figures' };
+    const raw = readFileSync(t.file('figures.jp'));
+    raw[80 + 300] = raw[80 + 300]! ^ 1; // 第一张图片的那一段
+    const file = t.file('damaged-image.jp');
+    writeFileSync(file, raw);
+    const out = join(t.dir, 'some-pictures');
+    const r = spawnSync(python!, [TOOL, file, '--images', out], { env });
+    expect(r.status).toBe(1);
+    expect(r.stderr.toString('utf8')).toContain('已损坏或被篡改');
+    expect(readdirSync(out).map((n) => n.split('.')[1])).toEqual(['heic']);
   });
 
   it('密码错误时 Python 实现同样打不开', async () => {

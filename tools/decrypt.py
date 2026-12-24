@@ -14,13 +14,14 @@
   python3 tools/decrypt.py 日记.jp --list            # 列出所有文章
   python3 tools/decrypt.py 日记.jp --json out.json   # 导出全部内容（含历史版本）为一个 JSON（图片只列出 id、格式、大小）
   python3 tools/decrypt.py 日记.jp --text 导出目录    # 每篇文章导出为一个纯文本文件
-  python3 tools/decrypt.py 日记.jp --images 导出目录  # 把文件里的图片原样导出（文件名是图片的 id）
+  python3 tools/decrypt.py 日记.jp --images 导出目录  # 把文件里的图片原图导出（文件名是图片的 id）
 
 注意：导出的文件是【未加密】的，请自行妥善保管。
 密码默认交互式输入；自动化场景可以用环境变量 JOURNAL_PAD_PASSWORD 传入。
 """
 
 import argparse
+import base64
 import getpass
 import hashlib
 import hmac
@@ -35,7 +36,9 @@ FILE_MAGIC = b"JNLPAD"
 KCV_LABEL = b"journal-pad-key-check-v1"
 PAYLOAD_MAGIC = b"JPDB"
 HEADER_SIZE = 80
+NONCE_SIZE = 12
 TAG_SIZE = 16
+BLOCK = 65536  # 图片区、每一张图片、整个文件的长度都是它的整数倍
 
 
 class FormatError(Exception):
@@ -52,33 +55,56 @@ def derive_keys(password: str, salt: bytes, log_n: int, r: int, p: int):
     return dk[0:32], dk[32:64], dk[64:96]
 
 
-def decrypt_file(data: bytes, password: str) -> bytes:
-    """返回解密后的 payload（明文）。"""
+def unseal(key: bytes, nonce: bytes, head: bytes, sealed: bytes) -> bytes:
+    """解开一个密文块：head 是附加数据，sealed 是密文后面跟着 16 字节标签。明文 = 8 字节长度 ‖ 内容 ‖ 填充的 0。"""
     from cryptography.exceptions import InvalidTag
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-    if len(data) < HEADER_SIZE + 8 + TAG_SIZE or data[0:6] != FILE_MAGIC or data[6] != 0:
-        raise FormatError("不是日本文件")
-    version, kdf_id, cipher_id, log_n, r, p = data[7], data[8], data[9], data[10], data[11], data[12]
-    if version != 1 or kdf_id != 1 or cipher_id != 1:
-        raise FormatError("不支持的容器版本或算法")
-    salt, kcv, nonce = data[16:48], data[48:64], data[64:76]
-
-    file_key, _journal_key, check_key = derive_keys(password, salt, log_n, r, p)
-    expected_kcv = hmac.new(check_key, KCV_LABEL, hashlib.sha256).digest()[:16]
-    if not hmac.compare_digest(kcv, expected_kcv):
-        raise FormatError("密码不正确")
-
-    header = data[:HEADER_SIZE]
     try:
-        # cryptography 的 AESGCM 要求密文后面紧跟 16 字节标签，文件里正是这样排的。
-        plain = AESGCM(file_key).decrypt(nonce, data[HEADER_SIZE:], header)
-    except InvalidTag:
-        raise FormatError("文件已损坏或被篡改")
+        plain = AESGCM(key).decrypt(nonce, sealed, head)
+    except (InvalidTag, ValueError):
+        raise FormatError("已损坏或被篡改")
     (length,) = struct.unpack(">Q", plain[:8])
     if length > len(plain) - 8:
         raise FormatError("明文长度异常")
     return plain[8 : 8 + length]
+
+
+def decrypt_text_block(f, password: str) -> bytes:
+    """解开文件末尾的正文块，返回 payload。图片区可能很大，跳过去，不读。"""
+    header = f.read(HEADER_SIZE)
+    if len(header) < HEADER_SIZE or header[0:6] != FILE_MAGIC or header[6] != 0:
+        raise FormatError("不是日本文件")
+    version, kdf_id, cipher_id, log_n, r, p = header[7], header[8], header[9], header[10], header[11], header[12]
+    if version != 2 or kdf_id != 1 or cipher_id != 1:
+        raise FormatError("不支持的容器版本或算法")
+    salt, kcv, nonce = header[16:48], header[48:64], header[64:76]
+    (image_blocks,) = struct.unpack(">I", header[76:80])
+
+    file_key, _journal_key, check_key = derive_keys(password, salt, log_n, r, p)
+    if not hmac.compare_digest(hmac.new(check_key, KCV_LABEL, hashlib.sha256).digest()[:16], kcv):
+        raise FormatError("密码不正确")
+    f.seek(HEADER_SIZE + image_blocks * BLOCK)
+    try:
+        return unseal(file_key, nonce, header, f.read())
+    except FormatError:
+        raise FormatError("文件已损坏或被篡改")
+
+
+def read_image(f, asset: dict) -> bytes:
+    """从图片区取出一张图片的原图。HEIC 照片的原图后面还跟着一份显示用的 JPEG（jpeg 是它的长度），这里不要。"""
+    content = asset["size"] + asset.get("jpeg", 0)
+    length = -(-(NONCE_SIZE + 8 + content + TAG_SIZE) // BLOCK) * BLOCK
+    f.seek(HEADER_SIZE + asset["at"])
+    sealed = f.read(length)
+    nonce = sealed[:NONCE_SIZE]
+    try:
+        plain = unseal(base64.urlsafe_b64decode(asset["key"] + "="), nonce, nonce, sealed[NONCE_SIZE:])
+    except FormatError as e:
+        raise FormatError(f"图片 {asset['id']} {e}")
+    if len(plain) != content:
+        raise FormatError(f"图片 {asset['id']} 的长度不对")
+    return plain[: asset["size"]]
 
 
 def read_blob(blob_area: bytes, ref) -> str:
@@ -91,15 +117,15 @@ def read_blob(blob_area: bytes, ref) -> str:
     raise FormatError(f"未知的内容编码 {codec}")
 
 
-def parse_payload(payload: bytes):
+def parse_payload(payload: bytes) -> dict:
     """
-    把 payload 还原成一个自包含的字典：索引 + 每篇文章（及各历史版本）的文档 JSON；
-    另外返回文件里的图片：id → (MIME 类型, 字节)。
+    把 payload 还原成一个自包含的字典：索引 + 每篇文章（及各历史版本）的文档 JSON。
+    图片只有索引里的记录（assets），字节在图片区，要用时凭记录去取（read_image）。
     """
     if payload[0:4] != PAYLOAD_MAGIC:
         raise FormatError("payload 魔数不对")
     version, index_len = struct.unpack(">II", payload[4:12])
-    if version != 2:
+    if version != 3:
         raise FormatError("不支持的 payload 版本")
     index = json.loads(payload[16 : 16 + index_len].decode("utf-8"))
     blob_area = payload[16 + index_len :]
@@ -107,19 +133,19 @@ def parse_payload(payload: bytes):
         article["doc"] = json.loads(read_blob(blob_area, article.pop("blob")))
         for v in article["versions"]:
             v["doc"] = json.loads(read_blob(blob_area, v.pop("blob")))
-    images = {}
-    for asset in index["assets"]:
-        offset, length, codec = asset.pop("blob")
-        if codec != 0:
-            raise FormatError(f"图片的编码不对：{codec}")
-        images[asset["id"]] = (asset["type"], blob_area[offset : offset + length])
-        asset["size"] = length
-    return index, images
+    return index
 
 
 INLINE = {"text", "hardBreak", "citation"}
 
-IMAGE_EXT = {"image/jpeg": "jpg", "image/png": "png", "image/gif": "gif", "image/webp": "webp", "image/avif": "avif"}
+IMAGE_EXT = {
+    "image/jpeg": "jpg",
+    "image/png": "png",
+    "image/gif": "gif",
+    "image/webp": "webp",
+    "image/avif": "avif",
+    "image/heic": "heic",
+}
 
 
 def image_name(image_id: str, kind: str) -> str:
@@ -148,7 +174,7 @@ def cite_text(attrs: dict, articles: dict) -> str:
 def doc_to_text(node: dict, articles: dict = None, images: dict = None) -> str:
     """
     文档 JSON → 纯文本（每个段落一行）。articles：id → 文章，用来写出各处引用指的是哪一篇；
-    images：id → (类型, 字节)，用来写出各张图片导出后叫什么（见 --images）。
+    images：id → 类型，用来写出各张图片导出后叫什么（见 --images）。
     """
     lines = []
     known = articles or {}
@@ -174,7 +200,7 @@ def doc_to_text(node: dict, articles: dict = None, images: dict = None) -> str:
         title = line(caption).replace("\n", " ")
         if body.get("type") == "image":
             src = (body.get("attrs") or {}).get("src")
-            name = image_name(src, pictures[src][0]) if src in pictures else "（已丢失）"
+            name = image_name(src, pictures[src]) if src in pictures else "（已丢失）"
             lines.append(f"〔图片 {name}：{title}〕" if title else f"〔图片 {name}〕")
         elif body.get("type") == "table":
             for row in body.get("content") or []:
@@ -210,6 +236,23 @@ def safe_name(s: str) -> str:
     return keep[:80] or "无标题"
 
 
+def export_images(f, assets: list, directory: str) -> int:
+    """一张一张导出：文件里图片再多，内存里也只有一张。坏了的那张说一声，别的照样导出。"""
+    os.makedirs(directory, exist_ok=True)
+    failed = 0
+    for asset in assets:
+        try:
+            raw = read_image(f, asset)
+        except FormatError as e:
+            print(f"失败：{e}", file=sys.stderr)
+            failed += 1
+            continue
+        with open(os.path.join(directory, image_name(asset["id"], asset["type"])), "wb") as out:
+            out.write(raw)
+    print(f"已导出 {len(assets) - failed} 张图片到 {directory}", file=sys.stderr)
+    return 1 if failed else 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="解密日本（Journal Pad，.jp）文件")
     ap.add_argument("file")
@@ -217,19 +260,20 @@ def main() -> int:
     g.add_argument("--list", action="store_true", help="列出所有文章")
     g.add_argument("--json", metavar="OUT", help="把全部内容导出成一个 JSON 文件（'-' 表示标准输出）")
     g.add_argument("--text", metavar="DIR", help="每篇文章导出为一个 .txt 文件")
-    g.add_argument("--images", metavar="DIR", help="把文件里的图片原样导出到这个目录")
+    g.add_argument("--images", metavar="DIR", help="把文件里的图片原图导出到这个目录")
     args = ap.parse_args()
 
-    with open(args.file, "rb") as f:
-        data = f.read()
     password = os.environ.get("JOURNAL_PAD_PASSWORD")
     if password is None:
         password = getpass.getpass("密码: ")
-    try:
-        db, images = parse_payload(decrypt_file(data, password))
-    except FormatError as e:
-        print(f"失败：{e}", file=sys.stderr)
-        return 1
+    with open(args.file, "rb") as f:
+        try:
+            db = parse_payload(decrypt_text_block(f, password))
+        except FormatError as e:
+            print(f"失败：{e}", file=sys.stderr)
+            return 1
+        if args.images:
+            return export_images(f, db["assets"], args.images)
 
     cats = {c["id"]: c["name"] for c in db["categories"]}
     tags = {t["id"]: t["name"] for t in db["tags"]}
@@ -242,21 +286,18 @@ def main() -> int:
             print(f'{a["inherent"]}  [{cats[a["cat"]]}]  {a["title"] or "无标题"}{flag}  {a["words"]}字  {tag_names}')
         print(f"共 {len(articles)} 篇", file=sys.stderr)
     elif args.json:
+        for asset in db["assets"]:
+            del asset["key"], asset["at"]  # 图片不在 JSON 里，它在文件里的位置和密钥也就没有用处
         text = json.dumps(db, ensure_ascii=False, indent=1)
         if args.json == "-":
             sys.stdout.write(text + "\n")
         else:
             with open(args.json, "w", encoding="utf-8") as f:
                 f.write(text)
-    elif args.images:
-        os.makedirs(args.images, exist_ok=True)
-        for image_id, (kind, raw) in images.items():
-            with open(os.path.join(args.images, image_name(image_id, kind)), "wb") as f:
-                f.write(raw)
-        print(f"已导出 {len(images)} 张图片到 {args.images}", file=sys.stderr)
     else:
         os.makedirs(args.text, exist_ok=True)
         by_id = {a["id"]: a for a in articles}
+        images = {x["id"]: x["type"] for x in db["assets"]}
         for i, a in enumerate(articles):
             name = f'{a["inherent"][:10]}_{i:05d}_{safe_name(a["title"])}.txt'
             head = [

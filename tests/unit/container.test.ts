@@ -6,11 +6,15 @@ import {
   FILE_PAD_BLOCK,
   JOURNAL_PAD_BLOCK,
   keysEqual,
+  newImageKey,
   newKeyMaterial,
   openFile,
+  openImage,
   openJournal,
   parseFileHeader,
+  sealedImageSize,
   sealFile,
+  sealImage,
   sealJournal,
   TAG_SIZE,
   type KeyMaterial,
@@ -110,7 +114,7 @@ describe('加密容器', () => {
       20, // 盐
       50, // 密钥校验值
       66, // 随机数
-      78, // 保留字节
+      78, // 图片区的长度
       FILE_HEADER_SIZE, // 密文第一个字节
       FILE_HEADER_SIZE + 2500, // 密文中间
       file.length - TAG_SIZE - 1, // 填充区
@@ -134,14 +138,66 @@ describe('加密容器', () => {
     expect(codeOf(() => openFile(Buffer.concat([file, Buffer.alloc(16)]), k.keys))).toBe('CORRUPT');
   });
 
-  it('不是日本文件 / 版本太新 / KDF 参数越界', async () => {
+  it('文件头记着图片区有多长；记错了，正文块就解不开', async () => {
+    const k = await km();
+    const file = sealFile([Buffer.from('正文')], k, 3 * FILE_PAD_BLOCK);
+    expect(file.length).toBe(FILE_PAD_BLOCK); // 图片区不在里面
+    expect(parseFileHeader(file).imageBytes).toBe(3 * FILE_PAD_BLOCK);
+    expect(openFile(file, k.keys).toString()).toBe('正文');
+    const lying = Buffer.from(file);
+    lying.writeUInt32BE(2, 76);
+    expect(codeOf(() => openFile(lying, k.keys))).toBe('CORRUPT');
+    // 图片区再大也记得下（这里是 1 TiB）
+    expect(parseFileHeader(sealFile([], k, 2 ** 40)).imageBytes).toBe(2 ** 40);
+  });
+
+  it('正文块大到打不开之前，宁可不写', async () => {
+    const k = await km();
+    expect(codeOf(() => sealFile([{ length: 2 ** 31 } as unknown as Buffer], k))).toBe('INVALID');
+  });
+
+  it('图片：各用各的密钥，往返一字节不差；长度填充到 64 KiB，密文看不出内容', () => {
+    for (const size of [1, FILE_PAD_BLOCK - 36, FILE_PAD_BLOCK - 35, 200_000]) {
+      const key = newImageKey();
+      const bytes = randomBytes(size);
+      const sealed = sealImage([bytes], key);
+      expect(sealed.length).toBe(sealedImageSize(size));
+      expect(sealed.length % FILE_PAD_BLOCK).toBe(0);
+      expect(openImage(sealed, key).equals(bytes)).toBe(true);
+      expect(codeOf(() => openImage(sealed, newImageKey()))).toBe('CORRUPT');
+    }
+    expect(sealedImageSize(FILE_PAD_BLOCK - 36)).toBe(FILE_PAD_BLOCK);
+    expect(sealedImageSize(FILE_PAD_BLOCK - 35)).toBe(2 * FILE_PAD_BLOCK);
+    // 分成两段传入（HEIC 原图和它的 JPEG）：接在一起
+    const key = newImageKey();
+    expect(openImage(sealImage([Buffer.from('原图'), Buffer.from('显示用')], key), key).toString()).toBe('原图显示用');
+    const blank = sealImage([Buffer.alloc(100_000)], key);
+    expect(blank.includes(Buffer.alloc(32))).toBe(false);
+  });
+
+  it('图片：任何一个字节被改动、被截断都能发现', () => {
+    const key = newImageKey();
+    const sealed = sealImage([randomBytes(5000)], key);
+    for (const pos of [0, 11, 12, 3000, 40_000, sealed.length - 1]) {
+      const damaged = Buffer.from(sealed);
+      damaged[pos] = damaged[pos]! ^ 0x01;
+      expect(codeOf(() => openImage(damaged, key)), `位置 ${pos}`).toBe('CORRUPT');
+    }
+    expect(codeOf(() => openImage(sealed.subarray(0, sealed.length - 1), key))).toBe('CORRUPT');
+    expect(codeOf(() => openImage(Buffer.alloc(0), key))).toBe('CORRUPT');
+  });
+
+  it('不是日本文件 / 版本太新、太旧 / KDF 参数越界', async () => {
     const k = await km();
     expect(codeOf(() => parseFileHeader(Buffer.from('%PDF-1.7 just some other file content....')))).toBe('NOT_JOURNAL_PAD');
     expect(codeOf(() => parseFileHeader(Buffer.alloc(0)))).toBe('NOT_JOURNAL_PAD');
     const file = sealFile([Buffer.from('x')], k);
     const newer = Buffer.from(file);
-    newer[7] = 2;
+    newer[7] = 3;
     expect(codeOf(() => parseFileHeader(newer))).toBe('TOO_NEW');
+    const older = Buffer.from(file);
+    older[7] = 1; // 图片还和正文在同一个密文块里的那种格式：说清楚是旧格式，不说成“损坏”
+    expect(codeOf(() => parseFileHeader(older))).toBe('TOO_OLD');
     const hugeN = Buffer.from(file);
     hugeN[10] = 40; // 恶意文件：要求 2^40 的内存
     expect(codeOf(() => parseFileHeader(hugeN))).toBe('CORRUPT');

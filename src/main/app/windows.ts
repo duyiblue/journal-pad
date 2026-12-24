@@ -110,17 +110,19 @@ export function sendEvent<K extends EventName>(ctx: WindowCtx, event: K, payload
 
 /** 给某个窗口里的会话用的环境：后台错误记日志，并在界面上轻提示一下。 */
 export function sessionEnvFor(ctx: WindowCtx): SessionEnv {
-  let lastNotice = 0;
+  /** 同一类事情一分钟里最多提示一次。 */
+  const lastNotice = new Map<string, number>();
   return {
     ...deps.baseEnv,
     onBackgroundError: (where, err) => {
       logError(`session.${where}`, err);
       const now = Date.now();
-      if (now - lastNotice < 60_000) return;
-      lastNotice = now;
+      if (now - (lastNotice.get(where) ?? 0) < 60_000) return;
+      lastNotice.set(where, now);
       const reason = toErrorInfo(err).message;
       const n = t().notices;
-      sendEvent(ctx, 'notice', { level: 'warn', message: where === 'backup' ? n.backupFailed(reason) : n.journalFailed(reason) });
+      const message = { image: n.imageLost, backup: n.backupFailed(reason), journal: n.journalFailed(reason) }[where];
+      if (message) sendEvent(ctx, 'notice', { level: 'warn', message });
     },
   };
 }

@@ -5,6 +5,7 @@ import { t } from './i18n';
 export type ErrorCode =
   | 'NOT_JOURNAL_PAD' // 不是日本文件
   | 'TOO_NEW' // 由更新版本的软件创建
+  | 'TOO_OLD' // 旧格式的文件，这个版本不认识
   | 'CORRUPT' // 文件损坏或被篡改
   | 'BAD_PASSWORD' // 密码错误
   | 'WEAK_PASSWORD' // 密码不符合最低要求

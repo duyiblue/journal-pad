@@ -1,9 +1,9 @@
 # Journal Pad (日本) file format (.jp)
 
 This document fully describes the on-disk format of `.jp` files. The format is public: with the password, the content can be extracted without this app.
-[`tools/decrypt.py`](../tools/decrypt.py) is a standalone Python implementation (about 150 lines) written only from this document, and the automated tests use it to cross-check the files the app writes.
+[`tools/decrypt.py`](../tools/decrypt.py) is a standalone Python implementation (a few hundred lines) written only from this document, and the automated tests use it to cross-check the files the app writes.
 
-Current versions: container version **1**, payload version **2**. All multi-byte integers are **big-endian**.
+Current versions: container version **2**, payload version **3**. All multi-byte integers are **big-endian**.
 
 ---
 
@@ -11,8 +11,9 @@ Current versions: container version **1**, payload version **2**. All multi-byte
 
 | Goal | Approach |
 | --- | --- |
-| Without the password, nothing can be learned except “this is a Journal Pad file” and its **approximate size** | All content (entries, titles, tags, categories, times, the number of entries…) is in a single ciphertext block; the total file size is padded up to a multiple of 64 KiB |
-| Any tampering or damage is detected | AES-256-GCM authenticated encryption, with the file header as additional authenticated data (AAD) |
+| Without the password, nothing can be learned except “this is a Journal Pad file” and the **approximate size** of its images and of everything else | Everything but the images (entries, titles, tags, categories, times, the number of entries and of images…) is in a single ciphertext block; the images are separate ciphertexts with no visible boundaries between them. The block and every image are padded up to a multiple of 64 KiB |
+| How long a save takes doesn’t depend on how many images the file already holds | Every image is encrypted once, with a random key of its own, and never touched again; a save rewrites only the block with the text and the index |
+| Any tampering or damage is detected | AES-256-GCM authenticated encryption, with the file header as additional authenticated data (AAD). The text is checked when the file is opened, an image whenever it is read |
 | Even weaker passwords are hard to brute-force | scrypt (N = 2¹⁸, r = 8, p = 1): each guess needs about 256 MiB of memory and half a second of CPU |
 | Saving never corrupts the file | Every save is “write a temporary file → flush it to disk → read it back and verify → atomic rename” |
 | Still readable in ten or twenty years | Only standard algorithms (scrypt, HMAC-SHA-256, AES-256-GCM, DEFLATE, JSON, UTF-8) and a public format |
@@ -25,14 +26,19 @@ Current versions: container version **1**, payload version **2**. All multi-byte
 ┌──────────────────────── File ────────────────────────┐
 │ Header (80 bytes, plaintext, authenticated)          │
 ├──────────────────────────────────────────────────────┤
-│ Ciphertext (AES-256-GCM), same length as plaintext   │
-│   plaintext = 8-byte payload length ‖ payload        │
-│               ‖ zero padding                         │
+│ Image area: a multiple of 65536 bytes, maybe none    │
+│   sealed images, each with its own key (2.5)         │
 ├──────────────────────────────────────────────────────┤
-│ GCM authentication tag (16 bytes)                    │
+│ Text block: everything else, to the end of the file  │
+│   ciphertext (AES-256-GCM), same length as plaintext │
+│     plaintext = 8-byte payload length ‖ payload      │
+│                 ‖ zero padding                       │
+│   GCM authentication tag (16 bytes)                  │
 └──────────────────────────────────────────────────────┘
 Total file length = a multiple of 65536
 ```
+
+To read a file: decrypt the text block (the header says where it starts); its index says where in the image area each image is and with which key to decrypt it.
 
 ### 2.1 Header (80 bytes)
 
@@ -40,7 +46,7 @@ Total file length = a multiple of 65536
 | ---: | ---: | --- |
 | 0 | 6 | Magic, ASCII `JNLPAD` (Journal Pad) |
 | 6 | 1 | `0x00` |
-| 7 | 1 | Container version, currently `1` |
+| 7 | 1 | Container version, currently `2` |
 | 8 | 1 | KDF id: `1` = scrypt |
 | 9 | 1 | Cipher id: `1` = AES-256-GCM |
 | 10 | 1 | scrypt log₂N (this app writes `18`; 10–20 accepted when reading) |
@@ -49,17 +55,19 @@ Total file length = a multiple of 65536
 | 13 | 3 | Reserved, all zeros |
 | 16 | 32 | Salt. Regenerated randomly every time the password is **set / changed** |
 | 48 | 16 | Key check value (see 2.3) |
-| 64 | 12 | GCM nonce. Regenerated randomly **every time the file is written** |
-| 76 | 4 | Reserved, all zeros |
+| 64 | 12 | GCM nonce of the text block. Regenerated randomly **every time the file is written** |
+| 76 | 4 | Length of the image area, in units of 65536 bytes (uint32) |
 
 When reading, the KDF parameters are range-checked, so that a malicious file can’t exhaust memory with absurd parameters (within the allowed range, at most 128 × 2²⁰ × 8 = 1 GiB is needed).
+
+Version 1 kept the images inside the one ciphertext block, so every save re-encrypted all of them. This app doesn’t read version 1.
 
 ### 2.2 Key derivation
 
 ```
 password bytes = UTF-8( NFC-normalize(password) )
 dk             = scrypt(password bytes, salt, N = 2^logN, r, p, output length = 96)
-file key       = dk[ 0..32)     ← encrypts the .jp file
+file key       = dk[ 0..32)     ← encrypts the text block of the .jp file
 journal key    = dk[32..64)     ← encrypts the crash-recovery journal (see section 5)
 check key      = dk[64..96)     ← computes the key check value
 ```
@@ -75,16 +83,35 @@ check value = the first 16 bytes of HMAC-SHA-256(check key, "journal-pad-key-che
 Its only purpose is to tell “wrong password” apart from “damaged file”: if the check value doesn’t match, the password is wrong; if the check value matches but GCM authentication fails, the file is damaged or has been tampered with.
 It doesn’t weaken security: verifying a guess still requires a full scrypt run.
 
-### 2.4 Encryption
+### 2.4 Text block
 
 ```
 plaintext       = uint64_be(payload length) ‖ payload ‖ 0x00 × padding length
 ciphertext‖tag  = AES-256-GCM(key = file key, nonce = the 12-byte nonce in the header,
                               AAD = the full 80-byte header, plaintext)
-file            = header ‖ ciphertext ‖ tag (16 bytes)
+file            = header ‖ image area ‖ ciphertext ‖ tag (16 bytes)
 ```
 
 The padding length is the smallest non-negative value that makes the total file length a multiple of 65536. The padding is inside the ciphertext, so from the outside you can’t tell which part is padding.
+
+### 2.5 Images
+
+Each image is sealed on its own, when it is added to the file:
+
+```
+content         = the image file’s bytes, unchanged ‖ for a HEIC photo, a JPEG copy of it for display (see 3.2)
+plaintext       = uint64_be(content length) ‖ content ‖ 0x00 × padding length
+sealed image    = nonce (12 random bytes) ‖ AES-256-GCM(key = the image’s own key, nonce, AAD = the nonce, plaintext) ‖ tag (16 bytes)
+```
+
+The padding makes the length of the sealed image a multiple of 65536. The key is 32 random bytes, used for this image only and kept in the index (`assets`, section 3.2). So:
+
+- **A sealed image is never encrypted again.** Saving copies it, or leaves it in place, byte for byte. Changing the password doesn’t touch it either: only the text block, which holds the keys, is encrypted with the new one.
+  (Someone who knew the old password *and* has a copy of the file from that time holds the keys of the images in that copy, but those images are in it anyway.)
+- **Images lie in the image area in any order**, each starting at a multiple of 65536 from the start of the area. There may be gaps: when no entry or kept version uses an image any more, it disappears from the index
+  and its key with it, so what is left of it can no longer be decrypted, not even with the password; the bytes stay until the app writes the image area anew.
+- From the outside the image area is one run of random bytes: neither the number of images nor the size of any of them can be seen, only the size of the area. (Comparing two versions of a file shows how much was added between them.)
+- A damaged image affects only itself: everything else still opens.
 
 ---
 
@@ -93,16 +120,16 @@ The padding length is the smallest non-negative value that makes the total file 
 ```
 offset  length  content
 0       4       magic, ASCII "JPDB"
-4       4       payload version (uint32, currently 2)
+4       4       payload version (uint32, currently 3)
 8       4       index length L (uint32)
 12      4       reserved, all zeros
 16      L       index: UTF-8 encoded JSON
-16+L    …       content-block area: the text of every entry and of its earlier versions, and the images, back to back
+16+L    …       content-block area: the text of every entry and of its earlier versions, back to back
 ```
 
-The index holds all the metadata; the text and the images aren’t in the index but are referenced through “content references” pointing into the content-block area. So opening a file only requires parsing the index, and text is read on demand; when saving, unchanged text is copied over as is.
+The index holds all the metadata; the text isn’t in the index but is referenced through “content references” pointing into the content-block area. So opening a file only requires parsing the index, and text is read on demand; when saving, unchanged text is copied over as is.
 
-A reader must refuse any other payload version. Version 2 added images (`assets` below); this app doesn’t read version 1.
+A reader must refuse any other payload version. Version 3 goes with container version 2: the index refers to images in the image area instead of the content-block area. This app doesn’t read earlier versions.
 
 ### 3.1 Content references
 
@@ -114,13 +141,13 @@ A reader must refuse any other payload version. Version 2 added images (`assets`
 | 1 | UTF-8 text compressed with raw DEFLATE (RFC 1951, no zlib/gzip header) |
 
 The decoded text is JSON: the document tree of the entry’s text (see section 4). Several references may point to the same block (for example, a version where only the title changed).
-Files containing any other codec value are refused. Images are always stored with codec 0: the block is the image file’s bytes, unchanged.
+Files containing any other codec value are refused.
 
 ### 3.2 Index
 
 ```jsonc
 {
-  "v": 2,                      // payload version
+  "v": 3,                      // payload version
   "app": "0.1.0",              // version of the app that wrote the file (for troubleshooting only)
   "fileId": "…",               // random identifier of the file, fixed after creation
   "createdAt": 1796738400000,  // when the file was created (epoch milliseconds)
@@ -152,8 +179,9 @@ Files containing any other codec value are refused. Images are always stored wit
       ]
     }
   ],
-  "assets": [                              // every image in the file, each stored once
-    { "id": "Qm3x…", "type": "image/jpeg", "blob": [1452, 2481152, 0] }
+  "assets": [                              // every image in the file, each stored once (see 2.5)
+    { "id": "Qm3x…", "type": "image/jpeg", "size": 2481152, "at": 0, "key": "…" },
+    { "id": "Zt8b…", "type": "image/heic", "size": 1702311, "jpeg": 913504, "at": 2490368, "key": "…" }
   ]
 }
 ```
@@ -164,18 +192,22 @@ Notes:
 - **modified** is appended to on each save: an item is recorded only if the title or the text actually changed (the time is when the content was last edited). Changing only the category, tags or entry date doesn’t count as a modification.
 - **versions** holds the “previous version” replaced at each save. To limit file size they’re thinned out automatically: all are kept within 24 hours; between 24 hours and 30 days, the last one in each whole hour is kept; beyond 30 days, the last one of each calendar day is kept. `modified` isn’t affected by thinning.
 - The order of categories and tags is the array order (the user can rearrange it).
-- **assets** holds the images. An image’s `id` is the first 16 bytes of the SHA-256 of its bytes, in base64url (22 characters), so the same image used any number of times,
-  in any number of entries and versions, is stored once. `type` is one of `image/jpeg`, `image/png`, `image/gif`, `image/webp`, `image/avif`
-  (images in other formats, such as HEIC, are converted to JPEG before they are stored). The text refers to an image by its id (the `image` node, section 4.2).
-- The optional **assets** list of an entry or a version names the images its text uses, among those in the file; it is omitted when there are none.
-  It is derived from the text, like `words`, and lets a save write only the images that are still used without decompressing every text:
-  an image that no entry or kept version uses any more is not written again. A text may refer to an image that isn’t in the file
-  (it couldn’t be recovered after a crash, for example); such an image is not listed, and readers show it as missing.
+- **assets** lists the images. An image’s `id` is the first 16 bytes of the SHA-256 of its bytes, in base64url (22 characters), so the same image used any number of times,
+  in any number of entries and versions, is stored once. The text refers to an image by its id (the `image` node, section 4.2).
+  `type` is one of `image/jpeg`, `image/png`, `image/gif`, `image/webp`, `image/avif`, `image/heic`, and `size` is the image’s length in bytes.
+  `key` is its key, 32 bytes in base64url (43 characters); `at` is where its sealed form starts, in bytes from the start of the image area (a multiple of 65536).
+  The length of the sealed form isn’t stored: it is 36 + `size` + `jpeg`, rounded up to a multiple of 65536. Sealed images never overlap.
+- **jpeg** is present for HEIC photos, and only for them. Few programs can display HEIC, so a JPEG made from the photo when it was added follows it in the same sealed image, and `jpeg` is the length of that JPEG.
+  It is at most 2560 pixels wide, the orientation recorded in the photo is already applied, and it carries no metadata. It is for display only; the photo itself comes before it, unchanged.
+- The optional **assets** list of an entry or a version names the images its text uses; it is omitted when there are none.
+  It is derived from the text, like `words`, and lets a save list only the images that are still used without decompressing every text:
+  an image that no entry or kept version uses any more is dropped from the index. A text may refer to an image that isn’t in the file
+  (it couldn’t be recovered after a crash, for example). It is in this list all the same, but not among the file’s images; readers show it as missing.
 
-When reading, the index is validated field by field (types, out-of-range references, whether categories/tags/images exist, duplicate ids…), and the file is refused if anything is invalid.
+When reading, the index is validated field by field (types, out-of-range references, overlapping images, whether categories/tags/images exist, duplicate ids…), and the file is refused if anything is invalid.
 
-**Size.** A file is read into memory and decrypted in one piece, so it can be at most 2 GiB − 64 KiB; the app refuses to write a larger file rather than write one it couldn’t open.
-To keep within that, the images in a file can total at most 1.75 GiB (`ASSET_LIMIT_BYTES` in `src/shared/assets.ts`), each at most 50 MiB.
+**Size.** The images in a file have no total limit (the header can describe 256 TiB of them); each can be at most 50 MiB, because an image is encrypted and decrypted in one piece.
+So is the text block, which together with the header can therefore be at most 2 GiB − 64 KiB; the app refuses to write a larger one rather than write a file it couldn’t open.
 
 **Compatibility rule**: when this app saves again, it writes out only the fields it knows, and unknown fields are dropped. So from now on, adding any field whose loss would cause problems requires bumping the payload version.
 
@@ -242,8 +274,7 @@ Example:
       { "type": "bold" } ] } ] } ] }
 ```
 
-Images and tables were added in payload version 2: an app that knows only version 1 refuses to open such a file and asks for an upgrade, rather than open it and drop the images when saving.
-Chats were added within version 2: an app that doesn’t know them loses nothing, since it opens an entry that contains one read-only and writes its text back unchanged.
+A new kind of node doesn’t need a new payload version: an app that doesn’t know it opens the entry read-only and writes its text back unchanged, so nothing is lost.
 
 ### 4.1 Citations
 
@@ -289,7 +320,7 @@ An object is a `figure` node: a body (an `image`, a `table` or a `chat`), then a
 | `figure.align` | string | `"left"`, `"center"` or `"right"`: where the body sits in the text column. The caption is aligned the same way |
 | `figure.width` | number or `null` | The body’s width in CSS pixels at 100 % zoom, as the user dragged it; `null`: the automatic width (an image’s own width, a table as wide as the text, a chat 23 times the default font size). Either way the body is never wider than the text column |
 | `image.src` | string | The `id` of the image in the index’s `assets` (section 3.2). An image that isn’t there is shown as missing |
-| `image.width`, `image.height` | number | The image’s size in pixels, with any orientation recorded in the image already applied; used to lay the page out before the image is loaded |
+| `image.width`, `image.height` | number | The size in pixels of the image as displayed (for a HEIC photo, of its JPEG copy), with any orientation recorded in the image already applied; used to lay the page out before the image is loaded |
 | `table.widths` | array of numbers or `null` | The share of each column, in percent (they add up to about 100); `null`, or a list whose length isn’t the number of columns: all columns equally wide |
 | `tableCell.colspan`, `rowspan` | number | How many columns and rows a merged cell spans (1 when not merged). Same on `tableHeader` |
 | `chatMessage.side` | string | Who said it: `"them"` (the person named in `chatName`, drawn on the left) or `"me"` (the writer, on the right) |
@@ -309,7 +340,7 @@ An object is a `figure` node: a body (an `image`, a `table` or a `chat`), then a
   row by row; the name in a chat is a line, and so is every message (who said it is not part of the text); the caption is a line after the body. An entry containing nothing but an image, an empty table or an empty chat is not empty.
 - `tools/decrypt.py --text` writes an image as `〔图片 <id>.<ext>：caption〕`, a table as one line per row with the cells separated by ` | `, followed by `〔表格：caption〕` when it has a caption,
   and a chat as one line per message, `name：message` or `我：message` (`对方` when the name is empty), followed by `〔和name的聊天记录：caption〕`;
-  `--images DIR` writes out the images themselves.
+  `--images DIR` writes out the images themselves (of a HEIC photo, the photo, not its JPEG copy).
 
 ---
 
@@ -351,18 +382,20 @@ The plaintext is again `uint64_be(length) ‖ content ‖ padding`, with the tot
       "doc": "{…JSON string of the document tree…}" }   // doc is omitted when the text didn’t change
   ],
   "purged": ["id of a permanently deleted entry", "…"],
-  "assets": [ { "id": "…", "type": "image/png" } ]   // present only if the texts above use images the .jp file doesn’t have yet
+  "assets": [ { "id": "…", "type": "image/png", "size": 81234, "key": "…" } ]
+                            // present only if the texts above use images the .jp file doesn’t have yet; as in the index (3.2), without “at”
 }
 ```
 
 Since the key comes from the same password and salt, the journal can’t be read without the password either.
 
-**Images beside the journal.** The images listed in `assets` aren’t in the journal itself (it is rewritten every few seconds while the user types, and images can be large).
-Each one is a file of its own next to the journal, in the same container (magic `JPJRNL`, journal key), whose plaintext is the image’s bytes; it is padded to a multiple of 65536 bytes, like the `.jp` file.
-Its name is the journal’s name without `.jpj`, a dot, the first 32 hex characters of SHA-256(`"journal-pad-journal-image:" + fileId + ":" + image id`), and `.jpa`:
-it shows which journal it belongs to, but not which image it holds. An image file is written once, before the first journal that lists it, and removed once no journal lists it;
-it is moved to the new key along with the journal when the password changes, and removed together with the journal.
-When recovering, an image whose file is missing or doesn’t match its id (SHA-256 of the bytes) is left out: the text that uses it shows it as missing.
+**Images beside the journal.** Images aren’t in the journal itself (it is rewritten every few seconds while the user types, and images can be large).
+An image is sealed (section 2.5) the moment it is added, and until the next save the sealed image is a file of its own next to the journal. A save copies it into the image area as it is and removes the file.
+Its name is `<A>.<C>.jpa`, where `A` is the first part of the journal’s name (see below) and `C` the first 32 hex characters of SHA-256(`"journal-pad-journal-image:" + fileId + ":" + image id`):
+it shows which file it belongs to, but not which image it holds. Its key is only in the journal, which is why nothing has to be done to it when the password changes.
+An image that was added but isn’t used by any text (because the insertion was undone, say) keeps its file until the `.jp` file is closed, since a redo may need it.
+After a crash, an image file that no journal lists can’t be decrypted any more: it is removed the next time the journal is written or the `.jp` file is closed, or, if there is no journal for that file at all, after a week.
+When recovering, an image whose file is missing or has the wrong length is left out: the text that uses it shows it as missing.
 
 **File name**: `<A>.<B>.jpj`, where
 
@@ -376,7 +409,7 @@ Both parts mix in `fileId` (which exists only inside the encrypted content), so 
 - **A journal belongs to “a particular file at a particular location”.** Copying a file, or saving it under another name, gives two independent files, each with its own journal (the same goes for automatic backups, see section 6).
 - **After a file is moved or renamed**, its journal is still filed under the old path. When a file being opened has no journal under its own name, the app looks in the recovery folder for a journal “that this key can decrypt and that has the same `fileId`”; it claims that journal as long as the `path` recorded in it doesn’t hold a file with the same key (the same salt).
 - **Old journals left over after a save no longer trigger a prompt.** If the journal’s `session` equals the index’s `writer` and `seq` ≤ `wseq`, the session that wrote the journal later saved successfully, so everything in the journal is already in the file (this happens if the power goes out after a successful save but before the journal has been deleted); the journal is simply discarded. It’s also discarded when its content matches the file exactly.
-- **Changing the password**: first write the journal (with its images) under the name for the “new salt”, with the new key; then replace the `.jp` file; and finally delete the journal (with its images) under the old name. Whichever step the power goes out at, there’s always a journal on disk under the same key as the file; if the new journal can’t be written, the whole password change is abandoned.
+- **Changing the password**: first write the journal under the name for the “new salt”, with the new key; then replace the `.jp` file; and finally delete the journal under the old name. The image files belong to both and stay as they are. Whichever step the power goes out at, there’s always a journal on disk under the same key as the file; if the new journal can’t be written, the whole password change is abandoned.
 
 ---
 
@@ -386,6 +419,9 @@ Before the first save that overwrites the file on each calendar day, the app cop
 `<application data folder>/backups/<the first 32 characters of SHA-256("journal-pad-backup:" + fileId + ":" + the file's real path)>/YYYY-MM-DD.jp`, keeping the latest 7.
 A backup is simply the `.jp` file as it was at that time: copy it elsewhere and open it with the password from that time. When the password is changed, backups encrypted with the old password are removed.
 
+Where the file system can clone files (APFS, when the `.jp` file is on the same volume as the application data folder), a backup is a clone: it shares its data with the original on disk and takes up almost no space of its own, however many images there are.
+Elsewhere it is a full copy, and then all the backups of a file may take up at most 10 GiB (`BACKUP_COPIES_BYTES` in `src/main/storage/atomic.ts`): older ones are dropped first, and the latest one is always kept.
+
 The app won’t open files in place inside the backups folder (they’re cleaned up regularly), and won’t create or save files into the application data folder either.
 
 ---
@@ -393,20 +429,25 @@ The app won’t open files in place inside the backups folder (they’re cleaned
 ## 7. Minimal decryption example in Python
 
 ```python
-import hashlib, hmac, json, struct, unicodedata, zlib
+import base64, hashlib, hmac, json, struct, unicodedata, zlib
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-data = open("journal.jp", "rb").read()
-assert data[:6] == b"JNLPAD"
-log_n, r, p = data[10], data[11], data[12]
-salt, kcv, nonce = data[16:48], data[48:64], data[64:76]
+def unseal(key, nonce, aad, sealed):
+    plain = AESGCM(key).decrypt(nonce, sealed, aad)
+    return plain[8 : 8 + struct.unpack(">Q", plain[:8])[0]]
+
+f = open("journal.jp", "rb")
+head = f.read(80)
+assert head[:6] == b"JNLPAD" and head[7] == 2
+log_n, r, p = head[10], head[11], head[12]
+salt, kcv, nonce = head[16:48], head[48:64], head[64:76]
 
 pw = unicodedata.normalize("NFC", "your password").encode()
 dk = hashlib.scrypt(pw, salt=salt, n=1 << log_n, r=r, p=p, dklen=96, maxmem=2**30)
 assert hmac.new(dk[64:], b"journal-pad-key-check-v1", "sha256").digest()[:16] == kcv, "wrong password"
 
-plain = AESGCM(dk[:32]).decrypt(nonce, data[80:], data[:80])
-payload = plain[8 : 8 + struct.unpack(">Q", plain[:8])[0]]
+f.seek(80 + struct.unpack(">I", head[76:80])[0] * 65536)  # skip the image area
+payload = unseal(dk[:32], nonce, head, f.read())
 index_len = struct.unpack(">I", payload[8:12])[0]
 index = json.loads(payload[16 : 16 + index_len])
 blobs = payload[16 + index_len :]
@@ -416,4 +457,11 @@ for a in index["articles"]:
     raw = blobs[off : off + length]
     doc = json.loads(zlib.decompress(raw, -15) if codec == 1 else raw)
     print(a["inherent"], a["title"])
+
+for x in index["assets"]:
+    length = -(-(36 + x["size"] + x.get("jpeg", 0)) // 65536) * 65536
+    f.seek(80 + x["at"])
+    sealed = f.read(length)
+    content = unseal(base64.urlsafe_b64decode(x["key"] + "="), sealed[:12], sealed[:12], sealed[12:])
+    open(x["id"] + "." + x["type"].split("/")[1], "wb").write(content[: x["size"]])
 ```

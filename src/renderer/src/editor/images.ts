@@ -36,7 +36,11 @@ export function acquireImage(id: string): { url: Promise<string | null>; release
         created.bytes = bytes.byteLength;
         return URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type }));
       },
-      () => null,
+      () => {
+        // 没取到的不记着：图片可能重新放进来，磁盘可能插回来，下次再要就再取一次。
+        if (entries.get(id) === created) entries.delete(id);
+        return null;
+      },
     );
     entries.set(id, (entry = created));
   }

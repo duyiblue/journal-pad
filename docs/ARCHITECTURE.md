@@ -19,8 +19,9 @@ At runtime there are **no third-party native modules at all**; besides Electron,
 ```
 ┌──────────────────────────── Main process (Node) ────────────────────────────┐
 │  FileSession  path + key + disk I/O (save / recovery journal / backups)     │
-│     └─ Vault  every entry in memory: saved (the version on disk)            │
-│               + working (the version on screen)                             │
+│     ├─ Vault  every entry in memory: saved (the version on disk)            │
+│     │         + working (the version on screen)                             │
+│     └─ ImageStore  where the bytes of each image are on disk                │
 │  windows.ts   windows, the “save changes?” flow on close, recovery after    │
 │               an interface crash                                            │
 │  ipc.ts       everything the interface can call                             │
@@ -60,7 +61,7 @@ Entry records are immutable objects, and the two states share the records that h
   but the recovery journal is kept, so the next time the file is opened, the content the user “thought was saved” can be recovered;
 - **delete permanently** removes only entries that are actually in the Trash at that moment (`Vault.purgeTrashed`): the interface decided which ones to delete before the user confirmed,
   and an entry may have been restored since;
-- **save** = `prepareSave()` produces the bytes to write → the write succeeds → `commit()` turns working into the new saved. If the write fails, there’s no commit: the in-memory state is untouched and the changes stay marked as unsaved;
+- **save** = `prepareSave()` takes a snapshot of what to write → the write succeeds → `commit()` turns working into the new saved. If the write fails, there’s no commit: the in-memory state is untouched and the changes stay marked as unsaved;
 - writing to disk is asynchronous, and it’s fine for the user to keep typing meanwhile: `commit()` compares again, and changes made in between stay “unsaved”.
 - “Can always be saved” takes priority over “state must be perfect”: if `prepareSave()` finds entries that refer to categories or tags that don’t exist (every modification path validates this, so it shouldn’t happen), it doesn’t refuse to save; instead it moves those entries into a “Recovered Entries” category, drops the invalid tags, and saves as usual.
 
@@ -88,11 +89,13 @@ EditorController ──(350 ms pause, or 1.2 s of continuous typing)──▶ IP
                                                      recovery journal (encrypted, application data folder)
 ⌘S ──▶ first hand over whatever the editor hasn’t synced yet ──▶ FileSession.save()
           1. check that no other program has touched the file on disk (compare the header)
-          2. Vault.prepareSave() → encrypt
-          3. self-check: decrypt and parse the bytes about to be written, right there
-          4. first save of the day: back up the old file first
-          5. write a temporary file → fsync → read it back and compare byte by byte → atomic rename → fsync the folder
-          6. commit(), delete the recovery journal
+          2. first save of the day: back up the old file first
+          3. Vault.prepareSave(): a snapshot of what to write
+          4. temporary file = a clone of the current file, with its images (see “An image is encrypted once” in section 6)
+          5. encrypt the text and the index; self-check: decrypt and parse the bytes about to be written, right there
+          6. append the new images and write the text block → fsync → read back and check what was written
+             → atomic rename → fsync the folder
+          7. commit(), delete the recovery journal
 ```
 
 So in the worst case (power loss, `kill -9`), only the last few seconds of typing are lost.
@@ -174,7 +177,7 @@ and document changes made while editing isn’t allowed are not synced out.
 
 The recovery journal records which save it’s based on (`rev`), and “which session wrote it, and at which modification step”. If the changes in the journal are actually all in the file already (the power went out after a successful save but before the journal was deleted), you won’t be asked needlessly: either the journal’s content matches the file exactly, or the journal and the file come from the same session and the journal isn’t newer than that save.
 
-Recovery journals and automatic backups both belong to “a particular file at a particular location” (their names are derived from the file’s identity plus its real path): copying a file or saving it under another name gives two unrelated files. If a file is moved or renamed after a crash, the next time it’s opened it reclaims the journal filed under the old path. Details in sections 5 and 6 of [`FILE_FORMAT.md`](FILE_FORMAT.md).
+Recovery journals and automatic backups both belong to “a particular file at a particular location” (their names are derived from the file’s identity plus its real path): copying a file or saving it under another name gives two unrelated files. If a file is moved or renamed after a crash, the next time it’s opened it reclaims the journal filed under the old path (but never one that belongs to a file that is open right now: a file can also be renamed while it is open, and then opened again from its new place). Details in sections 5 and 6 of [`FILE_FORMAT.md`](FILE_FORMAT.md).
 
 ## 6. Rules for the interface
 
@@ -373,21 +376,42 @@ These were all learned the hard way; please keep them when changing the interfac
   (one undo step, `dispatchStep`). They check `view.editable`, which is what `canEdit` checks besides “an entry is open” (with no entry open there are no node views);
   a change made while editing isn’t allowed would not be synced anyway (section 4).
   The page is scaled with CSS `zoom`, so pointer distances are divided by `currentCSSZoom` before they become widths.
-- **An image is stored once, and saved only while something uses it.** Images live next to the entries in the file (`assets` in the index, see `FILE_FORMAT.md`),
+- **An image is stored once, and kept only while something uses it.** Images live next to the entries in the file (`assets` in the index, see `FILE_FORMAT.md`),
   identified by a hash of their bytes, so pasting the same photo three times stores it once. Text refers to an image by that id; the image itself never travels through the sync of an entry.
-  Adding an image (`Vault.addImage`) is not a change: the entry that starts using it is. A save writes exactly the images that the entries and their kept versions use,
-  which each record lists, so nothing has to be decompressed to find them; an image that was inserted and then undone, or whose last version was thinned away, is simply not written again.
-  The recovery journal is rewritten every few seconds and must stay small, so it lists the images that aren’t in the file yet, and each of them is an encrypted file of its own next to it,
-  written once, before the first journal that lists it, and removed with it (`writeJournalData`). Changing the password re-encrypts them along with the journal.
+  Adding an image is not a change: the entry that starts using it is. A save lists exactly the images that the entries and their kept versions use,
+  which each record names, so nothing has to be decompressed to find them; an image that was inserted and then undone, or whose last version was thinned away, is simply left out.
   The interface gets an image’s bytes from the main process only when the image comes near the visible part of the page, turns them into a `blob:` URL (`editor/images.ts`),
   and lets go of images no node uses once they take more than 256 MB.
-  *Formats.* JPEG, PNG, GIF, WebP and AVIF are stored exactly as they came. HEIC photos (from an iPhone) are converted to JPEG at full size, with their orientation applied,
-  by macOS’s own image library: `osascript` runs a small script that reads the photo on standard input and writes the JPEG on standard output (`main/app/images.ts`).
+- **An image is encrypted once, and saving never touches the ones already in the file.** Photos are kept at their original size, so a file can hold many gigabytes of them.
+  In the first format everything was one ciphertext: changing one character meant encrypting, writing and checking every photo again (1.4 s with 1.7 GB of them, and four times that much memory),
+  and because the whole file was decrypted in one piece, the images had to be capped at 1.75 GB. Now each image is sealed with a random key of its own the moment it is added (`sealImage`),
+  and from then on only those same bytes are moved around. Who knows what: `Vault` knows which images there are and their keys (`ImageRecord`), `ImageStore` where the sealed bytes are, `jpFile.ts` how a file is read and written.
+  *Before the first save* a sealed image is a file of its own next to the recovery journal (`FileSession.addImage`), so it survives a crash and takes no memory: adding a thousand photos at once is fine.
+  The journal is rewritten every few seconds and must stay small, so it only lists the images that aren’t in the `.jp` file yet, with their keys.
+  The recovery folder has a queue of its own (`enqueueRecovery`), apart from the one for the `.jp` file: on a slow disk a save can take minutes, and what is typed or added meanwhile must be protected without waiting for it.
+  *A save* (`writeFile`) starts from a clone of the current file. A clone shares its data with the original on disk (`cloneFile`: APFS, through `cp -c`, since Node’s `copyFile` can’t clone on macOS), so it costs no time and no space
+  whatever its size; then the new images are appended, the text block is written after them, the header is updated, and the result replaces the old file like any other atomic write. The old file stays intact until the rename.
+  *When it can’t clone* (a disk that isn’t APFS, or the file on disk is no longer ours because it was deleted or replaced), every image is copied into a new file, one at a time. It is slower, a full copy per save, but the result is the same.
+  *Giving space back* works the same way: when images that nobody needs any more take up more than a quarter of the space of the others (`isWasteful`), a save lays out the image area anew (`tidyUp`).
+  That needs room for a second copy for a moment, so it is only tried when the disk has plenty, and if it fails the save goes ahead with a clone: not being able to tidy up must never be a reason why the text can’t be saved.
+  *Which images are kept.* Those that an entry or a kept version uses are listed in the index. An image that has just lost its last user (its last version was thinned away) isn’t listed any more, but it stays in the file for as long as the file is open,
+  because undo may bring it back (`SaveContent.spare`); the next session doesn’t know its key, and its space becomes a gap. The exception is an image whose every user has been deleted permanently: it is forgotten with them (`orphanedImages`; an entry that only had it for a while in this session counts as a user, because undo works there).
+  *What gets checked.* Everything that was written is read back: the header and the text block byte by byte, each image by opening it with the key and position the new index gives, which catches a wrong position as well as a bad write.
+  Cloned data isn’t read again, as nothing was written. An image that was already damaged on disk is carried over as it is and must not keep the rest from being saved.
+  *The file stays open* (`OpenFile`, only while it has images) and images are read from it on demand. After it has been deleted or replaced by another program, the open handle still reads the version we wrote, so “Save Anyway” loses no image.
+  An external disk that was unplugged and comes back makes the handle useless; the file is then opened again if it is still the same one.
+  *An image can become unreadable, and must not take the rest with it.* Before writing, `ImageStore.missing` looks for images whose bytes are gone (the file next to the journal was deleted, another program wrote *into* the `.jp` file instead of replacing it);
+  while writing, a single image may turn out to sit on a bad spot of the disk (`UnreadableImage`). They are left out, the rest is saved, and the user is told. If the whole disk is gone, an ordinary save fails and nothing is given up, because the disk may come back;
+  “Save Anyway” and “Save As” rescue what can be rescued, looking also into the file that is now in the old place (it may be a later version of ours, edited on another computer, with the same images). Nothing is forgotten until the save has succeeded.
+  Adding a lost or damaged image again repairs it. Its text may then be exactly what is in the file already, so an entry that uses an image the file doesn’t have counts as changed whatever its text (`usesUnsavedImage`).
+  *Formats.* JPEG, PNG, GIF, WebP, AVIF and HEIC are stored exactly as they came. Chromium can’t display HEIC (iPhone photos), so a JPEG for display is stored with it, in the same sealed piece; “Save Image As…” gives back the photo.
+  The JPEG is at most 2560 pixels wide, enough for the text column up to about 185 % zoom on a high-resolution display: a full-size JPEG would be several times larger than the photo itself.
+  It is made by macOS’s own image library: `osascript` runs a small script that reads the photo on standard input and writes the JPEG on standard output (`main/app/images.ts`).
   Electron can’t decode HEIC itself (`createThumbnailFromPath` stops at 1024 pixels), and `sips` writes a temporary file: either way the photo would end up unencrypted on disk.
-  *Size.* A file is read and decrypted in one piece, so it can’t pass 2 GiB (`MAX_FILE_BYTES`); images can add up to 1.75 GiB (`ASSET_LIMIT_BYTES`), each at most 50 MiB,
-  and from 1 GB on the status bar says so. Measured on an Apple-silicon Mac with 200 photos of 5 MB (a 0.98 GiB file): opening takes 0.3 s plus the key derivation,
-  saving 0.7 s (1.1 s with the day’s first backup copy), and memory peaks at about three times the file’s size. That is after the pre-save self-check and the read-back after writing
-  were made to compare in chunks (`opensTo`, `decodeParts`, `sameContent`) instead of holding the whole file a third and fourth time.
+  *Size.* There is no limit on the images of a file, only on a single one (50 MiB: it is encrypted and sent to the interface in one piece). Measured on an Apple-silicon Mac (M4 Max, random data) with 2000 photos of 5 MB (9.9 GB):
+  a save after changing one character takes 0.06 s, one that adds a photo 0.05 s, opening 0.5 s (nearly all of it key derivation), and the main process’s code stays under 200 MB of memory.
+  With 340 photos (1.7 GB) a save takes 0.015 s; the first format needed 1.4 s. Saving 10 GB of new photos in one go takes 10 to 17 s, and laying out the image area anew about 5 s for 7 GB (memory can reach 1 GB for that moment).
+  On an exFAT disk, where every save is a full copy, 1.7 GB takes about 2.5 s even when the disk is as fast as the internal one.
   *Copying.* The clipboard carries an image as its id only. A paste is accepted only for images copied in this window since the file was opened (`carryImage` / `claimImage`,
   like a citation’s passage); from another window or after a restart the image is dropped and its caption becomes a line of text, rather than leaving a “missing image” behind.
   Images in HTML from other applications are dropped too (the app can’t fetch them); image *files* on the clipboard or dropped on the page are inserted when there is no text with them.
@@ -462,12 +486,12 @@ The interface has Chinese and English text, both compiled into the program (the 
 ## 8. Security boundaries
 
 - **Threat model**: someone has the app and a `.jp` file (and the application data folder) but not the password, and doesn’t control your computer while you use it.
-- Files, recovery journals (with the images next to them) and automatic backups are all ciphertext; the configuration in the application data folder (interface language, paths of recently opened files, interface preferences) and the logs contain no entry content. Logs record only “when, which component, what kind of error, call stack”, never error messages (a message may contain fragments of data).
+- Files, recovery journals (with the images next to them) and automatic backups are all ciphertext. From the outside a file shows how much of it is images, but not how many there are or how large each is; the configuration in the application data folder (interface language, paths of recently opened files, interface preferences) and the logs contain no entry content. Logs record only “when, which component, what kind of error, call stack”, never error messages (a message may contain fragments of data).
 - Renderer process: `sandbox`, `contextIsolation`, no `nodeIntegration`; CSP `default-src 'none'`, `connect-src 'none'`, images only from the app itself, `data:` and `blob:` (the images in the text are `blob:` URLs made in the page); opening new windows and navigating are forbidden (the only exception is reloading the current page).
 - Images that the user saves out (“Save Image As…”) are the only content the app writes unencrypted, and only where the user chose. HEIC photos are converted in memory, never through a temporary file.
 - The interface can’t choose paths to read or write on its own: it can only open / create the path the main process hands it (chosen by the user in a system dialog, double-clicked, or passed on the command line), or name a file from the recent-files list.
 - Network: startup switches turn off Chromium’s various kinds of background networking, all host name resolution fails immediately (`--host-resolver-rules`), and every non-local request is blocked at the session level. No auto-update, crash reporting or analytics.
-- Keys exist only in the main process’s memory and are zeroed when the file is closed. Changing the password changes the salt and the key, rewrites the file, and removes backups encrypted with the old password.
+- Keys exist only in the main process’s memory and are zeroed when the file is closed. Changing the password changes the salt and the key, re-encrypts everything but the images (their keys are inside what is re-encrypted), and removes backups encrypted with the old password.
 
 Not protected against: malware that already controls your computer (key loggers, memory readers); the operating system’s swap file / hibernation image; passwords that are too weak.
 
@@ -479,10 +503,12 @@ src/shared/      shared by the main process and the interface: types, text stati
                  the sizing rules of the three columns (layout.ts), image formats and limits (assets.ts)
   i18n/          the two sets of interface strings: zh.ts (master), en.ts; current language t() / setLang()
 src/main/
-  storage/       container.ts encrypted container · codec.ts plaintext layout · atomic.ts atomic writes
-                 and backups · retention.ts version retention policy
+  storage/       container.ts encrypted container · codec.ts plaintext layout · jpFile.ts reading and writing
+                 a .jp file · atomic.ts atomic writes and backups · disk.ts open files, cloning ·
+                 retention.ts version retention policy
   vault.ts       in-memory model and every modification operation
-  fileSession.ts one open file: open / save / change password / recovery journal
+  imageStore.ts  where the sealed bytes of each image are, and how the next version of the file lays them out
+  fileSession.ts one open file: open / save / change password / recovery journal / images
   sessionView.ts shapes session state the way the interface wants it (no Electron dependency;
                  the test harness uses it too)
   search.ts      cross-entry search
@@ -505,8 +531,12 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
 ## 10. Tests
 
 - `npm test`: unit tests. They cover encryption round trips and tamper detection, index validation, the corner cases of the two states (failed saves, editing during a save, changing content back), recovery journals, password changes, backups, search, word counts and more.
-  `images.test.ts` covers images in storage: format detection, one copy per image, writing only the images still used (including by old versions), the size limits (lowered for the test),
-  the index validation, and the image files next to the recovery journal through crashes, password changes, moves and Save As.
+  `images.test.ts` covers images in storage: format detection, one copy per image, keeping only the images still used (including by old versions), the index validation,
+  a save leaving the images already in the file untouched, with and without cloning, giving back the space of deleted images, damaged, deleted and overwritten files, locked files and permissions,
+  HEIC originals, and the image files next to the recovery journal through crashes, password changes, moves and Save As.
+  `images-model.test.ts` does all of that at random against a real file (including failed writes, a file deleted or replaced behind the app’s back, a disk that can’t clone, and days going by)
+  and checks after every step that every image is still there byte for byte, and at the end that nothing was left behind: temporary files, recovery files, open files.
+  Run more with `IMAGES_SEEDS=200 npx vitest run tests/unit/images-model.test.ts`, and replay one with `IMAGES_ONLY=<seed>`.
   `writing-log.test.ts` checks “how much was written each day” against a plain ledger kept alongside a hundred days of random writing, with versions being thinned along the way.
   `naming.test.ts` checks that the names in `package.json`, `electron-builder.yml` and `index.html` match `src/shared/brand.ts`.
   `i18n.test.ts` checks the two sets of interface strings, and that no Chinese text has slipped outside the string catalogs in the source (see section 7).
@@ -549,7 +579,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   and everything in the row under the title, the date in particular, stays inside its own frame.
   `figures.e2e.ts` goes through images and tables in the real app: the dialog, pasting a screenshot, dropping a file, a HEIC photo, clicking, the caption, alignment, dragging a corner and a column line,
   the arrow keys, Enter and Backspace around objects, typing a caption and table cells with an input method, Tab in a table, the table and right-click menus, copy and paste, web content pasted and dropped into a cell and a caption, saving and reopening with identical image bytes,
-  no plaintext on disk, `kill -9` with an unsaved image, the history preview, a read-only entry, and a narrow window at 300 %.
+  the HEIC original coming back out through “Save Image As…”, no plaintext on disk, `kill -9` with an unsaved image, the history preview, a read-only entry, and a narrow window at 300 %.
   `chat.e2e.ts` does the same for chats: laying out the messages before inserting, writing one with Enter and Tab, which side the bubbles are on, a click beside a bubble, an input method, both menus,
   the clipboard, saving and reopening, `kill -9`, the history preview, a read-only entry, and a narrow window at 300 %.
   `stats.e2e.ts` goes through the word count: the details from the status bar (with a selection, which survives the dialog), closing it with a click outside, the totals in the entry list and how they follow filters and search,
@@ -558,7 +588,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   `launch()` assumes by default that this “computer” has already chosen Chinese (it writes a `config.json` containing only `language` beforehand), and the other tests are written against the Chinese interface;
   `launch({ language: null })` is a first launch with no language chosen yet, which `language.e2e.ts` uses to test the language picker.
   Test mode (`JOURNAL_PAD_TEST=1`) does only two things: it lowers the KDF strength for new files to speed things up, and makes native dialogs take “the user’s choice” from a pre-filled queue. The application data folder is pointed to a temporary location with `JOURNAL_PAD_USER_DATA` (this environment variable can also be used normally, for example to keep the data elsewhere).
-- `npm run test:dist` (run `npm run dist` first): a smoke test of the **packaged app** (`scripts/verify-dist.mjs`). It first checks the app name, identifier and associated file extension in the packaged app’s Info.plist, then launches the app with a fresh application data folder (the language picker appears first; it picks English, which also confirms that the English strings are in the package), opens a sample file using the full-strength key derivation, creates and saves an entry, pastes a PNG and a HEIC photo (both must display, the HEIC converted by the packaged app) and saves again, confirms there are no outgoing connections and no plaintext on disk (the image bytes included), cross-decrypts with `tools/decrypt.py` (the PNG must come back byte for byte, the HEIC as a JPEG), then relaunches (no language prompt this time, still English) and goes in through the recent-files list. The packaged app has the main process’s debugging entry point turned off, so this step drives the interface only through Chromium’s remote debugging port and doesn’t involve system dialogs.
+- `npm run test:dist` (run `npm run dist` first): a smoke test of the **packaged app** (`scripts/verify-dist.mjs`). It first checks the app name, identifier and associated file extension in the packaged app’s Info.plist, then launches the app with a fresh application data folder (the language picker appears first; it picks English, which also confirms that the English strings are in the package), opens a sample file using the full-strength key derivation, creates and saves an entry, pastes a PNG and a HEIC photo (both must display, the HEIC through the JPEG made by the packaged app) and saves again, confirms there are no outgoing connections and no plaintext on disk (the image bytes included), cross-decrypts with `tools/decrypt.py` (both must come back byte for byte), then relaunches (no language prompt this time, still English) and goes in through the recent-files list. The packaged app has the main process’s debugging entry point turned off, so this step drives the interface only through Chromium’s remote debugging port and doesn’t involve system dialogs.
 
 ## 11. When adding features
 
@@ -578,6 +608,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   how it is inserted (a `controller` method that builds a `figure` and calls `insertFigures`), and, if it holds text, how that text reads as plain text
   (`figureText` in `figure.ts`, `BLOCK_LEAF_TYPES` in `src/shared/text.ts` for a body without text, and `doc_to_text` in `tools/decrypt.py`). Add its parse rule only for the app’s own clipboard HTML.
   `chat.ts` is a worked example of a body that holds text and has its own keys and paste rules (what fits into its text blocks is decided in `fitPasted`); a body with operations also adds them to the toolbar, the right-click menu (`ContextMenuSpec`) and `Command` in `src/shared/api.ts`.
-  A body that needs binary data stores it as an asset (`Vault.addImage` is the model: content-addressed, saved only while used); a new kind of asset needs its MIME type accepted in `assets.ts` and `codec.ts`.
+  A body that needs binary data stores it as an asset (`FileSession.addImage` is the model: content-addressed, sealed once, saved only while used); a new kind of asset needs its MIME type accepted in `assets.ts` and `codec.ts`,
+  and one much larger than an image (video) would have to be sealed in pieces, as it couldn’t be decrypted in one go.
 - **File-level settings**: the index reserves `settings`.
 - **New IPC calls**: add a line to `InvokeApi` in `src/shared/api.ts`, then implement it in `src/main/app/ipc.ts`; the types force both sides to agree.

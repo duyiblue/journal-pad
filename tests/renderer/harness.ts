@@ -298,22 +298,22 @@ export class FakeMain {
     getWritingLog: (ids: string[]) => this.need().vault.writingLog(ids),
 
     // 照着 ipc.ts 的图片那几个调用（这里不转换 HEIC）
-    addImage: (bytes: Uint8Array) => this.need().vault.addImage(bytes),
-    chooseImages: () => {
+    addImage: (bytes: Uint8Array) => this.need().addImage(bytes),
+    chooseImages: async () => {
       const added: { id: string; type: string; name: string }[] = [];
       const failed: { name: string; message: string }[] = [];
       for (const { name, bytes } of this.imageChoices.shift() ?? []) {
         try {
-          added.push({ ...this.need().vault.addImage(bytes), name });
+          added.push({ ...(await this.need().addImage(bytes)), name });
         } catch (err) {
           failed.push({ name, message: toErrorInfo(err).message });
         }
       }
       return { added, failed };
     },
-    getImage: (id: string) => this.need().vault.getAsset(id),
-    saveImage: (id: string) => {
-      this.need().vault.getAsset(id);
+    getImage: (id: string) => this.need().readImage(id),
+    saveImage: async (id: string) => {
+      await this.need().readImage(id, true);
       this.savedImages.push(id);
       return true;
     },

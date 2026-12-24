@@ -71,8 +71,8 @@ async function entry(...paragraphs: string[]): Promise<{ r: Rig; id: string; scr
 }
 
 /** 往文件里放一张图片，再把它放进正文（光标处，或者 at）：和粘贴、拖进来走的是同一条路（先做标记，再放）。 */
-function insertImage(r: Rig, seed: number, at?: number): string {
-  const { id } = r.main.vault.addImage(png(seed));
+async function insertImage(r: Rig, seed: number, at?: number): Promise<string> {
+  const { id } = await r.main.session.addImage(png(seed));
   const token = r.controller.beginInsert(at);
   expect(token).not.toBeNull();
   expect(r.controller.finishInsert(token!, [{ id, width: 640, height: 480 }])).toBe('done');
@@ -119,7 +119,7 @@ it('放在一段话中间：从光标处分开，物体在两半中间，光标�
   const { r, screen, stored } = await entry('上午去了海边下午下雨');
   caretIn(r, '上午去了海边下午下雨', 6);
   typeText(r.controller, '。');
-  insertImage(r, 1);
+  await insertImage(r, 1);
   expect(screen()).toEqual(['p:上午去了海边。', 'image[]', 'p:下午下雨']);
   typeText(r.controller, '后来');
   expect(screen()).toEqual(['p:上午去了海边。', 'image[]', 'p:后来下午下雨']);
@@ -135,20 +135,20 @@ it('放在一段话中间：从光标处分开，物体在两半中间，光标�
 it('段首：放在这一段前面，光标还在这一段开头；段末、空行：放在这一段后面，光标到下面一个空行（下面本来就是空行就用它）', async () => {
   const { r, screen } = await entry('第一段', '', '第三段');
   caretIn(r, '第一段', 0);
-  insertImage(r, 1);
+  await insertImage(r, 1);
   expect(screen()).toEqual(['image[]', 'p:第一段', 'p:', 'p:第三段']);
   typeText(r.controller, '开头');
   expect(screen()).toEqual(['image[]', 'p:开头第一段', 'p:', 'p:第三段']);
 
   caretIn(r, '开头第一段', 5);
-  insertImage(r, 2);
+  await insertImage(r, 2);
   expect(screen()).toEqual(['image[]', 'p:开头第一段', 'image[]', 'p:', 'p:第三段']);
   typeText(r.controller, '接着写');
   expect(screen()).toEqual(['image[]', 'p:开头第一段', 'image[]', 'p:接着写', 'p:第三段']);
 
   // 末尾，下面不是空行：新起一行
   caretIn(r, '第三段', 3);
-  insertImage(r, 3);
+  await insertImage(r, 3);
   expect(screen()).toEqual(['image[]', 'p:开头第一段', 'image[]', 'p:接着写', 'p:第三段', 'image[]', 'p:']);
 });
 
@@ -157,7 +157,7 @@ it('在列表里：列表从光标处断开，物体独占一行（物体不能�
   r.controller.editor.commands.selectAll();
   r.controller.toggle('bulletList');
   caretIn(r, '甲乙', 1);
-  insertImage(r, 1);
+  await insertImage(r, 1);
   expect(screen()).toEqual(['ul(甲)', 'image[]', 'ul(乙|丙丁)']);
   typeText(r.controller, '·');
   expect(screen()).toEqual(['ul(甲)', 'image[]', 'ul(·乙|丙丁)']);
@@ -165,20 +165,20 @@ it('在列表里：列表从光标处断开，物体独占一行（物体不能�
 
 it('光标在题注里、表格里，或者选中了一个物体：新的物体放在那个物体后面', async () => {
   const { r, screen } = await entry('开头');
-  insertImage(r, 1);
+  await insertImage(r, 1);
   // 光标到题注里写几个字，再放一张
   const fig = r.controller.editor.state.doc.child(1);
   r.controller.editor.commands.setTextSelection(rangeOf(r, '开头').to + 1 + fig.nodeSize - 2);
   typeText(r.controller, '一号');
   expect(screen()).toEqual(['p:开头', 'image[一号]', 'p:']);
-  insertImage(r, 2);
+  await insertImage(r, 2);
   expect(screen()).toEqual(['p:开头', 'image[一号]', 'image[]', 'p:']);
   // 选中第一张，放一个表格
   r.controller.editor.view.dispatch(r.controller.editor.state.tr.setSelection(NodeSelection.create(r.controller.editor.state.doc, rangeOf(r, '开头').to + 1)));
   r.controller.insertTable(2, 2);
   expect(screen()).toEqual(['p:开头', 'image[一号]', 'table2x2[]', 'p:', 'image[]', 'p:']);
   // 光标在表格里（插表格之后光标在第一格）：再放一张图片，放在表格后面
-  insertImage(r, 3);
+  await insertImage(r, 3);
   expect(screen()).toEqual(['p:开头', 'image[一号]', 'table2x2[]', 'image[]', 'p:', 'image[]', 'p:']);
 });
 
@@ -384,17 +384,35 @@ it('粘贴、拖进来的图片要交给主进程存好：这期间打的字照�
   expect(r.getState().toasts).toEqual([]);
 });
 
-it('文件里的图片满了（主进程不收）：粘贴的图片不放，说明原因，“正在放入”的标记也不留下', async () => {
+it('图片找不到了（“图片缺失”）之后重新放同一张进来：照样放得进去，显示得出来', async () => {
+  const { r, id, screen } = await entry('看图');
+  const { id: image } = await r.main.session.addImage(png(1));
+  const { getImage } = r.main.handlers;
+  r.main.handlers.getImage = () => {
+    throw new JournalPadError('NOT_FOUND', zh.errors.imageNotFound);
+  };
+  const { acquireImage } = await import('../../src/renderer/src/editor/images');
+  const missing = acquireImage(image);
+  expect(await missing.url).toBeNull(); // 页面上那一张显示成“图片缺失”
+  r.main.handlers.getImage = getImage!;
+  r.actions.insertImageFiles([new File([png(1)], '同一张.png', { type: 'image/png' })]);
+  await r.main.settle();
+  expect(r.getState().toasts).toEqual([]);
+  expect(screen()).toEqual(['p:看图', 'image[]', 'p:']);
+  missing.release();
+  void id;
+});
+
+it('主进程存不下这张图片（磁盘满了）：粘贴的图片不放，说明原因，“正在放入”的标记也不留下', async () => {
   const { r, screen, stored } = await entry('满了');
-  // 主进程在图片加起来到了上限时就是这样拒绝的（见 Vault.addImage；上限本身在 tests/unit/images.test.ts 里测）
   r.main.handlers.addImage = () => {
-    throw new JournalPadError('INVALID', zh.errors.imagesFull);
+    throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
   };
   r.actions.insertImageFiles([new File([png(1)], '截图.png', { type: 'image/png' })]);
   await r.main.settle();
   expect(screen()).toEqual(['p:满了']);
   expect(stored()).toEqual(screen());
-  expect(r.getState().toasts.map((x) => x.message)).toContain(zh.figure.failed('截图.png', zh.errors.imagesFull));
+  expect(r.getState().toasts.map((x) => x.message)).toContain(zh.figure.failed('截图.png', zh.errors.fs.ENOSPC));
   expect(pendingMarks(r)).toBe(0);
   // 什么都没放进来，撤销一步撤的就是之前打的字
   r.controller.undo();
@@ -505,7 +523,7 @@ it('放图片期间这篇文章进了回收站（变成只读）：不放', asyn
   expect(token).not.toBeNull();
   r.controller.setEditable(false);
   decoded();
-  expect(r.controller.finishInsert(token!, [{ id: r.main.vault.addImage(png(1)).id, width: 1, height: 1 }])).toBe('readonly');
+  expect(r.controller.finishInsert(token!, [{ id: (await r.main.session.addImage(png(1))).id, width: 1, height: 1 }])).toBe('readonly');
   expect(screen()).toEqual(['p:要删的']);
   void id;
 });
@@ -546,7 +564,7 @@ it('图片读不出来（坏了）：说一声，不放', async () => {
 
 it('对齐：选中物体、光标在题注里，改的是物体（两端对齐不算）；全选时物体也跟着；工具栏亮的是物体的对齐方式', async () => {
   const { r } = await entry('正文');
-  insertImage(r, 1);
+  await insertImage(r, 1);
   const doc = (): import('@tiptap/pm/model').Node => r.controller.editor.state.doc;
   const figAlign = (): unknown => doc().child(1).attrs.align;
   const selectFigure = (): void => r.controller.editor.view.dispatch(r.controller.editor.state.tr.setSelection(NodeSelection.create(doc(), doc().child(0).nodeSize)));
@@ -659,7 +677,7 @@ it('删行删列删到只剩一行（一列）就不让再删；合并、拆分�
 
 it('字数、纯文本：图片不计，题注和格子里的字照算；界面数的和主进程存的一样', async () => {
   const { r, id } = await entry('前言');
-  insertImage(r, 1);
+  await insertImage(r, 1);
   r.controller.editor.commands.setTextSelection(rangeOf(r, '前言').to + 1 + r.controller.editor.state.doc.child(1).nodeSize - 2);
   typeText(r.controller, '海边');
   const end = r.controller.editor.state.doc.content.size - 1;
@@ -687,7 +705,7 @@ it('只放了一个空表格（或者一张图片）的新文章不是空白草�
 
 it('回收站里的文章：放不进图片、表格，表格也改不了；选中的图片照样能另存为', async () => {
   const { r, id, screen } = await entry('有图有表');
-  const src = insertImage(r, 1);
+  const src = await insertImage(r, 1);
   r.controller.insertTable(1, 1);
   await r.main.settle();
   await r.actions.trashArticle(id);

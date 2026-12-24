@@ -32,10 +32,10 @@ vi.mock('../../src/main/storage/atomic', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../src/main/storage/atomic')>();
   return {
     ...real,
-    writeFileAtomic: async (target: string, data: Buffer, opts?: Parameters<typeof real.writeFileAtomic>[2]) => {
-      const ms = target.endsWith('.jp') ? (globalThis as unknown as { __jpFuzzWriteDelay: number }).__jpFuzzWriteDelay : 0;
+    replaceFile: async (...args: Parameters<typeof real.replaceFile>) => {
+      const ms = args[0].endsWith('.jp') ? (globalThis as unknown as { __jpFuzzWriteDelay: number }).__jpFuzzWriteDelay : 0;
       if (ms > 0) await new Promise((r) => setTimeout(r, ms));
-      return real.writeFileAtomic(target, data, opts);
+      return real.replaceFile(...args);
     },
   };
 });
@@ -537,7 +537,7 @@ async function run(seed: number, mode: Mode, steps: number): Promise<{ problems:
         if (JSON.stringify(disk.vault.getDoc(a.id)) !== JSON.stringify(vault.getDoc(a.id))) problems.push(`文章 ${a.id}：文件里的正文和内存里的不一样`);
         for (const image of docAssets(disk.vault.getDoc(a.id))) {
           try {
-            disk.vault.getAsset(image);
+            await disk.readImage(image);
           } catch {
             problems.push(`文章 ${a.id} 用到的图片 ${image} 没有写进文件`);
           }

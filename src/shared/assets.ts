@@ -23,20 +23,15 @@ export function docAssets(doc: DocJson): string[] {
   return [...out];
 }
 
-/** 文件里的内容一共到这么多字节，状态栏开始提醒：文件越大，保存越慢。 */
-export const ASSET_WARN_BYTES = 1024 * 1024 * 1024;
-/**
- * 文件里的内容一共最多这么多字节。整个文件是一次读进内存、一次解密的，超过 2 GiB 就打不开了（见 storage/container.ts）；
- * 这里给文字和历史版本留出余地。
- */
-export const ASSET_LIMIT_BYTES = 1792 * 1024 * 1024;
-
 // ---------------------------------------------------------------------------
 // 图片
 // ---------------------------------------------------------------------------
 
-/** 能直接存进文件的图片格式：都是浏览器自己就能显示的，存进去的就是原来的字节。 */
-export const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif'] as const;
+/**
+ * 能存进文件的图片格式。存进去的都是原来的字节，一个也不改。
+ * 除了 HEIC，都是浏览器自己就能显示的；HEIC（iPhone 拍的照片）后面另外跟着一份 JPEG，显示时用它（见 main/app/images.ts）。
+ */
+export const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif', 'image/heic'] as const;
 export type ImageType = (typeof IMAGE_TYPES)[number];
 
 export function isImageType(value: unknown): value is ImageType {
@@ -50,9 +45,10 @@ export const IMAGE_EXTENSIONS: Record<ImageType, string> = {
   'image/gif': 'gif',
   'image/webp': 'webp',
   'image/avif': 'avif',
+  'image/heic': 'heic',
 };
 
-/** 单张图片最多这么多字节。 */
+/** 单张图片最多这么多字节（一张图片是一次读进内存、一次加密的）。总共放多少张没有限制。 */
 export const MAX_IMAGE_BYTES = 50 * 1024 * 1024;
 
 /** 一张存进了文件的图片：界面拿它来插入图片节点。 */
@@ -83,11 +79,8 @@ function brands(bytes: Uint8Array): string[] {
 
 const HEIC_BRANDS = new Set(['heic', 'heix', 'heim', 'heis', 'hevc', 'hevx', 'hevm', 'hevs', 'mif1', 'msf1']);
 
-/**
- * 凭开头的几个字节认出图片的格式。heic：iPhone 拍的照片，浏览器显示不了，要先转成 JPEG；
- * null：不是能用的图片。
- */
-export function sniffImage(bytes: Uint8Array): ImageType | 'heic' | null {
+/** 凭开头的几个字节认出图片的格式；null：不是能用的图片。 */
+export function sniffImage(bytes: Uint8Array): ImageType | null {
   if (startsWith(bytes, 0, [0xff, 0xd8, 0xff])) return 'image/jpeg';
   if (startsWith(bytes, 0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return 'image/png';
   const head = ascii(bytes, 0, 6);
@@ -95,6 +88,6 @@ export function sniffImage(bytes: Uint8Array): ImageType | 'heic' | null {
   if (ascii(bytes, 0, 4) === 'RIFF' && ascii(bytes, 8, 4) === 'WEBP') return 'image/webp';
   const list = brands(bytes);
   if (list.includes('avif') || list.includes('avis')) return 'image/avif';
-  if (list.some((b) => HEIC_BRANDS.has(b))) return 'heic';
+  if (list.some((b) => HEIC_BRANDS.has(b))) return 'image/heic';
   return null;
 }
