@@ -11,6 +11,7 @@ import type { ArticleMeta } from '../../../shared/types';
 import { createTag, patchArticle, promptNewCategory } from '../actions';
 import { useT } from '../i18n';
 import { useStore } from '../store';
+import { NotesToggle } from './Notes';
 import { Popover } from './Popover';
 
 const NEW_CATEGORY = '__new__';
@@ -246,6 +247,7 @@ export function MetaBar({ meta, disabled }: { meta: ArticleMeta; disabled: boole
       <CategorySelect meta={meta} disabled={disabled} />
       <InherentPicker meta={meta} disabled={disabled} />
       <TagPicker meta={meta} disabled={disabled} />
+      <NotesToggle />
     </div>
   );
 }

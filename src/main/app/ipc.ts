@@ -167,6 +167,7 @@ export function registerIpc(deps: Deps): void {
         cut: flag(spec?.cut),
         copy: flag(spec?.copy),
         paste: flag(spec?.paste),
+        note: spec?.note === 'passage' || spec?.note === 'entry' ? spec.note : null,
         image: flag(spec?.image),
         table:
           table && typeof table === 'object'
@@ -306,7 +307,7 @@ export function registerIpc(deps: Deps): void {
 
     getArticle(ctx, id) {
       const s = need(ctx);
-      return { meta: s.vault.getMeta(str(id)), doc: s.vault.getDoc(id) };
+      return { meta: s.vault.getMeta(str(id)), doc: s.vault.getDoc(id), notes: s.vault.getNotes(id) };
     },
 
     updateArticle(ctx, id, input) {

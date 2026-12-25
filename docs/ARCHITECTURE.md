@@ -67,8 +67,13 @@ Entry records are immutable objects, and the two states share the records that h
 
 The history (modification times, restorable earlier versions) belongs only to the saved side and grows only when saving; the retention policy is in `storage/retention.ts`.
 
+**Notes belong to the entry, not to its text.** The notes on an entry (section 6) are a field of its record like the title and the tags, so everything above holds for them: a new note is an unsaved change, it goes into the recovery journal, and discarding takes it back.
+But writing one is not modifying the entry. Only the title and the text decide about that (`sameText`): `editedAt` moves when they change and goes back to the saved time when they are what was last saved again
+(a stray character, typed and undone), whatever else is different; and a save that finds only other differences records no modification time and keeps no version.
+Versions don’t contain notes either, so restoring one leaves the notes as they are.
+
 **Blank drafts.** Pressing “New Entry” adds a record to working, but at that moment the user hasn’t written anything.
-An entry created during the current session that has **never had** a title or text, and whose category / tags / entry date have never been touched, is a “blank draft”:
+An entry created during the current session that has **never had** a title, text or a note, and whose category / tags / entry date have never been touched, is a “blank draft”:
 it doesn’t count as an unsaved change (no ● in the title bar, no prompt on close), doesn’t go into the recovery journal, and isn’t written to the file when saving;
 when the user leaves it (switches to another entry), the interface asks the main process to remove it. **Whether it’s blank is decided by the main process** (`Vault.isBlankDraft` /
 `discardBlankDrafts`): the word count in the interface may be stale and mustn’t be used to delete anything. Once it has a single character, a title,
@@ -101,6 +106,7 @@ EditorController ──(350 ms pause, or 1.2 s of continuous typing)──▶ IP
 So in the worst case (power loss, `kill -9`), only the last few seconds of typing are lost.
 
 **Invariant: the document on screen == the content of that entry in the main process** (lagging by at most one sync).
+The notes on the entry are part of this. They are sent in the same call as the text whenever they differ from what the main process has, which an edit of the text can cause too: each note records where its passage is, and that is only right together with the text it was measured in.
 
 ### Switching entries
 
@@ -115,7 +121,7 @@ How it’s done (`EditorController.open(id, onShow)` and `actions.selectArticle`
 - When the content arrives, the editor, `currentId` and the title field are all switched over in the same synchronous block (the `onShow` callback).
 - Each `open` invalidates any earlier `open` that hasn’t completed (`openToken`); if the target is already the entry on screen, it returns immediately
   and **does not** rebuild the editor from a possibly stale reply (otherwise, in a quick “A → B → A”, what was typed in between would be wiped out).
-- Returning to an entry that was open before reuses its editing state (cursor, full undo history), but first checks that it matches the content in the main process;
+- Returning to an entry that was open before reuses its editing state (cursor, full undo history), but first checks that it matches the content in the main process, text and notes separately;
   if it doesn’t, the main process wins. The stashed state doesn’t keep find highlights (`stripFind`),
   nor the passage that was marked after following a citation (`stripPassage`).
 - If fetching the content fails: report the error; the screen still shows the previous entry and nothing changes.
@@ -334,6 +340,35 @@ These were all learned the hard way; please keep them when changing the interfac
   Arriving at the top entry of the trail by hand also pops it; entries that cease to exist are removed from it, and it is emptied when the session’s content is replaced
   (the positions would no longer mean anything). It belongs to the session on screen and is never stored.
   In the version-history preview citations are displayed but not clickable (`createExtensions` gets no `follow` there).
+- **A note is a reading of the text, not a change to it, so nothing about it is in the document.** Notes (批注) are what the user writes when rereading an old entry: what they think of a passage now, and when.
+  They are not review comments: there is nothing to accept or reject, the same passage can be annotated again and again over the years, and no note replaces an earlier one.
+  Where they are and how they follow the text is `editor/notes.ts` (its header lists the rules), writing and syncing them is `EditorController`, and what one looks like is `components/Notes.tsx`.
+  An anchor in the text (a mark, as editors usually do it) would make every note a modification: a new modification time and another version for an entry written years ago,
+  and the word count, search, the clipboard and undo would each have to be taught to ignore it. So a note keeps a description of its passage instead (`NotePassage`: its words, a few characters of context, its place in the plain text),
+  and the state of an editor plugin holds the list, with the range of each passage in the document.
+  *Following an edit* (`follow`). As long as something of the passage is left, the note stays on that; the range is mapped through every step of the transaction (`mapRange`),
+  and a passage that was replaced as a whole counts as gone, because the new words are not what the note was about. Its notes are then shown after the text, with the passage as it was at its fullest
+  (`whole`: after deleting a sentence letter by letter, that is the sentence and not its last letter).
+  *Coming back* (`cameBack`). A passage that is gone may return: cut and pasted elsewhere, dragged, or with an earlier version of the entry. Only text that the edit itself puts in can be it.
+  The same words somewhere else were there before and are another place: in a diary that repeats a format every day (“Mood: good”), a note would otherwise jump to another day, and a note on the wrong words is worse than one at the end.
+  A pasted or dropped piece that is exactly the one the passage disappeared with (`cut`) settles it, even for a single word. Otherwise the words must match and the context recorded with them too, or the passage must be long enough to speak for itself (`findAgain`).
+  In plain text every image looks the same, so images and citations are compared by what they point to (`Piece.leaves`). That isn’t stored in the file: for a note that was read from a file with its image already gone, nothing is ever taken to be that image.
+  *Undo* has to put notes back exactly, and mapping can’t: a deleted range is gone from the mapping. So whenever an edit changes the words of some note’s passage, the document and all places before it are remembered (`Waypoint`), and undo or redo that passes through such a document takes the places from there.
+  It is the document that is matched, not the undo step, because the undo history decides by itself which edits make up one step. Only places are taken back; the words of a note are never touched by undo in the text.
+  *Drawing.* Notes on a passage stand below the paragraph it ends in (inside the list item in a list, below the whole object for an image, a table or a chat), notes on the entry and those whose passage is gone after the text.
+  The first kind is a widget decoration per passage: the plugin only reserves an element (`noteElement`), and React draws into it through a portal, so a note is an ordinary component although it sits in the middle of the editor.
+  The widget stops every event (`stopEvent`) and is skipped by the cursor, by a selection across it and by the clipboard.
+  Notes on the last paragraph look the same but are drawn outside the editor, right after it (`NoteGroup.inside`): with something at its very end that can’t hold a cursor, Chromium no longer finds the way to the end of the text (⌘↓ does nothing, ⇧↓ selects backwards).
+  Notes on overlapping passages in the same paragraph would be impossible to tell apart, so there each group says what it is about.
+  *Writing* has no submit button, because a note that is lost for want of a click is the one thing that must not happen: what is typed syncs like the text, and leaving the input finishes the note.
+  A new one left empty disappears without a trace; an old one that was emptied is put back first, and then the user is asked whether to delete it. Until then it is not gone for the main process either (`writtenNote`):
+  a save or a crash at that moment keeps the old words. A new note counts as an old one as soon as a save has written it to the file (`keepNote`). Deleting always asks, since notes have no versions and no undo.
+  The input is taken away only once the mouse button is up: when it disappears on the press, everything below moves up and the click that caused it misses its target.
+  Whatever was selected in the text is collapsed to its end; otherwise the first key typed after coming back would replace the whole passage, or, after Select All, the whole entry.
+  *What is counted.* A note changes neither `words` nor any version, and has its own numbers (`noteCount`, `noteWords`). “By day written” does count it, on the day it was written: that chart answers how much one wrote that day, and that includes notes.
+  *Search* covers notes in both places with the same rules, and Find goes through them in the order they are on the page (`computeMatches`). This is why the `Notes` extension is listed after `Find` in `createExtensions`:
+  TipTap runs later extensions first, and Find needs the state of the notes for the same transaction. Replace never touches a note.
+  *Hiding them* (`showNotes`, a preference of this computer) leaves only the original text; Find then doesn’t see them either. Writing a note, or opening a search result that is in a note, shows them again.
 - **Words are counted by one rule, and statistics only look.** `countText` (`src/shared/text.ts`) is the only place that decides what a word is. The main process runs it
   when an entry changes and keeps the result in the entry’s record (`words`, `chars`, cached in the file); the interface runs it on what’s on screen.
   Both must hand it the same plain text (`docToText`; `plainText` in `EditorController`), down to a hard break being a line break, because the rule looks at one line at a time:
@@ -342,7 +377,7 @@ These were all learned the hard way; please keep them when changing the interfac
   The Word Count dialog (`StatsDialog.tsx`; the sums are pure functions in `stats.ts`) stores nothing and marks nothing as changed. The details of the entry on screen are computed
   when the dialog opens, not on every keystroke. The figures for the whole file come from the entries’ metadata, which the interface already holds, so no text is read.
   How much was actually written on which day isn’t recorded anywhere either: `Vault.writingLog` derives it from the version history. An entry’s successive states are its earlier versions,
-  the last saved one and the unsaved one; the difference in words between a state and the one before it belongs to the day of the later state.
+  the last saved one and the unsaved one; the difference in words between a state and the one before it belongs to the day of the later state. The notes written on a day are added to it.
   Thinning doesn’t disturb this, because the last version of every day is always kept (`storage/retention.ts`): anyone changing that policy has to think of this too.
   The easy mistake is to forget the last saved state: it isn’t among the versions until the next save replaces it (`tests/unit/writing-log.test.ts` guards this).
   The charts use a single hue: length in the bars, depth in the calendar. The calendar’s four steps split the year’s writing days into quarters instead of scaling to the busiest day,
@@ -424,7 +459,7 @@ These were all learned the hard way; please keep them when changing the interfac
   If the entry on screen has changed in between, or it can’t be edited any more, nothing is inserted and the user is told.
   Leaving the entry gives up its pending images even if the user comes back before they arrive (`stashCurrent` drops them, and strips the mark from the stashed state like find highlights),
   so an image never appears at a cursor the user has since moved on from. An image that arrives after a click on another entry but before that entry’s content does
-  still goes into the entry on screen, like typing in that gap (section 4). If the whole content is replaced meanwhile (the file closed, changes discarded, a recovery),
+  still goes into the entry on screen, like typing in that gap (section 4). It doesn’t take the cursor out of the title or a note the user has turned to in the meantime. If the whole content is replaced meanwhile (the file closed, changes discarded, a recovery),
   the images are dropped without a word and the rest aren’t even handed over (`placeImages` compares `contentEpoch`): measuring fails then, because the reset released the page’s images,
   but saying the image is damaged, or that the entry changed, would be wrong.
 - **A table keeps its column widths as proportions.** `prosemirror-tables` provides cell selection, moving between cells and the row, column, merge and split commands.
@@ -446,7 +481,7 @@ These were all learned the hard way; please keep them when changing the interfac
   Pasted into the text it becomes a chat of its own; pasted into a message, the messages go after it, each with its speaker. Any other text pasted into a message becomes lines of that one message, as in a caption.
 - **The right-click menu in the text is chosen by the interface.** Only the interface knows whether the click was on an image, in a table or in a chat, so the editor handles `contextmenu` itself:
   a right-click on an image selects it, one outside the selection moves the cursor there, and then `contextMenu` asks the main process to pop up a native menu with exactly those items
-  (cut, copy and paste always; “Save Image As…”; the operations of the table or chat, greyed where they can’t apply, none of them in a read-only entry). Its items come back as ordinary commands.
+  (cut, copy and paste always; a note, saying whether it will be on the selected passage or on the whole entry; “Save Image As…”; the operations of the table or chat, greyed where they can’t apply, none of them in a read-only entry). Its items come back as ordinary commands.
   In test mode the main process records the menu instead of showing it (`hooks.menus`), and tests send the commands.
 
 ## 7. Interface language
@@ -517,7 +552,8 @@ src/main/
   index.ts       entry point: offline hardening, single instance, lifecycle
 src/preload/     the narrow bridge to the interface
 src/renderer/    the interface; src/editor/ holds the editor: the document model (extensions.ts),
-                 objects (figure.ts, image.ts, table.ts, chat.ts, images.ts), citations, find, the format painter
+                 objects (figure.ts, image.ts, table.ts, chat.ts, images.ts), citations, notes, describing
+                 a passage and finding it again (passage.ts), find, the format painter
 tests/unit/      storage, model, search and more (vitest; includes interoperability tests with the
                  Python decryption tool)
 tests/renderer/  interface-logic tests against a “fake main process”: timing of switching, syncing and
@@ -537,12 +573,13 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   `images-model.test.ts` does all of that at random against a real file (including failed writes, a file deleted or replaced behind the app’s back, a disk that can’t clone, and days going by)
   and checks after every step that every image is still there byte for byte, and at the end that nothing was left behind: temporary files, recovery files, open files.
   Run more with `IMAGES_SEEDS=200 npx vitest run tests/unit/images-model.test.ts`, and replay one with `IMAGES_ONLY=<seed>`.
+  `notes.test.ts` covers notes in the main process: they change neither the modification time nor the versions nor the word count, but are unsaved until saved and come back after a crash; blank drafts, the Trash, invalid input, files of payload version 3, search, and the words written each day.
   `writing-log.test.ts` checks “how much was written each day” against a plain ledger kept alongside a hundred days of random writing, with versions being thinned along the way.
   `naming.test.ts` checks that the names in `package.json`, `electron-builder.yml` and `index.html` match `src/shared/brand.ts`.
   `i18n.test.ts` checks the two sets of interface strings, and that no Chinese text has slipped outside the string catalogs in the source (see section 7).
   `layout.test.ts` checks the sizing rules of the three columns (section 6): the limits are consistent with each other and with the window’s minimum width,
   and under random preferences, window widths and drags the splitters stay in order inside the window and no column goes below its minimum.
-  `vault-model.test.ts` is a model test of `Vault`: it performs random modifications (including operations squeezed into the middle of a save, failed saves, discards, and texts that use images),
+  `vault-model.test.ts` is a model test of `Vault`: it performs random modifications (including notes, operations squeezed into the middle of a save, failed saves, discards, and texts that use images),
   and at every step compares against a naive reference model: the content in memory, the various “changed” markers, what gets written to the file (every image a saved text uses is in it), and “if it crashed right now, could the file plus the recovery journal (and the images next to it) restore everything exactly”.
   150 seeds by default; run more with `VAULT_SEEDS=4000 VAULT_STEPS=200 npx vitest run tests/unit/vault-model.test.ts`, and replay one with `VAULT_ONLY=<seed>`, which prints the sequence of operations.
 - `npm run test:renderer`: interface-logic tests. The real `actions` / `store` / `EditorController` (with a headless TipTap)
@@ -552,13 +589,15 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   (what is picked up, where it is painted, when the alignment comes along) and its state (one-shot and kept in hand, across entries, read-only entries, undo).
   `citation.test.ts` covers citations: what is copied and pasted, every display style in both languages, undo, read-only entries, a citation as the only content of a new entry,
   finding the passage again (duplicates, edited text), the trail back, and following a citation while replies are held back or the user goes elsewhere.
+  `notes.test.ts` covers notes: what a note is on for each kind of selection, writing, editing, emptying and deleting one, every way an edit can affect a passage (typing around and inside it, splitting, partial and complete deletion, replacement, cut and paste, dragging, merging cells, restoring a version, moving or exchanging an image), the same words or another image elsewhere not being taken for it,
+  undo back to exactly the state in the file (also after random edits; another run with `NOTES_SEED=<seed>`), switching entries in the middle of writing, rejected syncs, saving and discarding meanwhile, a recovery journal whose positions don’t match, and Find.
   `figures.test.ts` covers objects: where an insertion goes and where the cursor ends up, one undo step, what each kind of paste turns into inside an object or when copied out of one
   (and, for every cursor position, that no paste splits an object, makes up an empty image or loses a character), inserting while the image is still on its way (typing meanwhile, switching entries or going away and back, the image arriving while a switch waits for its content, discarding all changes, the entry becoming read-only, the main process refusing it),
   the dialog with a file that isn’t an image, alignment, the table operations with their widths and the alignment of new cells, plain text and word counts, blank drafts and read-only entries.
   `chat.test.ts` covers chats: Enter, Tab, Backspace and Delete at every kind of place, the menu operations, what each kind of paste turns into, plain text and word counts, blank drafts and read-only entries.
   `stats.test.ts` covers the word count: the details, the status bar and the main process agree for any selection, looking at statistics syncs nothing and changes nothing, and the sums behind the charts are right.
   `save-race.test.ts` holds back (or fails) the “write the .jp file” step
-  to test what happens when other operations arrive while a save is still being written (there’s also a unit test of the same name that tests the session layer). `fuzz.test.ts` is a randomized interleaving test: it mixes typing, formatting, the format painter, citations (copy, paste, restyle, follow, back), objects (images that arrive asynchronously, tables and chats and their operations, alignment, captions), title changes, switching, creating, deleting,
+  to test what happens when other operations arrive while a save is still being written (there’s also a unit test of the same name that tests the session layer). `fuzz.test.ts` is a randomized interleaving test: it mixes typing, formatting, the format painter, citations (copy, paste, restyle, follow, back), notes (on passages and entries, more on the same passage, editing, deleting, hiding), objects (images that arrive asynchronously, tables and chats and their operations, alignment, captions), title changes, switching, creating, deleting,
   undo and saving in random order and at random intervals (with varying wire latency and write times), checks invariants that should always hold, such as “the content of each entry in the main process is exactly how it last looked on screen”,
   and finally saves and reads everything back from disk to compare (including that every image the texts use is in the file). Three rhythms: `any` (typing may happen at any moment), `human` (at the pace of human hands),
   and `chaos` (adding rejected syncs, failed saves, discards, permanent deletion, emptying the Trash, restoring versions, and find and replace).
@@ -575,6 +614,9 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   typing next to a citation with an input method, saving and reopening, the Trash and permanent deletion, the clipboard (the cited passage stays out of it),
   the brush, the history preview, and the English interface.
   It also checks that at the default window size the toolbar still fits on one row.
+  `notes.e2e.ts` does it for notes: writing one with the mouse and with only the keyboard (an input method included), where it is drawn, adding, editing and deleting, the click that ends a note still reaching its button,
+  the cursor, selections and the clipboard passing over notes, the keys that go to the end of the text with a note on the last paragraph, a deleted passage, undo, and a cut one pasted elsewhere, an image arriving while a note is written, `kill -9` with an unsaved note, hiding notes and finding them again in the list, the sidebar and both searches,
+  a note on an image, the right-click menu, the Trash, the narrowest window at 300 %, and the English interface.
   It also steps through every zoom level in a narrow and in a default-sized window: the page never needs sideways scrolling, its margins give way before the text column does,
   and everything in the row under the title, the date in particular, stays inside its own frame.
   `figures.e2e.ts` goes through images and tables in the real app: the dialog, pasting a screenshot, dropping a file, a HEIC photo, clicking, the caption, alignment, dragging a corner and a column line,
@@ -588,7 +630,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   `launch()` assumes by default that this “computer” has already chosen Chinese (it writes a `config.json` containing only `language` beforehand), and the other tests are written against the Chinese interface;
   `launch({ language: null })` is a first launch with no language chosen yet, which `language.e2e.ts` uses to test the language picker.
   Test mode (`JOURNAL_PAD_TEST=1`) does only two things: it lowers the KDF strength for new files to speed things up, and makes native dialogs take “the user’s choice” from a pre-filled queue. The application data folder is pointed to a temporary location with `JOURNAL_PAD_USER_DATA` (this environment variable can also be used normally, for example to keep the data elsewhere).
-- `npm run test:dist` (run `npm run dist` first): a smoke test of the **packaged app** (`scripts/verify-dist.mjs`). It first checks the app name, identifier and associated file extension in the packaged app’s Info.plist, then launches the app with a fresh application data folder (the language picker appears first; it picks English, which also confirms that the English strings are in the package), opens a sample file using the full-strength key derivation, creates and saves an entry, pastes a PNG and a HEIC photo (both must display, the HEIC through the JPEG made by the packaged app) and saves again, confirms there are no outgoing connections and no plaintext on disk (the image bytes included), cross-decrypts with `tools/decrypt.py` (both must come back byte for byte), then relaunches (no language prompt this time, still English) and goes in through the recent-files list. The packaged app has the main process’s debugging entry point turned off, so this step drives the interface only through Chromium’s remote debugging port and doesn’t involve system dialogs.
+- `npm run test:dist` (run `npm run dist` first): a smoke test of the **packaged app** (`scripts/verify-dist.mjs`). It first checks the app name, identifier and associated file extension in the packaged app’s Info.plist, then launches the app with a fresh application data folder (the language picker appears first; it picks English, which also confirms that the English strings are in the package), opens a sample file using the full-strength key derivation, creates and saves an entry, pastes a PNG and a HEIC photo (both must display, the HEIC through the JPEG made by the packaged app) and saves again, writes a note, confirms there are no outgoing connections and no plaintext on disk (the image bytes included), cross-decrypts with `tools/decrypt.py` (both must come back byte for byte), then relaunches (no language prompt this time, still English) and goes in through the recent-files list. The packaged app has the main process’s debugging entry point turned off, so this step drives the interface only through Chromium’s remote debugging port and doesn’t involve system dialogs.
 
 ## 11. When adding features
 

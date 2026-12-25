@@ -13,7 +13,7 @@
 用法：
   python3 tools/decrypt.py 日记.jp --list            # 列出所有文章
   python3 tools/decrypt.py 日记.jp --json out.json   # 导出全部内容（含历史版本）为一个 JSON（图片只列出 id、格式、大小）
-  python3 tools/decrypt.py 日记.jp --text 导出目录    # 每篇文章导出为一个纯文本文件
+  python3 tools/decrypt.py 日记.jp --text 导出目录    # 每篇文章导出为一个纯文本文件，批注写在正文后面
   python3 tools/decrypt.py 日记.jp --images 导出目录  # 把文件里的图片原图导出（文件名是图片的 id）
 
 注意：导出的文件是【未加密】的，请自行妥善保管。
@@ -31,6 +31,7 @@ import struct
 import sys
 import unicodedata
 import zlib
+from datetime import datetime
 
 FILE_MAGIC = b"JNLPAD"
 KCV_LABEL = b"journal-pad-key-check-v1"
@@ -125,7 +126,7 @@ def parse_payload(payload: bytes) -> dict:
     if payload[0:4] != PAYLOAD_MAGIC:
         raise FormatError("payload 魔数不对")
     version, index_len = struct.unpack(">II", payload[4:12])
-    if version != 3:
+    if version not in (3, 4):  # 版本 4 只比版本 3 多了批注
         raise FormatError("不支持的 payload 版本")
     index = json.loads(payload[16 : 16 + index_len].decode("utf-8"))
     blob_area = payload[16 + index_len :]
@@ -156,6 +157,12 @@ def image_name(image_id: str, kind: str) -> str:
 OBJECT_PLACEHOLDER = chr(0xFFFC)
 
 
+def brief(quote: str) -> str:
+    """一段原文缩成一行，最多 60 个字符。"""
+    flat = " ".join(quote.replace(OBJECT_PLACEHOLDER, " ").split())
+    return flat[:60] + ("…" if len(flat) > 60 else "")
+
+
 def cite_text(attrs: dict, articles: dict) -> str:
     """一处引用（citation，指向另一篇文章或其中一段话）在导出的纯文本里写成什么。"""
     target_id = attrs.get("target")
@@ -166,9 +173,22 @@ def cite_text(attrs: dict, articles: dict) -> str:
     out = f'〔引用：{name}，{target["inherent"][:10]}'
     quote = attrs.get("quote")
     if isinstance(quote, str) and quote:
-        flat = " ".join(quote.replace(OBJECT_PLACEHOLDER, " ").split())
-        out += f'：“{flat[:60]}{"…" if len(flat) > 60 else ""}”'
+        out += f"：“{brief(quote)}”"
     return out + "〕"
+
+
+def notes_to_text(notes: list) -> str:
+    """一篇文章的批注：每条先写明是什么时候写的、批的是哪段话，再写批注本身。"""
+    out = []
+    for note in sorted(notes, key=lambda n: n["createdAt"]):
+        when = datetime.fromtimestamp(note["createdAt"] / 1000).strftime("%Y-%m-%d %H:%M")
+        passage = note["passage"]
+        if passage is None:
+            what = "批整篇"
+        else:
+            what = f'批“{brief(passage["quote"]) or "图片"}”' + ("" if passage["at"] is not None else "，正文里已经没有这段话")
+        out.append(f'〔批注 {when}，{what}〕\n{note["text"]}')
+    return "\n\n".join(out)
 
 
 def doc_to_text(node: dict, articles: dict = None, images: dict = None) -> str:
@@ -283,7 +303,8 @@ def main() -> int:
         for a in articles:
             flag = "（回收站）" if a["deleted"] is not None else ""
             tag_names = "、".join(tags[t] for t in a["tags"])
-            print(f'{a["inherent"]}  [{cats[a["cat"]]}]  {a["title"] or "无标题"}{flag}  {a["words"]}字  {tag_names}')
+            notes = f'  批注{len(a["notes"])}条' if a.get("notes") else ""
+            print(f'{a["inherent"]}  [{cats[a["cat"]]}]  {a["title"] or "无标题"}{flag}  {a["words"]}字{notes}  {tag_names}')
         print(f"共 {len(articles)} 篇", file=sys.stderr)
     elif args.json:
         for asset in db["assets"]:
@@ -308,8 +329,11 @@ def main() -> int:
                 "",
                 "",
             ]
+            body = doc_to_text(a["doc"], by_id, images)
+            if a.get("notes"):
+                body += "\n\n\n" + notes_to_text(a["notes"])
             with open(os.path.join(args.text, name), "w", encoding="utf-8") as f:
-                f.write("\n".join(head) + doc_to_text(a["doc"], by_id, images) + "\n")
+                f.write("\n".join(head) + body + "\n")
         print(f"已导出 {len(articles)} 篇到 {args.text}", file=sys.stderr)
     return 0
 

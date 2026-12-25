@@ -17,7 +17,8 @@ The Chinese name 日本 is taken from 日记本 (“diary”), the English name 
 - **Organized by entries**: each entry has a title, **exactly one category** and any number of **tags**. You create the categories and tags yourself.
 - **Three kinds of time**: when an entry was created, every time it was modified (recorded automatically), and an **entry date** you can change yourself, meaning “which day this entry is about”. When catching up on a diary for past days, just set the entry date to that day. The list is sorted by entry date by default.
 - **Citations**: cite another entry, or one passage in it, from the entry you’re writing. A citation shows the cited entry’s date or title, in parentheses or in the running text; click it to jump to the source, and jump back again.
-- **Search**: exact matching across the titles and text of all entries; find and replace within an entry; filter by category, tag and entry date, with filters that combine.
+- **Notes**: when you reread an old entry, write down what you think of it now, about a passage, a single word or the whole entry. Every note is dated, the same passage can be annotated again years later, and the original text is never touched.
+- **Search**: exact matching across the titles, text and notes of all entries; find and replace within an entry; filter by category, tag and entry date, with filters that combine.
 - **Word count**: how many Chinese characters, punctuation marks, English words and numbers an entry has, and how many paragraphs and sentences; how much was written in each month, on each day, in each category and tag across the whole file.
 - **Manual saving**: like Word, nothing is written to the file until you press ⌘S / Ctrl+S. Close without saving and the file stays as it was when last saved; you are asked before closing.
 - **No lost work**: after a crash, a power cut or a force-quit, reopening the file offers to recover what you hadn’t saved. Every save keeps the previous version, which you can view and restore at any time. Saving is atomic and won’t corrupt the file.
@@ -105,8 +106,8 @@ To keep files from growing forever, old versions are thinned out automatically: 
 
 ### Finding
 
-- The search box above the list (⌘⇧F / Ctrl+Shift+F) does an **exact match** across the titles and text of all entries: it finds exactly what you type, without word segmentation or fuzzy matching. Options: “Match case” and “Whole words” (the latter only matters for English words). Opening a result highlights the matches in the text and scrolls to them.
-- ⌘F / Ctrl+F: find within the current entry; click the small arrow on the left to show “Replace / Replace All”.
+- The search box above the list (⌘⇧F / Ctrl+Shift+F) does an **exact match** across the titles, text and notes of all entries: it finds exactly what you type, without word segmentation or fuzzy matching. Options: “Match case” and “Whole words” (the latter only matters for English words). Opening a result highlights the matches in the text and scrolls to them.
+- ⌘F / Ctrl+F: find within the current entry, notes included; click the small arrow on the left to show “Replace / Replace All” (which change only the text, never a note).
 
 ![Search: the list marks the matching entries and match counts; opening one highlights the matches in the text](docs/images/search.png)
 
@@ -168,7 +169,7 @@ An entry can cite another entry, or one passage in it, much as a paper cites its
 To make one:
 
 1. Open the entry you want to cite. Select the passage you mean, or select nothing to cite the entry as a whole.
-2. Click the quotation mark at the right end of the toolbar and choose **Copy as Citation** (⇧⌘K / Ctrl+Shift+K).
+2. Click the quotation mark near the right end of the toolbar and choose **Copy as Citation** (⇧⌘K / Ctrl+Shift+K).
 3. Go to the entry you’re writing, put the cursor where the citation belongs, and choose **Paste Citation** from the same menu (⌘K / Ctrl+K). The same citation can be pasted as often as you like, in any entry.
 
 ![A citation in the text, and the menu for making one and choosing how it looks](docs/images/citation.png)
@@ -182,6 +183,20 @@ To make one:
 
 ![After clicking a citation: the cited passage is marked, and Back leads to where you came from](docs/images/cited.png)
 
+### Notes
+
+Read an old entry again and you may see it differently. A note keeps that: what you think of a passage now, and when you thought it. It isn’t a review comment with a change to accept or reject. The original text stays exactly as it was written, and when you come back to the same passage years later, you add another note below the first.
+
+![An entry with notes: below a passage, two notes written two years apart; at the end, a note on the entry as a whole](docs/images/notes.png)
+
+- **Writing one.** Select a passage, a single word or an image and click the note button at the right end of the toolbar (⌥⌘M / Ctrl+Alt+M, or a right-click). With nothing selected, the note is on the entry as a whole. There is nothing to submit: just click somewhere else when you’re done (or press Esc).
+- **Where it appears.** Right below the paragraph the passage is in; the passage itself is underlined in red. Notes on the whole entry come after the text. Notes on the same passage stand one below the other, oldest first. Each shows the date and time it was written and how long that was after the entry’s own date, for example “3 years, 3 months later”.
+- **Adding, editing, deleting.** Point at a note: the buttons on its right add another note to the same passage, edit this one, or delete it. If you edit a note on a later day, that day is shown too. Notes have no version history, so you’re always asked before one is deleted.
+- **Only the original.** Click the number of notes below the title (or View › Show / Hide Notes) to hide all notes, and click again to bring them back.
+- **A note isn’t a change to the entry.** The entry’s modification time, its earlier versions and its word count stay as they are, copying the text never includes notes, and neither Undo in the text nor restoring an earlier version affects them. Like everything else, notes are written to the file when you save, and are recovered after a crash.
+- **When you edit the text later**, a note stays with its passage, or with whatever is left of it, and follows it if you cut the passage and paste it elsewhere in the entry. If the passage is deleted or replaced altogether, the note moves to the end of the entry and quotes what it was about. Editing the text never loses a note.
+- **Finding them again.** Both kinds of search cover notes. In the entry list, a small pen with a number marks the entries that have notes, and **With Notes** in the sidebar lists just those entries.
+
 ### Word count
 
 Click the word count in the status bar (or use Entry › Word Count). It has two pages.
@@ -191,7 +206,7 @@ Click the word count in the status bar (or use Entry › Word Count). It has two
 **Whole File** shows how many entries and words there are in all, how much was written in each month and on each day of a year, how much there is in each category and tag, and which entries are the longest (click one to open it). The year can be shown in two ways:
 
 - **By Entry Date**: how many words the entries of each day have. An entry written later for an earlier day counts for that earlier day.
-- **By Day Written**: how many words you actually wrote each day, that is, what was written in an entry that day minus what was deleted from it. This is worked out from the earlier versions, so there is nothing to switch on beforehand. Pasted text counts too.
+- **By Day Written**: how many words you actually wrote each day, that is, what was written in an entry that day minus what was deleted from it. This is worked out from the earlier versions, so there is nothing to switch on beforehand. Pasted text counts too, and so do the notes you wrote that day.
 
 ![Word count of the whole file: totals, a bar for each month above a calendar of the year, categories and tags, the longest entries](docs/images/stats.png)
 
@@ -201,7 +216,7 @@ Word counts appear in other places as well:
 - Each month’s heading in the list has the number of entries and words of that month. The list can be sorted by word count.
 - In the version history, every version has its word count and how much longer or shorter it is than the version before.
 
-**What counts as a word.** Each English word and each number counts as one word, with the punctuation attached to it left out. In Chinese text each character and each punctuation mark counts as one (…… and —— are two characters each, so they count as two). The title, the numbers of a numbered list and the words a citation shows aren’t counted. Looking at the statistics never changes an entry.
+**What counts as a word.** Each English word and each number counts as one word, with the punctuation attached to it left out. In Chinese text each character and each punctuation mark counts as one (…… and —— are two characters each, so they count as two). The title, the numbers of a numbered list and the words a citation shows aren’t counted. Notes aren’t part of an entry’s word count either; **This Entry** gives their number and length on a line of their own. Looking at the statistics never changes an entry.
 
 ### Keyboard shortcuts
 
@@ -214,6 +229,7 @@ Word counts appear in other places as well:
 | Indent / Outdent in a list | Tab / ⇧Tab | Same |
 | Copy / Paste formatting | ⌥⌘C / ⌥⌘V | Ctrl+Alt+C / Ctrl+Alt+V |
 | Copy as citation / Paste citation / Back to citation | ⇧⌘K / ⌘K / ⌘[ | Ctrl+Shift+K / Ctrl+K / Ctrl+[ |
+| Note on the selected passage, or on the whole entry | ⌥⌘M | Ctrl+Alt+M |
 | Next / previous table cell | Tab / ⇧Tab | Same |
 | In a chat: next message / switch speaker / new line | Return / Tab / ⇧Return | Enter / Tab / Shift+Enter |
 | New entry | ⌘N | Ctrl+N |
@@ -294,6 +310,7 @@ To change the code, start with [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - Text color, heading styles, headers and footers, pagination, printing.
 - Bulk import from Word documents; export to Word / PDF (for now you can copy and paste from Word directly, and common formatting is kept; you can also export plain text with `tools/decrypt.py`).
 - Editing the same file on several computers at the same time.
+- Formatting and images in notes; a page that lists the notes of all entries by the day they were written.
 - A list of the entries that cite a given entry; picking the entry to cite from within the entry you’re writing (for now you copy the citation from the cited entry).
 
 ## License

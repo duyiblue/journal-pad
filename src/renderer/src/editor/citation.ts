@@ -13,7 +13,7 @@
  * （作者只有自己一个人，所以不像学术引用那样写“作者，年份”，而是写日期、标题。）
  *
  * 被引的文章本身一个字都不动：引用一段话并不在原文里留记号——不然引用一篇旧日记，就会让那篇日记多出一次“修改”。
- * 跳转时拿记下的那段话到原文里去找（locate）；原文后来改过、找不到了，就只跳到那篇文章，并如实说一声。
+ * 跳转时拿记下的那段话到原文里去找（passage.ts 的 locate）；原文后来改过、找不到了，就只跳到那篇文章，并如实说一声。
  *
  * 记下的那段话只留在文件里（加密的）和这个窗口的内存里：连同引用一起复制文字时，它不进剪贴板（见下面的 carry）。
  *
@@ -25,7 +25,7 @@ import type { Node as PMNode } from '@tiptap/pm/model';
 import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state';
 import { Decoration, DecorationSet, type NodeView } from '@tiptap/pm/view';
 import { t } from '../../../shared/i18n';
-import { hasContent, isSpace, LEAF_PLACEHOLDER, makeExcerpt } from '../../../shared/text';
+import { hasContent, makeExcerpt } from '../../../shared/text';
 import { formatStampDate } from '../../../shared/time';
 import { CITE_SHOWS, type CiteShow, type CiteStyle, type DocJson } from '../../../shared/types';
 
@@ -56,11 +56,6 @@ export interface CiteHost {
    */
   follow?(cite: CiteSource, after: number): boolean;
 }
-
-/** 一段话最多记这么长（再长也只记开头这些：够认出它在哪儿，跳过去时标出的也是这一截）。 */
-export const MAX_QUOTE = 1000;
-/** 前后各记这么多个字，用来在好几处一样的话里认出原来那一处。 */
-const CONTEXT = 24;
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -119,108 +114,12 @@ export function citeTip(cite: CiteSource, target: CiteTarget | null): string {
   return lines.join('\n');
 }
 
-// ---------------------------------------------------------------------------
-// 一段话在正文里的位置
-// ---------------------------------------------------------------------------
-
-/**
- * 把正文拼成一个字符串，规则和 shared/text.ts 的 docToText 一样（一个文本块一行，硬换行也是换行，
- * 别的行内节点占一个占位符，图片这样的块级叶子节点自成一行、只有一个占位符）；
- * at[i] 是第 i 个字符在文档里的位置（换行符记在它后面那个文本块的开头）。
- */
-export function flatten(doc: PMNode): { text: string; at: number[] } {
-  let text = '';
-  const at: number[] = [];
-  let first = true;
-  doc.descendants((node, pos) => {
-    const blockLeaf = node.isBlock && node.isLeaf;
-    if (!node.isTextblock && !blockLeaf) return true;
-    if (!first) {
-      text += '\n';
-      at.push(pos);
-    }
-    first = false;
-    if (blockLeaf) {
-      at.push(pos);
-      text += LEAF_PLACEHOLDER;
-      return false;
-    }
-    node.forEach((child, offset) => {
-      const start = pos + 1 + offset;
-      if (child.isText) {
-        const s = child.text ?? '';
-        for (let i = 0; i < s.length; i++) at.push(start + i);
-        text += s;
-      } else {
-        at.push(start);
-        text += child.type.name === 'hardBreak' ? '\n' : LEAF_PLACEHOLDER;
-      }
-    });
-    return false;
-  });
-  return { text, at };
-}
-
 /**
  * 正文里什么都没有：没有字（空白、空行不算），也没有引用、图片、表格这样的对象。
  * 和主进程认“空白草稿”用的是同一个标准（shared/text.ts 的 hasContent）。
  */
 export function isBlankDoc(doc: PMNode): boolean {
   return !hasContent(doc.toJSON() as DocJson);
-}
-
-function isHighSurrogate(code: number): boolean {
-  return code >= 0xd800 && code <= 0xdbff;
-}
-
-function isLowSurrogate(code: number): boolean {
-  return code >= 0xdc00 && code <= 0xdfff;
-}
-
-/**
- * from 到 to 选中的那段话，以及它前后紧挨着的几个字。两头的空白（空行、别的引用也算）不要；
- * 里面没有字（状态栏上“选中 0 字”）就是 null——那不算选中了一段话。
- */
-export function passageAt(doc: PMNode, from: number, to: number): Omit<CiteSource, 'target'> | null {
-  const { text, at } = flatten(doc);
-  let start = 0;
-  while (start < at.length && at[start]! < from) start++;
-  let end = start;
-  while (end < at.length && at[end]! < to) end++;
-  while (start < end && isSpace(text.charCodeAt(start))) start++;
-  while (end > start && isSpace(text.charCodeAt(end - 1))) end--;
-  if (end === start) return null;
-  end = Math.min(end, start + MAX_QUOTE);
-  if (isHighSurrogate(text.charCodeAt(end - 1)) && end - start > 1) end--; // 不从一个字的中间截断
-  const quote = text.slice(start, end);
-  let head = Math.max(0, start - CONTEXT);
-  if (head < start && isLowSurrogate(text.charCodeAt(head))) head++;
-  let tail = Math.min(text.length, end + CONTEXT);
-  if (tail > end && isHighSurrogate(text.charCodeAt(tail - 1))) tail--;
-  return { quote, before: text.slice(head, start), after: text.slice(end, tail) };
-}
-
-/**
- * 在正文里找出被引的那段话。原文里有好几处一样的话时，取前后文和当初最像的那一处；找不到（原文改过了）就是 null。
- */
-export function locate(doc: PMNode, cite: Pick<CiteSource, 'quote' | 'before' | 'after'>): { from: number; to: number } | null {
-  const { quote, before, after } = cite;
-  if (!quote) return null;
-  const { text, at } = flatten(doc);
-  let best = -1;
-  let bestScore = -1;
-  for (let i = text.indexOf(quote); i !== -1; i = text.indexOf(quote, i + 1)) {
-    let score = 0;
-    // 往前、往后各数一数，和当初记下的前后文连着有几个字一样。
-    for (let k = 1; k <= before.length && text[i - k] === before[before.length - k]; k++) score++;
-    for (let k = 0; k < after.length && text[i + quote.length + k] === after[k]; k++) score++;
-    if (score > bestScore) {
-      best = i;
-      bestScore = score;
-    }
-  }
-  if (best === -1) return null;
-  return { from: at[best]!, to: at[best + quote.length - 1]! + 1 };
 }
 
 /**

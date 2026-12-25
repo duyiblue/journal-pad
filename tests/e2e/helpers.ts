@@ -11,6 +11,8 @@ export const ROOT = resolve(__dirname, '..', '..');
 export const SHOTS = join(ROOT, 'test-shots');
 export const PW = 'correct-horse-battery';
 export const MOD = process.platform === 'darwin' ? 'Meta' : 'Control';
+/** 把光标移到正文末尾的按键（macOS 上 End 键只滚动、不移动光标）。 */
+export const DOC_END = process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End';
 
 export interface Running {
   app: ElectronApplication;

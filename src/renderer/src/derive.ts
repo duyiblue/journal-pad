@@ -4,7 +4,8 @@ import { t } from '../../shared/i18n';
 import { stampDay, stampMonth, stampYear, toLocalStamp } from '../../shared/time';
 import type { ArticleMeta, SortKey } from '../../shared/types';
 
-export type Nav = { kind: 'all' } | { kind: 'category'; id: string } | { kind: 'trash' };
+/** noted：有批注的文章。 */
+export type Nav = { kind: 'all' } | { kind: 'noted' } | { kind: 'category'; id: string } | { kind: 'trash' };
 
 export type TimeSel =
   | { kind: 'year'; year: string } // 'YYYY'
@@ -24,6 +25,7 @@ export function matchesFilter(a: ArticleMeta, f: ViewFilter): boolean {
     if (a.deletedAt === null) return false;
   } else {
     if (a.deletedAt !== null) return false;
+    if (f.nav.kind === 'noted' && a.noteCount === 0) return false;
     if (f.nav.kind === 'category' && a.categoryId !== f.nav.id) return false;
   }
   if (f.tagIds.length > 0) {
@@ -75,6 +77,8 @@ export interface YearCount {
 
 export interface Counts {
   total: number;
+  /** 其中有批注的。 */
+  noted: number;
   trash: number;
   byCategory: Map<string, number>;
   byTag: Map<string, number>;
@@ -87,6 +91,7 @@ export function buildCounts(articles: Iterable<ArticleMeta>): Counts {
   const byTag = new Map<string, number>();
   const months = new Map<string, number>();
   let total = 0;
+  let noted = 0;
   let trash = 0;
   for (const a of articles) {
     if (a.deletedAt !== null) {
@@ -94,6 +99,7 @@ export function buildCounts(articles: Iterable<ArticleMeta>): Counts {
       continue;
     }
     total++;
+    if (a.noteCount > 0) noted++;
     byCategory.set(a.categoryId, (byCategory.get(a.categoryId) ?? 0) + 1);
     for (const t of a.tagIds) byTag.set(t, (byTag.get(t) ?? 0) + 1);
     const m = stampMonth(a.inherent);
@@ -110,7 +116,7 @@ export function buildCounts(articles: Iterable<ArticleMeta>): Counts {
     y.count += count;
     y.months.push({ month, count });
   }
-  return { total, trash, byCategory, byTag, years: [...yearMap.values()] };
+  return { total, noted, trash, byCategory, byTag, years: [...yearMap.values()] };
 }
 
 // ---------------------------------------------------------------------------

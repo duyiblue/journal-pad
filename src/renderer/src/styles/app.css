@@ -44,6 +44,10 @@
   --chat-them: #ffffff;
   --chat-me: #95ec69;
 
+  /* 批注：朱砂的颜色。字比线深一点，长一点的也读得舒服。 */
+  --note: #c2452d;
+  --note-text: #8c3524;
+
   --shadow-pop: 0 8px 28px rgba(30, 25, 10, 0.18), 0 1px 3px rgba(30, 25, 10, 0.12);
   --shadow-page: 0 1px 2px rgba(30, 25, 10, 0.08), 0 4px 18px rgba(30, 25, 10, 0.07);
   --radius: 6px;
@@ -87,6 +91,9 @@
     --chat-bg: #1e1e20;
     --chat-them: #3a3a3e;
     --chat-me: #2f6a42;
+
+    --note: #d9705a;
+    --note-text: #e9ab9b;
 
     --shadow-pop: 0 8px 28px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
     --shadow-page: 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 18px rgba(0, 0, 0, 0.25);
@@ -1562,6 +1569,23 @@ body.resizing * {
   font-weight: 500;
   line-height: 16px;
 }
+/* 有几条批注；搜索结果里，摘要是从批注里来的。 */
+.row-notes {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  font-size: 11px;
+  color: var(--note);
+}
+.row-from-note {
+  margin-right: 5px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--note) 12%, transparent);
+  color: var(--note);
+  font-size: 11px;
+}
 .row-words {
   flex: none;
   font-size: 11px;
@@ -1653,7 +1677,7 @@ body.resizing * {
 
 /*
  * 工具栏。窗口是默认大小、三栏是默认宽度时，所有按钮正好排成一行（留白和分隔线两边的空当就是照这个算的；
- * tests/e2e/citation.e2e.ts 看着）；编辑区再窄就折成两三行。
+ * tests/e2e/citation.e2e.ts 看着）；编辑区最窄时折成两行。
  */
 .toolbar {
   flex: none;
@@ -1669,15 +1693,15 @@ body.resizing * {
 .tb-sep {
   width: 1px;
   height: 18px;
-  margin: 0 2px;
+  margin: 0 1px;
   background: var(--border);
 }
 .tb-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  /* 比高窄一点：默认大小的窗口里，整排按钮（连同图片、表格、聊天记录、引用）要排得下一行 */
-  width: 25px;
+  /* 比高窄一点：默认大小的窗口里，整排按钮（连同图片、表格、聊天记录、引用、批注）要排得下一行 */
+  width: 24px;
   height: 28px;
   border: none;
   border-radius: 5px;
@@ -1704,7 +1728,7 @@ body.resizing * {
   justify-content: space-between;
   gap: 4px;
   height: 28px;
-  padding: 0 6px 0 9px;
+  padding: 0 5px 0 8px;
   border: 1px solid var(--border-strong);
   border-radius: 5px;
   background: var(--bg-input);
@@ -1713,7 +1737,7 @@ body.resizing * {
   opacity: 0.4;
 }
 .tb-font .tb-select {
-  width: 128px;
+  width: 122px;
 }
 .tb-size .tb-select {
   width: 64px;
@@ -2096,6 +2120,11 @@ body.resizing * {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
   background: var(--accent-weak);
 }
+.meta-notes.on {
+  border-color: color-mix(in srgb, var(--note) 40%, var(--border));
+  background: color-mix(in srgb, var(--note) 7%, var(--bg-page));
+  color: var(--note);
+}
 .meta-tags {
   display: inline-flex;
   flex-wrap: wrap;
@@ -2439,6 +2468,130 @@ body.resizing * {
 .history-doc .jp-cite:hover {
   background: none;
 }
+/*
+ * 批注（见 editor/notes.ts、components/Notes.tsx）。
+ * 被批的那段话下面一道朱红细线；批注夹在它所在的那一段下面，左边一道朱红竖线，楷体字，和正文分得开。
+ * 正文的下划线是黑的、贴着字，这一道离字远一点，两样都有也分得清。
+ */
+.jp-noted {
+  text-decoration: underline 1.5px color-mix(in srgb, var(--note) 70%, transparent);
+  text-underline-offset: 0.24em;
+  text-decoration-skip-ink: none;
+}
+.jp-noted-hot {
+  background: color-mix(in srgb, var(--note) 13%, transparent);
+  border-radius: 2px;
+}
+/* 批的是图片：线画在图片下面。 */
+.jp-image.jp-noted::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 -5px;
+  height: 1.5px;
+  background: color-mix(in srgb, var(--note) 70%, transparent);
+}
+.jp-notes {
+  margin: 7px 0 11px;
+  padding-left: 14px;
+  border-left: 2px solid color-mix(in srgb, var(--note) 75%, transparent);
+  outline: none;
+  color: var(--note-text);
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  user-select: text;
+  cursor: default;
+}
+.jp-note + .jp-note {
+  margin-top: 9px;
+}
+.jp-note-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 8px;
+  min-height: 20px;
+  font: 11.5px/1.5 var(--ui-font);
+  color: var(--text-3);
+  user-select: none;
+}
+.jp-note-head > time {
+  color: var(--note);
+}
+.jp-note-label {
+  font: 11.5px/1.6 var(--ui-font);
+  color: var(--text-3);
+}
+.jp-note-text,
+.jp-note-input {
+  display: block;
+  width: 100%;
+  font-family: 'LXGW WenKai', 'Kaiti SC', KaiTi, serif;
+  font-size: var(--doc-size, 12pt);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  color: inherit;
+}
+.jp-note-input {
+  margin: 0;
+  padding: 0;
+  border: none;
+  outline: none;
+  background: none;
+  resize: none;
+  overflow: hidden;
+  field-sizing: content; /* 写多少字就多高 */
+  cursor: text;
+}
+.jp-note-input::placeholder {
+  color: color-mix(in srgb, var(--note) 55%, transparent);
+}
+/*
+ * 按钮平时不显示，免得到处都是；鼠标移过来、或者用键盘走到时才出来。占的地方一直留着，字不会跟着跳。
+ * 它们是界面控件，和标题下面那一行一样，不跟着纸面放大缩小。
+ */
+.jp-note-tools {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  margin-left: auto;
+  zoom: calc(1 / var(--zoom, 1));
+  opacity: 0;
+}
+.jp-note:hover .jp-note-tools,
+.jp-note:focus-within .jp-note-tools,
+.jp-note-tools.on {
+  opacity: 1;
+}
+.jp-note-tools > button {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 5px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.jp-note-tools > button:hover {
+  background: color-mix(in srgb, var(--note) 12%, transparent);
+  color: var(--note);
+}
+.jp-note-tools > button:focus-visible {
+  outline: 2px solid var(--accent);
+}
+/* 在正文里拖着选字、选到批注上：批注不会被一起复制，也就不显示成选中的样子。 */
+.jp-doc:focus .jp-notes ::selection {
+  background: transparent;
+}
+/* 文末：批整篇的，和批的那段话已经不在正文里的。 */
+.notes-end {
+  margin-top: 26px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
 /* 顺着引用跳到原文之后，被引的那段话标着的样子。 */
 .jp-cited {
   background: color-mix(in srgb, var(--accent) 20%, transparent);

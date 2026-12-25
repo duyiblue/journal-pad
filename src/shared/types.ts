@@ -23,6 +23,35 @@ export interface DocJson {
 }
 
 // ---------------------------------------------------------------------------
+// 批注（规则见 renderer/src/editor/notes.ts）
+// ---------------------------------------------------------------------------
+
+/** 一条批注批的那段话。位置都按正文的纯文字数（见 text.ts 的 docToText）。 */
+export interface NotePassage {
+  /** 那段话。 */
+  quote: string;
+  /** 它前后紧挨着的几个字：正文改过之后，靠它们认出原来那一处。 */
+  before: string;
+  after: string;
+  /** 从第几个字符开始；null：正文里已经没有这段话了，上面几项是它最后的样子。 */
+  at: number | null;
+}
+
+/** 一条批注：回看一篇文章时写下的感想。它不是正文的一部分，写它、改它、删它都不算修改文章。 */
+export interface Note {
+  id: string;
+  text: string;
+  /** 什么时候写的、最近一次什么时候改的（epoch 毫秒）。 */
+  createdAt: number;
+  editedAt: number;
+  /** 批的是哪段话；null 是整篇文章。 */
+  passage: NotePassage | null;
+}
+
+/** 一条批注最多写这么多字符。 */
+export const NOTE_MAX_CHARS = 20_000;
+
+// ---------------------------------------------------------------------------
 // 类别、标签、文章
 // ---------------------------------------------------------------------------
 
@@ -58,6 +87,9 @@ export interface ArticleMeta {
   words: number;
   chars: number;
   excerpt: string;
+  /** 有几条批注，一共多少字。不算在 words、chars 里：那是正文有多长。 */
+  noteCount: number;
+  noteWords: number;
   /** 已保存的修改次数（“历次修改时间”的条数）。 */
   modifiedCount: number;
   /** 可恢复的历史版本数。 */
@@ -71,6 +103,14 @@ export interface ArticleMeta {
 export interface ArticleFull {
   meta: ArticleMeta;
   doc: DocJson;
+  notes: Note[];
+}
+
+/** 界面交给主进程的一篇文章的改动：变了哪样就带哪样。notes 是整份批注（里面记着各自批的那段话现在在哪儿，所以和正文一起交）。 */
+export interface ArticleInput {
+  title?: string;
+  doc?: DocJson;
+  notes?: Note[];
 }
 
 export interface VersionInfo {
@@ -183,9 +223,10 @@ export interface SearchHit {
   id: string;
   /** 标题里的匹配位置。 */
   titleRanges: Range[];
-  /** 正文里的匹配数（上限见 SearchResponse.countCap）。 */
+  /** 正文里的匹配数、批注里的匹配数（上限见 SearchResponse.countCap）。 */
   count: number;
-  /** 正文第一处匹配的上下文。 */
+  noteCount: number;
+  /** 第一处匹配的上下文：正文里的；正文里没有，就是批注里的。 */
   snippet: Snippet | null;
 }
 
@@ -253,6 +294,8 @@ export interface Prefs {
   /** 新插入的引用用什么样子（上一次选的那种）。已经在文章里的引用各自记着自己的样子，不看这里。 */
   citeShow: CiteShow;
   citeParen: boolean;
+  /** 画不画出批注；不画就是只看原文。 */
+  showNotes: boolean;
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -267,6 +310,7 @@ export const DEFAULT_PREFS: Prefs = {
   // 作者只有自己一个人，所以默认像“（作者，年份）”那样只写日期、放在括号里：（2026年12月5日）
   citeShow: 'date',
   citeParen: true,
+  showNotes: true,
 };
 
 export interface BootState {

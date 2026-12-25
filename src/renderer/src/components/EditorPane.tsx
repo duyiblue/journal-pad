@@ -10,6 +10,7 @@ import { imeKey } from '../ime';
 import { useStore } from '../store';
 import { FindBar } from './FindBar';
 import { MetaBar } from './MetaBar';
+import { NotesAtEnd, NotesInText } from './Notes';
 import { StatusBar } from './StatusBar';
 import { Toolbar } from './Toolbar';
 
@@ -159,6 +160,8 @@ export function EditorPane(): React.JSX.Element {
               <div className="page-rule" />
               {/* data-painter：格式刷拿在手里时，正文上的鼠标指针换成刷子（样式表里） */}
               <div className="page-body" ref={hostRef} data-painter={snap.painter ?? undefined} />
+              <NotesInText meta={meta} />
+              <NotesAtEnd meta={meta} />
               <div
                 className="page-fill"
                 onMouseDown={(e) => {

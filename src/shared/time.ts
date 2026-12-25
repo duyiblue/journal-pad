@@ -82,6 +82,24 @@ export function weekdayOf(year: number, month: number, day: number): number {
   return d.getUTCDay();
 }
 
+/** 从一天到另一天隔了多久：满一个月的写成几年几个月，不满的写成几天。 */
+export interface Elapsed {
+  years: number;
+  months: number;
+  days: number;
+}
+
+/** from 那天到 to 那天（都是墙上时间戳）隔了多久；同一天是 0 天。to 在 from 之前就是 null。 */
+export function elapsed(from: string, to: string): Elapsed | null {
+  const a = parseStamp(from);
+  const b = parseStamp(to);
+  if (!a || !b || stampDay(to) < stampDay(from)) return null;
+  const months = (b.year - a.year) * 12 + b.month - a.month - (b.day < a.day ? 1 : 0);
+  if (months > 0) return { years: Math.floor(months / 12), months: months % 12, days: 0 };
+  const dayNumber = (p: StampParts): number => new Date(0).setUTCFullYear(p.year, p.month - 1, p.day) / 86_400_000;
+  return { years: 0, months: 0, days: dayNumber(b) - dayNumber(a) };
+}
+
 /** 墙上时间戳对应的星期，用当前界面语言的写法（“周二”/“Tue”）。 */
 export function stampWeekday(stamp: string): string {
   const p = parseStamp(stamp);

@@ -53,6 +53,8 @@ End-to-end tests run the build in `out/`: after changing `src/`, run `npm run bu
 - **Citing never changes the cited entry, and what a citation displays is never stored**: a citation node (`editor/citation.ts`) holds who is cited and how to show it;
   the words on screen are looked up from the cited entry’s current title and date. Following one is a switch of entries through `actions.selectArticle`
   and is not an edit: neither entry may become “unsaved” because of it.
+- **Writing a note never counts as modifying the entry, and editing the text never loses a note.** Notes are not in the document: `Vault` keeps them next to the text (no new modification time, no version, no words),
+  and `editor/notes.ts` lets each one follow its passage. A passage that can’t be found any more moves its notes to the end of the entry; it never drops them, and never guesses.
 - **Only the user pressing Save writes the `.jp` file**. Unsaved changes go only into the recovery journal (application data folder, encrypted). Closing without saving = the file stays as it was when last saved.
 - **Files are always replaced atomically** (`writeFileAtomic`; for the `.jp` file `replaceFile` with `writeVersion`), calling `prepareSave()` first and `commit()` only after the write succeeds.
   The old file must stay intact until the rename: never write into it.
@@ -78,6 +80,7 @@ End-to-end tests run the build in `out/`: after changing `src/`, run `npm run bu
 - Changes to the storage/model layer must have unit tests; user-visible flows must have end-to-end tests.
 - Changes in the interface logic that depend on ordering (switching entries, syncing, saving, deleting) must have tests in `tests/renderer/`: there you can hold back a particular reply from the main process and release it later (`tests/renderer/harness.ts`), or hold back or fail the “write the file” step (`tests/renderer/save-race.test.ts`). Afterwards, run extra randomized interleavings: `FUZZ_SEEDS=200 npm run test:renderer -- fuzz`; replay a failing seed with `FUZZ_ONLY=<seed>`.
 - After changing `Vault` (especially the “changed” markers, blank drafts, save / discard / recovery journal), run extra model tests: `VAULT_SEEDS=4000 VAULT_STEPS=200 npx vitest run tests/unit/vault-model.test.ts`; replay a failing seed with `VAULT_ONLY=<seed>`.
+- After changing how notes follow the text (`editor/notes.ts`, `editor/passage.ts`), run the random edit-and-undo test with other seeds: `NOTES_SEED=7 npx vitest run --config vitest.renderer.config.mts notes -t 随便怎么改`.
 - `launch()` in the end-to-end tests assumes by default that this “computer” has already chosen Chinese (it writes a `config.json` beforehand), and the existing tests are written against the Chinese interface;
   to test the language picker on a first launch use `launch({ language: null })`, and to start straight in the English interface use `launch({ language: 'en' })`.
 - In test mode (`JOURNAL_PAD_TEST=1`) native dialogs don’t appear; instead they take their answers from a queue in `globalThis.__journalPadTest`, and an empty queue means “Cancel” (after `holdMessages(true)` it waits until an answer arrives instead, to simulate “the dialog is still open”). See `tests/e2e/helpers.ts`.

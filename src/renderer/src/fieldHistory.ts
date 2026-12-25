@@ -31,6 +31,12 @@ export function isTextField(el: unknown): el is Field {
   return typeof HTMLInputElement !== 'undefined' && el instanceof HTMLInputElement && TEXT_TYPES.has(el.type);
 }
 
+/** 输入焦点是不是在普通的输入框里（标题、搜索框、批注、类别下拉……），而不在正文里。 */
+export function inNativeField(): boolean {
+  const el = document.activeElement;
+  return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement;
+}
+
 /** 取这个输入框的历史；如果它的内容被程序改过（换了一篇文章、清空了搜索……），从现在的内容重新记起。 */
 function ensure(el: Field): Hist {
   let h = hists.get(el);

@@ -63,12 +63,12 @@ test('选中一段话“复制为引用”，到另一篇“粘贴引用”；�
   await createFile(r);
   const { page } = r;
 
-  // 窗口是默认大小时，工具栏（连同最右边的引号按钮）排成一行，没有被挤到第二行去
+  // 窗口是默认大小时，工具栏（连同最右边的批注按钮）排成一行，没有被挤到第二行去
   const bar = await page.evaluate(() => {
     const toolbar = document.querySelector('[data-testid="toolbar"]')!.getBoundingClientRect();
-    const quote = document.querySelector('[data-testid="tb-cite"]')!.getBoundingClientRect();
+    const last = document.querySelector('[data-testid="tb-annotate"]')!.getBoundingClientRect();
     const undo = document.querySelector('[data-testid="tb-undo"]')!.getBoundingClientRect();
-    return { height: toolbar.height, sameRow: Math.abs(quote.top - undo.top) < 1, room: toolbar.right - quote.right };
+    return { height: toolbar.height, sameRow: Math.abs(last.top - undo.top) < 1, room: toolbar.right - last.right };
   });
   expect(bar.sameRow).toBe(true);
   expect(bar.height).toBeLessThan(48);

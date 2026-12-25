@@ -102,6 +102,7 @@ export const zh = {
     insertImage: '图片…',
     insertTable: '表格',
     insertChat: '聊天记录',
+    annotate: '批注',
     article: '文章',
     newArticle: '新建文章',
     citeBack: '返回引用处',
@@ -123,6 +124,7 @@ export const zh = {
     zoomIn: '放大',
     zoomOut: '缩小',
     actualSize: '实际大小',
+    toggleNotes: '显示 / 隐藏批注',
     fullScreen: '切换全屏',
     devTools: '开发者工具',
     reload: '重新加载界面',
@@ -269,6 +271,7 @@ export const zh = {
     tagNotFound: '标签不存在',
     tooManyTags: '单篇文章的标签太多了',
     inherentInvalid: '固有时间不合法',
+    notesInvalid: '批注内容不合法',
     categoryNotEmpty: '这个类别下还有文章，需要先指定把它们移动到哪个类别',
     orderInvalid: '排序参数不合法',
     recoveryWrongFile: '恢复数据不属于这个文件',
@@ -318,6 +321,7 @@ export const zh = {
       duplicateAsset: '图片重复',
       assetRange: '图片的位置',
       articleAssets: '文章用到的图片',
+      articleNotes: '文章的批注',
     },
     kdfParamsInvalid: '文件头中的密钥参数不合法，文件可能已损坏',
     saltLength: '盐的长度不正确',
@@ -407,11 +411,11 @@ export const zh = {
     trashed: '已移到回收站。',
     restored: '已还原。',
     purgeQuestion: (title: string) => `永久删除“${title}”？`,
-    purgeDetail: '这篇文章和它的全部历史版本都会被删除。保存文件之后就无法恢复了。',
+    purgeDetail: '这篇文章、它的批注和全部历史版本都会被删除。保存文件之后就无法恢复了。',
     purge: '永久删除',
     purgeRefused: '没有删除：这篇文章已经不在回收站里了。',
     emptyTrashQuestion: (n: number) => `清空回收站（共 ${n} 篇）？`,
-    emptyTrashDetail: '这些文章和它们的全部历史版本都会被删除。保存文件之后就无法恢复了。',
+    emptyTrashDetail: '这些文章、它们的批注和全部历史版本都会被删除。保存文件之后就无法恢复了。',
     emptyTrash: '清空回收站',
     deleteCategoryQuestion: (name: string) => `删除类别“${name}”？`,
     deleteCategoryDetail: '这个类别下没有文章。',
@@ -442,6 +446,7 @@ export const zh = {
 
   sidebar: {
     all: '全部文章',
+    noted: '有批注的',
     categories: '类别',
     newCategory: '新建类别',
     noCategories: '还没有类别',
@@ -465,13 +470,13 @@ export const zh = {
     blank: '（空白）',
     unsyncedDot: '这篇文章的修改没能存进后台，目前只在这个窗口里',
     dirtyDot: '有未保存的修改',
-    /** 正文里命中了几处；capped：数到上限就不数了，显示成“999+ 处”。 */
+    /** 正文和批注里一共命中了几处；capped：数到上限就不数了，显示成“999+ 处”。 */
     hits: (n: number, capped: boolean) => `${n}${capped ? '+' : ''} 处`,
     sort: { inherent: '按固有时间', created: '按创建时间', edited: '按修改时间', title: '按标题', words: '按字数' },
     searchPlaceholder: '搜索所有文章（精确匹配）',
     /** 搜索框窄到放不下上面那一句时用的（中栏最窄时也放得下）。 */
     searchPlaceholderShort: '搜索所有文章',
-    searchTitle: '在所有文章的标题和正文里做精确匹配',
+    searchTitle: '在所有文章的标题、正文和批注里做精确匹配',
     clearSearch: '清除搜索',
     matchCase: '区分大小写',
     wholeWord: '全字匹配（只对英文单词有意义）',
@@ -485,7 +490,12 @@ export const zh = {
     categoryChip: (name: string) => `类别：${name}`,
     removeFilter: '取消',
     searching: '正在搜索…',
-    found: (n: number, matches: number) => `找到 ${n} 篇${matches ? `，正文共 ${matches} 处` : ''}`,
+    found: (n: number, inText: number, inNotes: number) =>
+      `找到 ${n} 篇${inText ? `，正文共 ${inText} 处` : ''}${inNotes ? `，批注共 ${inNotes} 处` : ''}`,
+    /** 搜索结果里，一段摘要是从批注里来的。 */
+    fromNote: '批注',
+    /** 一行右边那个小记号的说明。 */
+    notes: (n: number) => `有 ${n} 条批注`,
     clearAll: '全部清除',
     noMatches: '没有找到匹配的文章。',
     trashEmpty: '回收站是空的。',
@@ -523,6 +533,7 @@ export const zh = {
     image: '插入图片',
     table: '表格',
     chat: '聊天记录',
+    annotate: '批注：选中一段话就批这段话，没有选中就批整篇',
   },
 
   fonts: {
@@ -656,6 +667,33 @@ export const zh = {
     dismissTrail: '不用返回了',
   },
 
+  /** 批注：回看一篇文章时写下的感想（见 editor/notes.ts）。 */
+  note: {
+    /** 右键菜单里的那一项：选中了一段话，或者没有选中。 */
+    annotate: { passage: '批注这段话…', entry: '批注整篇文章…' },
+    /** 标题下面那一行里：有几条批注。点它切换显示和不显示。 */
+    count: (n: number) => `批注 ${n}`,
+    hide: '收起批注，只看原文',
+    show: '显示批注',
+    placeholder: '写下现在的想法…',
+    done: '写完了',
+    again: '再批一条',
+    edit: '修改这条批注',
+    remove: '删除这条批注',
+    /** 写批注的那天，离这篇文章写的那天（固有时间）隔了多久。 */
+    later: (years: number, months: number, days: number) =>
+      years ? `${years} 年${months ? ` ${months} 个月` : ''}后` : months ? `${months} 个月后` : days ? `${days} 天后` : '当天',
+    /** 后来（不是写下的当天）又改过。 */
+    edited: (time: string) => `${time} 改过`,
+    /** 批整篇的那一组，上面写的小标题。 */
+    onEntry: '整篇',
+    /** 批的那段话在正文里已经没有了。 */
+    gone: (quote: string) => `原文里已经没有这段话了：“${quote}”`,
+    goneObject: '原来批的那张图片，正文里已经没有了',
+    deleteQuestion: '删除这条批注？',
+    deleteDetail: (text: string) => `“${text}”\n\n批注没有历史版本，删掉以后不能撤销。`,
+  },
+
   /** 物体：图片、表格（见 editor/figure.ts）。聊天记录的在下面。 */
   figure: {
     addCaption: '添加题注',
@@ -717,7 +755,7 @@ export const zh = {
     dirty: (key: string) => `有未保存的修改 · ${key} 保存`,
     saved: '已保存',
     savedAt: (time: string) => `已保存于 ${time}`,
-    wordsTitle: '中文按字、英文按词统计。点击查看明细',
+    wordsTitle: '中文按字、英文按词统计，批注不算在内。点击查看明细',
     words: (total: number, selected: number) =>
       `${selected > 0 ? `已选 ${selected.toLocaleString()} / ` : ''}${words(total)}`,
     charsTitle: '不计空白的字符数',
@@ -859,6 +897,8 @@ export const zh = {
     paragraphs: '段落',
     sentences: '句子',
     entryHint: '每个汉字、每个中文标点算 1 字，每个英文单词、每个数字也算 1 字。标题不算在内。',
+    /** 批注单独数。 */
+    notes: (count: number, n: number) => `另有批注 ${count.toLocaleString()} 条，共 ${words(n)}，不算在上面的字数里。`,
 
     // ---- 整个文件 ----
     scope: { all: '全部文章', list: '当前列表' },
@@ -872,7 +912,7 @@ export const zh = {
     basis: { date: '按固有时间', writing: '按实际动笔' },
     basisTitle: {
       date: '每天的文章一共有多少字',
-      writing: '每天实际写了多少字：一篇文章当天写的减去删的',
+      writing: '每天实际写了多少字：一篇文章当天写的减去删的，加上当天写的批注',
     },
     /** 某一天（某个月、某一年）的数，接在日期后面。 */
     dateSummary: (entries: number, n: number) => `${entries} 篇，${words(n)}`,
@@ -883,7 +923,7 @@ export const zh = {
     less: '少',
     more: '多',
     dateHint: '把鼠标移到某一天上，看那天写了多少。',
-    writingHint: '从历史版本推算：一篇文章当天结束时比之前多出来的字，算那天写的。粘贴进来的也算。',
+    writingHint: '从历史版本推算：一篇文章当天结束时比之前多出来的字，算那天写的。粘贴进来的、写的批注也算。',
     categories: '各类别',
     tags: '各标签',
     noTags: '这些文章都没有标签。',
@@ -950,7 +990,7 @@ export const zh = {
       {
         heading: '查找',
         items: [
-          `左上方的搜索框在**所有文章**的标题和正文里做精确匹配（[[${mod}⇧F]]）。`,
+          `左上方的搜索框在**所有文章**的标题、正文和批注里做精确匹配（[[${mod}⇧F]]）。`,
           `[[${mod}F]] 在**当前文章**内查找、替换。`,
           '左侧栏可按类别、标签、固有时间筛选，条件可以叠加。',
         ],
@@ -958,7 +998,7 @@ export const zh = {
       {
         heading: '字数统计',
         items: [
-          '点状态栏上的字数，看这篇文章的明细：汉字、标点、英文单词、数字各有多少，有几段、几句。选中了一段文字时，选中的部分单独列出来。',
+          '点状态栏上的字数，看这篇文章的明细：汉字、标点、英文单词、数字各有多少，有几段、几句。选中了一段文字时，选中的部分单独列出来。批注另外数，不算在文章的字数里。',
           '“整个文件”那一页是所有文章的统计：每个月、每一天、各类别、各标签写了多少，哪几篇最长。一年里的每一天可以按固有时间看，也可以按实际动笔的日子看。',
           '文章列表底部是列出来的这些文章的总字数，跟着筛选和搜索变；点它，看的就是这些文章的统计。',
         ],
@@ -997,6 +1037,16 @@ export const zh = {
         ],
       },
       {
+        heading: '批注',
+        items: [
+          '回看以前的文章时，可以把现在的想法写在旁边。批注是你的感想，不是修改意见：原文一个字都不动；同一段话隔几年再读，可以再批一条，以前写的还在。',
+          `选中一段话、一个词或者一张图片，点工具栏上的批注按钮（${mac ? '[[⌥⌘M]]' : '[[Ctrl+Alt+M]]'}）；什么都不选，批的是整篇文章。写完点别处就行。每一条都标着写下的时间，以及离这篇文章写的那天隔了多久。`,
+          '批注写在那段话下面，批整篇的写在文末。鼠标移到一条批注上，右边有“再批一条”、修改和删除。点标题下面的“批注”，可以把批注都收起来，只看原文。',
+          '批注和正文互不相干：写批注不算修改文章，修改时间、历史版本、字数都不变，复制正文也不会带上它。它同样要保存才写进文件，也能搜到。',
+          '以后改了正文，批注跟着那段话走。那段话要是整个删掉了，批注挪到文末，写明当时批的是哪句。',
+        ],
+      },
+      {
         heading: '快捷键',
         keys: [
           ['撤销 / 重做', `[[${mod}Z]] / [[${mac ? '⇧⌘Z' : 'Ctrl+Y'}]]${mac ? ' （也支持 [[Ctrl+Z]] / [[Ctrl+Y]]）' : ''}`],
@@ -1005,6 +1055,7 @@ export const zh = {
           ['列表缩进 / 取消缩进', '[[Tab]] / [[⇧Tab]]'],
           ['复制格式 / 粘贴格式', mac ? '[[⌥⌘C]] / [[⌥⌘V]]' : '[[Ctrl+Alt+C]] / [[Ctrl+Alt+V]]'],
           ['复制为引用 / 粘贴引用 / 返回引用处', mac ? '[[⇧⌘K]] / [[⌘K]] / [[⌘[]]' : '[[Ctrl+Shift+K]] / [[Ctrl+K]] / [[Ctrl+[]]'],
+          ['批注', mac ? '[[⌥⌘M]]' : '[[Ctrl+Alt+M]]'],
           ['新建文章', `[[${mod}N]]`],
           ['保存 / 另存为', `[[${mod}S]] / [[${mod}⇧S]]`],
         ],

@@ -2,7 +2,7 @@
  * 明文 payload 的布局（正文块解密之后看到的东西）：
  *
  *    0.. 3  魔数 "JPDB"
- *    4.. 7  payload 版本（大端 u32，目前为 3）
+ *    4.. 7  payload 版本（大端 u32，目前为 4）
  *    8..11  索引长度 L（大端 u32）
  *   12..15  保留（0）
  *   16..    索引：L 字节的 UTF-8 JSON
@@ -12,6 +12,7 @@
  * 这样打开文件时只需解析索引，正文按需解压；保存时未改动的正文原样拷贝，不必重新序列化。
  *
  * 图片不在 payload 里，在文件的图片区（见 container.ts）；索引的 assets 记着每一张在哪儿、用哪把密钥解。
+ * 批注在索引里，跟着各自的文章：它们不是正文，也没有历史版本。
  */
 
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
@@ -19,11 +20,13 @@ import { JournalPadError } from '../../shared/errors';
 import { isAssetId, isImageType, type ImageType } from '../../shared/assets';
 import { t, type Messages } from '../../shared/i18n';
 import { isValidStamp } from '../../shared/time';
-import type { Category, FileSettings, Tag } from '../../shared/types';
+import { NOTE_MAX_CHARS, type Category, type FileSettings, type Note, type NotePassage, type Tag } from '../../shared/types';
 import { FILE_PAD_BLOCK, sealedImageSize } from './container';
 
 export const PAYLOAD_MAGIC = Buffer.from('JPDB', 'latin1');
-export const PAYLOAD_VERSION = 3;
+export const PAYLOAD_VERSION = 4;
+/** 能读的最早的版本。版本 4 多了批注（articles 里的 notes），没有别的变化：版本 3 的文件就是一条批注都没有的文件。 */
+const OLDEST_PAYLOAD_VERSION = 3;
 export const PAYLOAD_HEAD_SIZE = 16;
 
 /** 内容块编码：0 = 原样的 UTF-8 JSON；1 = raw deflate 压缩后的 UTF-8 JSON。 */
@@ -63,6 +66,8 @@ export interface ArticleEntry {
    * 正文里有的就写上，哪怕文件里没有那张图（找不到了）：以后把它重新放进来，才知道这里也用着它。
    */
   assets?: string[];
+  /** 批注，按写的先后；没有就省略。 */
+  notes?: Note[];
   versions: VersionEntry[];
 }
 
@@ -197,7 +202,7 @@ function readIndex(start: Buffer, blobAreaLen: number, imageBytes: number): Inde
   if (version > PAYLOAD_VERSION) {
     throw new JournalPadError('TOO_NEW', t().errors.tooNew);
   }
-  if (version !== PAYLOAD_VERSION) throw new JournalPadError('CORRUPT', t().errors.payloadVersionUnknown);
+  if (version < OLDEST_PAYLOAD_VERSION) throw new JournalPadError('CORRUPT', t().errors.payloadVersionUnknown);
   const indexLen = start.readUInt32BE(8);
   if (PAYLOAD_HEAD_SIZE + indexLen > start.length) throw new JournalPadError('CORRUPT', t().errors.indexIncomplete);
   let parsed: unknown;
@@ -262,6 +267,28 @@ export function checkImageRecord(v: unknown): ImageRecord | null {
   return isCount(v.jpeg) && v.jpeg > 0 ? { ...record, jpeg: v.jpeg } : null;
 }
 
+function checkPassage(v: unknown): NotePassage | null {
+  if (!isObj(v) || typeof v.quote !== 'string' || v.quote === '' || typeof v.before !== 'string' || typeof v.after !== 'string') return null;
+  if (v.at !== null && !isCount(v.at)) return null;
+  return { quote: v.quote, before: v.before, after: v.after, at: v.at };
+}
+
+/** 校验一份批注（索引、恢复日志、界面交来的都是同样的写法）；有一条不合法就返回 null。 */
+export function checkNotes(v: unknown): Note[] | null {
+  if (!Array.isArray(v)) return null;
+  const notes: Note[] = [];
+  const ids = new Set<string>();
+  for (const x of v as unknown[]) {
+    if (!isObj(x) || !isId(x.id) || ids.has(x.id) || !isTime(x.createdAt) || !isTime(x.editedAt)) return null;
+    if (typeof x.text !== 'string' || x.text.trim() === '' || x.text.length > NOTE_MAX_CHARS) return null;
+    const passage = x.passage === null ? null : checkPassage(x.passage);
+    if (x.passage !== null && !passage) return null;
+    ids.add(x.id);
+    notes.push({ id: x.id, text: x.text, createdAt: x.createdAt, editedAt: x.editedAt, passage });
+  }
+  return notes;
+}
+
 /** 图片表：每一张都合法、都在图片区里面，互不重复，也互不重叠。 */
 function checkAssets(list: readonly unknown[], imageBytes: number): AssetEntry[] {
   const assets = list.map((x): AssetEntry => {
@@ -294,7 +321,7 @@ function checkNamed(v: unknown, what: 'category' | 'tag'): Category {
 
 export function validateIndex(raw: unknown, blobAreaLen: number, imageBytes: number): IndexJson {
   if (!isObj(raw)) bad('root');
-  if (raw.v !== PAYLOAD_VERSION) bad('version');
+  if (!isCount(raw.v) || raw.v < OLDEST_PAYLOAD_VERSION || raw.v > PAYLOAD_VERSION) bad('version');
   if (!isId(raw.fileId)) bad('fileId');
   if (!isTime(raw.createdAt) || !isTime(raw.savedAt) || !isCount(raw.saveCount)) bad('fileTimes');
   if (typeof raw.rev !== 'string' || raw.rev.length === 0 || raw.rev.length > 64) bad('rev');
@@ -348,6 +375,7 @@ export function validateIndex(raw: unknown, blobAreaLen: number, imageBytes: num
     };
     const used = checkAssetList(a.assets, 'articleAssets');
     if (used) entry.assets = used;
+    if (a.notes !== undefined) entry.notes = checkNotes(a.notes) ?? bad('articleNotes');
     return entry;
   });
 

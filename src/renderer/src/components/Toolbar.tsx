@@ -15,6 +15,7 @@ import {
   MessagesSquare,
   Minus,
   Paintbrush,
+  PenLine,
   Plus,
   Quote,
   Redo2,
@@ -28,7 +29,7 @@ import {
 import { Fragment, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { CITE_SHOWS, type ChatOp, type ChatSide, type CiteStyle, type TableOp } from '../../../shared/types';
-import { citeName, copyCitation, inNativeField, insertImage, pasteCitation, setCiteStyle } from '../actions';
+import { annotate, citeName, copyCitation, insertImage, pasteCitation, setCiteStyle } from '../actions';
 import { NEW_CHAT, otherSide } from '../editor/chat';
 import { brief, citeLabel } from '../editor/citation';
 import { controller, type Align, type EditorSnapshot } from '../editor/controller';
@@ -45,6 +46,7 @@ import {
   parseSizeInput,
   sizeLabel,
 } from '../editor/fonts';
+import { inNativeField } from '../fieldHistory';
 import { useT } from '../i18n';
 import { citeTarget, openDialog, useStore } from '../store';
 import { Popover } from './Popover';
@@ -699,6 +701,9 @@ export function Toolbar(): React.JSX.Element {
       <TableMenu snap={snap} />
       <ChatMenu snap={snap} />
       <CiteMenu snap={snap} mac={mac} />
+      <TbButton title={tip(t.toolbar.annotate, mac ? '⌥⌘M' : 'Ctrl+Alt+M')} disabled={off} onClick={annotate} testId="tb-annotate">
+        <PenLine size={16} />
+      </TbButton>
     </div>
   );
 }

@@ -10,6 +10,9 @@
  *
  * 历史记录（历次修改时间、可恢复的旧版本）只属于 saved 一侧，只在保存时增长。
  *
+ * 批注跟着文章走，和正文分开记：写批注、改批注是没保存的改动（要存进文件、进恢复日志），但不算修改这篇文章——
+ * 修改时间、修改次数、历史版本、字数都不变，恢复历史版本也不动批注。
+ *
  * 图片按内容认，每一张只存一份。正文里的图片节点只记着它的 id；这里记着有哪些图片、各用哪把密钥（ImageRecord），
  * 它们的字节不在内存里，放在哪儿由 ImageStore 管。保存时只留还用得着的图片（各篇文章和它们的历史版本里用到的）。
  */
@@ -22,17 +25,20 @@ import { countText, docToText, EMPTY_DOC, hasContent, makeExcerpt } from '../sha
 import { isValidStamp, stampDay, toLocalStamp } from '../shared/time';
 import type {
   ArticleHistory,
+  ArticleInput,
   ArticleMeta,
   ArticlePatch,
   Category,
   DayWords,
   DocJson,
   FileSettings,
+  Note,
   RecoveryInfo,
   Tag,
 } from '../shared/types';
 import {
   checkImageRecord,
+  checkNotes,
   encodePayload,
   packJson,
   PAYLOAD_VERSION,
@@ -170,6 +176,7 @@ export interface ArticleState {
   readonly chars: number;
   readonly excerpt: string;
   readonly content: Content;
+  readonly notes: readonly Note[];
 }
 
 interface VersionState {
@@ -204,6 +211,7 @@ interface Snapshot {
 const NO_TIMES: readonly number[] = Object.freeze([]);
 const NO_VERSIONS: readonly VersionState[] = Object.freeze([]);
 const NO_ASSETS: readonly string[] = Object.freeze([]);
+const NO_NOTES: readonly Note[] = Object.freeze([]);
 const NO_IMAGES: ReadonlySet<string> = new Set();
 
 /** 恢复日志里的正文（JSON 字符串）用到的图片。 */
@@ -233,6 +241,8 @@ export interface JournalArticle {
   excerpt: string;
   /** 文档 JSON 字符串；省略表示正文与上次保存时相同。 */
   doc?: string;
+  /** 全部批注；没有就省略。 */
+  notes?: Note[];
 }
 
 export interface JournalData {
@@ -359,15 +369,38 @@ function sameSettings(a: FileSettings, b: FileSettings): boolean {
   return a === b || JSON.stringify(a) === JSON.stringify(b);
 }
 
+/** 批注都过了 checkNotes 这一关，字段齐全、先后一样，所以写成 JSON 比就行。 */
+function sameNotes(a: readonly Note[], b: readonly Note[]): boolean {
+  return a === b || (a.length === b.length && JSON.stringify(a) === JSON.stringify(b));
+}
+
+/** 标题和正文都一样。只有它们变了才算修改过文章，别的（类别、标签、日期、批注）都不算。 */
+function sameText(a: ArticleState, b: ArticleState): boolean {
+  return a.title === b.title && a.content.equals(b.content);
+}
+
 function sameArticle(a: ArticleState, b: ArticleState): boolean {
   return (
-    a.title === b.title &&
     a.categoryId === b.categoryId &&
     a.inherent === b.inherent &&
     a.deletedAt === b.deletedAt &&
     sameTagSet(a.tagIds, b.tagIds) &&
-    a.content.equals(b.content)
+    sameNotes(a.notes, b.notes) &&
+    sameText(a, b)
   );
+}
+
+const noteWordsCache = new WeakMap<readonly Note[], number>();
+
+/** 一篇文章的批注一共多少字。 */
+function noteWords(notes: readonly Note[]): number {
+  if (notes.length === 0) return 0;
+  let words = noteWordsCache.get(notes);
+  if (words === undefined) {
+    words = notes.reduce((n, note) => n + countText(note.text).words, 0);
+    noteWordsCache.set(notes, words);
+  }
+  return words;
 }
 
 /**
@@ -505,6 +538,7 @@ export class Vault {
         chars: a.chars,
         excerpt: a.excerpt,
         content: contentAt(a.blob, a.assets),
+        notes: a.notes ?? NO_NOTES,
       });
       hist.set(a.id, {
         modified: a.modified,
@@ -540,7 +574,7 @@ export class Vault {
   }
 
   private isBlank(a: ArticleState): boolean {
-    return a.title === '' && a.chars === 0 && a.deletedAt === null && this.drafts.has(a.id);
+    return a.title === '' && a.chars === 0 && a.notes.length === 0 && a.deletedAt === null && this.drafts.has(a.id);
   }
 
   /** 这篇文章是不是“空白草稿”（新建之后从来没有过内容、也没改过任何属性）。 */
@@ -607,6 +641,8 @@ export class Vault {
       words: a.words,
       chars: a.chars,
       excerpt: a.excerpt,
+      noteCount: a.notes.length,
+      noteWords: noteWords(a.notes),
       modifiedCount: h?.modified.length ?? 0,
       versionCount: h?.versions.length ?? 0,
       dirty: saved !== a && !this.isBlank(a),
@@ -626,6 +662,10 @@ export class Vault {
 
   getDoc(id: string): DocJson {
     return this.getState(id).content.parseStrict();
+  }
+
+  getNotes(id: string): Note[] {
+    return [...this.getState(id).notes];
   }
 
   getHistory(id: string): ArticleHistory {
@@ -652,6 +692,7 @@ export class Vault {
    * 不另外记账，从历史版本推算：一篇文章先后的样子是各个旧版本、上次保存的那一版、眼前还没保存的这一版，
    * 每一个比前一个多（少）的字数，算在它最后一次改动的那天。一篇文章同一天里的几次合起来，算净增或净减。
    * 旧版本会自动精简，但每天最后一个总是留着的（见 retention.ts），所以按天算出来的不受影响。
+   * 批注也是那天写下的字：每一条算在写它的那天（后来改过也不挪）。
    */
   writingLog(ids: readonly string[]): DayWords[] {
     const days = new Map<string, DayWords>();
@@ -671,10 +712,17 @@ export class Vault {
         net.set(day, (net.get(day) ?? 0) + words - before);
         before = words;
       }
-      for (const [day, n] of net) {
+      /** 这篇文章每天写了多少字的批注。 */
+      const noted = new Map<string, number>();
+      for (const note of cur.notes) {
+        const day = stampDay(toLocalStamp(note.createdAt));
+        noted.set(day, (noted.get(day) ?? 0) + countText(note.text).words);
+      }
+      for (const day of new Set([...net.keys(), ...noted.keys()])) {
         const total = days.get(day) ?? { day, added: 0, removed: 0, entries: 0 };
-        if (n > 0) total.added += n;
-        else total.removed -= n;
+        const n = net.get(day) ?? 0;
+        total.added += Math.max(n, 0) + (noted.get(day) ?? 0);
+        total.removed += Math.max(-n, 0);
         total.entries++;
         days.set(day, total);
       }
@@ -746,8 +794,12 @@ export class Vault {
   private put(next: ArticleState): ArticleState {
     if (next.content.assets.length) this.seenImages.set(next.id, new Set([...(this.seenImages.get(next.id) ?? []), ...next.content.assets]));
     const saved = this.s.articles.get(next.id);
-    // 改回了和磁盘上一模一样的内容：直接换回已保存的那个对象，这篇文章就不再算“有改动”。
-    const rec = saved && this.matchesFile(next, saved) ? saved : next;
+    let rec = next;
+    if (saved && this.matchesFile(next, saved)) {
+      rec = saved; // 改回了和磁盘上一模一样的内容：直接换回已保存的那个对象，这篇文章就不再算“有改动”。
+    } else if (saved && sameText(next, saved)) {
+      rec = { ...next, editedAt: saved.editedAt }; // 标题和正文改回去了，改过的是别的（比如写了批注）：不算修改过
+    }
     this.w.articles.set(rec.id, rec);
     if (rec === saved) this.dirtyIds.delete(rec.id);
     else this.dirtyIds.add(rec.id);
@@ -800,6 +852,7 @@ export class Vault {
       chars: stats.chars,
       excerpt: makeExcerpt(text),
       content,
+      notes: NO_NOTES,
     });
     // 只有一上来就是空白的才算“空白草稿”；带着内容或标题建出来的，以后清空了也是一篇普通文章。
     if (rec.title === '' && !ink) this.drafts.add(id);
@@ -807,8 +860,8 @@ export class Vault {
     return this.toMeta(rec);
   }
 
-  /** 更新标题和/或正文。内容确实变了才会刷新修改时间。 */
-  updateArticle(id: string, input: { title?: string; doc?: DocJson }, now: number): ArticleMeta {
+  /** 更新标题、正文、批注。标题或正文确实变了才会刷新修改时间：写批注不算修改文章。 */
+  updateArticle(id: string, input: ArticleInput, now: number): ArticleMeta {
     const cur = this.getState(id);
     let next: ArticleState = cur;
     if (input.title !== undefined) {
@@ -827,11 +880,17 @@ export class Vault {
         next = { ...next, content, words: stats.words, chars: stats.chars, excerpt: makeExcerpt(text) };
       }
     }
+    if (next !== cur) next = { ...next, editedAt: now };
+    if (input.notes !== undefined) {
+      const notes = checkNotes(input.notes);
+      if (!notes) throw new JournalPadError('INVALID', t().errors.notesInvalid);
+      if (!sameNotes(notes, cur.notes)) next = { ...next, notes };
+    }
     if (next === cur) return this.toMeta(cur);
-    // 有过内容（或标题）的新文章从此是一篇普通文章。之后即使又被清空，也不再当作可以悄悄清掉的草稿：
+    // 有过内容（或标题、批注）的新文章从此是一篇普通文章。之后即使又被清空，也不再当作可以悄悄清掉的草稿：
     // 界面那边它的撤销历史里还留着那些内容，用户可能回来找。
-    if (this.drafts.has(id) && (next.title !== '' || hasContent(next.content.parse()))) this.drafts.delete(id);
-    const rec = this.put({ ...next, editedAt: now });
+    if (this.drafts.has(id) && (next.title !== '' || next.notes.length > 0 || hasContent(next.content.parse()))) this.drafts.delete(id);
+    const rec = this.put(next);
     this.mutationCount++;
     return this.toMeta(rec);
   }
@@ -1054,7 +1113,7 @@ export class Vault {
       let versions = old?.versions ?? NO_VERSIONS;
       if (!saved) {
         modified = [cur.editedAt];
-      } else if (cur !== saved && (cur.title !== saved.title || !cur.content.equals(saved.content))) {
+      } else if (cur !== saved && !sameText(cur, saved)) {
         const lastT = versions.length > 0 ? versions[versions.length - 1]!.t : Number.NEGATIVE_INFINITY;
         versions = [
           ...versions,
@@ -1098,12 +1157,7 @@ export class Vault {
         this.savedImages = new Set(content.images.map((image) => image.id));
         // 保存期间（写盘是异步的）用户可能又改了东西：重新对比一遍。
         this.dirtyIds.clear();
-        for (const [id, rec] of this.w.articles) {
-          const saved = articles.get(id);
-          if (saved === rec) continue;
-          if (saved && this.matchesFile(rec, saved)) this.w.articles.set(id, saved);
-          else this.dirtyIds.add(id);
-        }
+        for (const [id, rec] of this.w.articles) if (rec !== articles.get(id)) this.put(rec);
         for (const id of articles.keys()) if (!this.w.articles.has(id)) this.dirtyIds.add(id);
         if (sameNamedList(this.w.categories, categories)) this.w.categories = categories;
         if (sameNamedList(this.w.tags, tags)) this.w.tags = tags;
@@ -1201,6 +1255,7 @@ export class Vault {
         modified: [...(h?.modified ?? NO_TIMES)],
         blob: place(cur.content),
         assets: imagesOf(cur.content),
+        notes: cur.notes.length ? [...cur.notes] : undefined,
         versions: (h?.versions ?? NO_VERSIONS).map((v) => ({
           t: v.t,
           title: v.title,
@@ -1261,6 +1316,7 @@ export class Vault {
         excerpt: cur.excerpt,
       };
       if (!saved || cur.content !== saved.content) entry.doc = cur.content.json;
+      if (cur.notes.length) entry.notes = [...cur.notes];
       // 正文用到、文件里却还没有的图片：要另外存一份在日志旁边。
       for (const asset of cur.content.assets) {
         const image = this.images.get(asset);
@@ -1332,7 +1388,8 @@ export class Vault {
         a.cat !== saved.categoryId ||
         a.inherent !== saved.inherent ||
         a.deleted !== saved.deletedAt ||
-        !sameTagSet(a.tags, saved.tagIds)
+        !sameTagSet(a.tags, saved.tagIds) ||
+        !sameNotes(a.notes ?? NO_NOTES, saved.notes)
       ) {
         return false;
       }
@@ -1392,6 +1449,7 @@ export class Vault {
         deletedAt: a.deleted,
         ...stats,
         content,
+        notes: a.notes ?? NO_NOTES,
       });
       applied++;
     }
@@ -1540,6 +1598,7 @@ export function parseJournal(raw: unknown): JournalData {
       excerpt: a.excerpt,
     };
     if (typeof a.doc === 'string') entry.doc = a.doc;
+    if (a.notes !== undefined) entry.notes = checkNotes(a.notes) ?? fail();
     return entry;
   });
 

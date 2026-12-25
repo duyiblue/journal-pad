@@ -3,7 +3,7 @@
  * Comments in this file stay in Chinese like the rest of the code base; only the strings are English.
  *
  * 用词约定：文章 = entry，类别 = category，标签 = tag，固有时间 = entry date，回收站 = Trash，
- * 历史版本 = version / Version History，崩溃恢复 = recover，从回收站还原 = restore。
+ * 历史版本 = version / Version History，崩溃恢复 = recover，从回收站还原 = restore，批注 = note（动词 annotate）。
  * 菜单项、按钮、对话框标题用标题式大写（New Entry、Save As…），提示和说明用句子式。
  */
 
@@ -19,6 +19,7 @@ function count(n: number, one: string, many: string): string {
 }
 const entries = (n: number): string => count(n, 'entry', 'entries');
 const matches = (n: number): string => count(n, 'match', 'matches');
+const notes = (n: number): string => count(n, 'note', 'notes');
 /** “1 word” / “1,234 words” */
 const words = (n: number): string => `${n.toLocaleString()} ${n === 1 ? 'word' : 'words'}`;
 
@@ -100,6 +101,7 @@ export const en: Messages = {
     insertImage: 'Image…',
     insertTable: 'Table',
     insertChat: 'Chat',
+    annotate: 'Note',
     article: 'Entry',
     newArticle: 'New Entry',
     citeBack: 'Back to Citation',
@@ -121,6 +123,7 @@ export const en: Messages = {
     zoomIn: 'Zoom In',
     zoomOut: 'Zoom Out',
     actualSize: 'Actual Size',
+    toggleNotes: 'Show / Hide Notes',
     fullScreen: 'Toggle Full Screen',
     devTools: 'Developer Tools',
     reload: 'Reload Interface',
@@ -260,6 +263,7 @@ export const en: Messages = {
     tagNotFound: 'The tag doesn’t exist',
     tooManyTags: 'This entry has too many tags',
     inherentInvalid: 'Invalid entry date',
+    notesInvalid: 'Invalid notes',
     categoryNotEmpty: 'This category still has entries; first choose a category to move them to',
     orderInvalid: 'Invalid order',
     recoveryWrongFile: 'The recovery data doesn’t belong to this file',
@@ -307,6 +311,7 @@ export const en: Messages = {
       duplicateAsset: 'duplicate image',
       assetRange: 'position of an image',
       articleAssets: 'images used by an entry',
+      articleNotes: 'notes on an entry',
     },
     kdfParamsInvalid: 'The key parameters in the file header are invalid; the file may be damaged',
     saltLength: 'The salt has the wrong length',
@@ -391,11 +396,11 @@ export const en: Messages = {
     trashed: 'Moved to the Trash.',
     restored: 'Restored.',
     purgeQuestion: (title) => `Permanently delete “${title}”?`,
-    purgeDetail: 'This entry and all its earlier versions will be deleted. Once you save the file, this can’t be undone.',
+    purgeDetail: 'This entry, its notes and all its earlier versions will be deleted. Once you save the file, this can’t be undone.',
     purge: 'Delete Permanently',
     purgeRefused: 'Not deleted: this entry is no longer in the Trash.',
     emptyTrashQuestion: (n) => `Empty the Trash (${entries(n)})?`,
-    emptyTrashDetail: 'These entries and all their earlier versions will be deleted. Once you save the file, this can’t be undone.',
+    emptyTrashDetail: 'These entries, their notes and all their earlier versions will be deleted. Once you save the file, this can’t be undone.',
     emptyTrash: 'Empty Trash',
     deleteCategoryQuestion: (name) => `Delete the category “${name}”?`,
     deleteCategoryDetail: 'There are no entries in this category.',
@@ -427,6 +432,7 @@ export const en: Messages = {
 
   sidebar: {
     all: 'All Entries',
+    noted: 'With Notes',
     categories: 'Categories',
     newCategory: 'New Category',
     noCategories: 'No categories yet',
@@ -454,7 +460,7 @@ export const en: Messages = {
     sort: { inherent: 'By Entry Date', created: 'By Date Created', edited: 'By Date Modified', title: 'By Title', words: 'By Word Count' },
     searchPlaceholder: 'Search all entries',
     searchPlaceholderShort: 'Search',
-    searchTitle: 'Exact match in the titles and text of all entries',
+    searchTitle: 'Exact match in the titles, text and notes of all entries',
     clearSearch: 'Clear search',
     matchCase: 'Match case',
     wholeWord: 'Whole words (only meaningful for English words)',
@@ -468,7 +474,10 @@ export const en: Messages = {
     categoryChip: (name) => `Category: ${name}`,
     removeFilter: 'Remove',
     searching: 'Searching…',
-    found: (n, hits) => `Found ${entries(n)}${hits ? `, ${matches(hits)} in the text` : ''}`,
+    found: (n, inText, inNotes) =>
+      `Found ${entries(n)}${inText ? `, ${matches(inText)} in the text` : ''}${inNotes ? `, ${matches(inNotes)} in notes` : ''}`,
+    fromNote: 'Note',
+    notes: (n) => notes(n),
     clearAll: 'Clear All',
     noMatches: 'No matching entries.',
     trashEmpty: 'The Trash is empty.',
@@ -505,6 +514,7 @@ export const en: Messages = {
     image: 'Insert Image',
     table: 'Table',
     chat: 'Chat',
+    annotate: 'Note: on the selected passage, or on the whole entry if nothing is selected',
   },
 
   fonts: {
@@ -608,6 +618,32 @@ export const en: Messages = {
     dismissTrail: 'Dismiss',
   },
 
+  note: {
+    annotate: { passage: 'Add a Note to This Passage…', entry: 'Add a Note to the Whole Entry…' },
+    count: (n) => notes(n),
+    hide: 'Hide the notes and show only the original text',
+    show: 'Show the notes',
+    placeholder: 'What do you think of it now?',
+    done: 'Done',
+    again: 'Add Another',
+    edit: 'Edit this note',
+    remove: 'Delete this note',
+    later: (years, months, days) =>
+      years
+        ? `${count(years, 'year', 'years')}${months ? `, ${count(months, 'month', 'months')}` : ''} later`
+        : months
+          ? `${count(months, 'month', 'months')} later`
+          : days
+            ? `${count(days, 'day', 'days')} later`
+            : 'same day',
+    edited: (time) => `edited ${time}`,
+    onEntry: 'Whole entry',
+    gone: (quote) => `No longer in the text: “${quote}”`,
+    goneObject: 'On an image that is no longer in the text',
+    deleteQuestion: 'Delete this note?',
+    deleteDetail: (text) => `“${text}”\n\nNotes have no version history, so this can’t be undone.`,
+  },
+
   figure: {
     addCaption: 'Add a caption',
     inserting: 'Inserting image…',
@@ -662,7 +698,7 @@ export const en: Messages = {
     dirty: (key) => `Unsaved · ${key} to save`,
     saved: 'Saved',
     savedAt: (time) => `Saved ${time}`,
-    wordsTitle: 'Each Chinese character counts as one word; English is counted by words. Click for details',
+    wordsTitle: 'Each Chinese character counts as one word; English is counted by words. Notes aren’t included. Click for details',
     words: (total, selected) =>
       selected > 0 ? `${selected.toLocaleString()} of ${total.toLocaleString()} words` : words(total),
     charsTitle: 'Characters, not counting spaces',
@@ -800,6 +836,7 @@ export const en: Messages = {
     sentences: 'Sentences',
     entryHint:
       'Each English word and each number counts as one word; so does each Chinese character and each Chinese punctuation mark. The title isn’t included.',
+    notes: (n, w) => `${n === 1 ? 'There is' : 'There are'} also ${notes(n)} (${words(w)}), not included above.`,
 
     scope: { all: 'All Entries', list: 'Current List' },
     entries: 'Entries',
@@ -811,7 +848,7 @@ export const en: Messages = {
     basis: { date: 'By Entry Date', writing: 'By Day Written' },
     basisTitle: {
       date: 'How many words the entries of each day have',
-      writing: 'How many words were actually written each day: what was written in an entry that day, minus what was deleted',
+      writing: 'How many words were actually written each day: what was written in an entry that day, minus what was deleted, plus the notes written that day',
     },
     dateSummary: (n, w) => `${entries(n)}, ${words(w)}`,
     writingSummary: (added, removed) => `${words(added)} written${removed > 0 ? `, ${removed.toLocaleString()} deleted` : ''}`,
@@ -821,7 +858,7 @@ export const en: Messages = {
     more: 'More',
     dateHint: 'Point at a day to see how much was written.',
     writingHint:
-      'Worked out from the earlier versions: the words an entry has at the end of a day beyond what it had before count as written that day. Pasted text counts too.',
+      'Worked out from the earlier versions: the words an entry has at the end of a day beyond what it had before count as written that day. Pasted text and notes count too.',
     categories: 'Categories',
     tags: 'Tags',
     noTags: 'None of these entries has a tag.',
@@ -886,7 +923,7 @@ export const en: Messages = {
       {
         heading: 'Finding',
         items: [
-          `The search box at the top of the list does an exact match across the titles and text of **all entries** ([[${mod}⇧F]]).`,
+          `The search box at the top of the list does an exact match across the titles, text and notes of **all entries** ([[${mod}⇧F]]).`,
           `[[${mod}F]] finds and replaces within the **current entry**.`,
           'The sidebar filters by category, tag, and entry date, and the filters can be combined.',
         ],
@@ -894,7 +931,7 @@ export const en: Messages = {
       {
         heading: 'Word Count',
         items: [
-          'Click the word count in the status bar for the details of this entry: how many Chinese characters, punctuation marks, English words and numbers it has, and how many paragraphs and sentences. If some text is selected, the selection is listed separately.',
+          'Click the word count in the status bar for the details of this entry: how many Chinese characters, punctuation marks, English words and numbers it has, and how many paragraphs and sentences. If some text is selected, the selection is listed separately. Notes are counted on their own and aren’t part of the entry’s word count.',
           'The Whole File page covers every entry: how much was written in each month, on each day, in each category and tag, and which entries are the longest. The days of a year can be shown by entry date, or by the day you actually did the writing.',
           'At the bottom of the entry list is the total word count of the entries listed. It follows your filters and search; click it to see the statistics of just those entries.',
         ],
@@ -933,6 +970,16 @@ export const en: Messages = {
         ],
       },
       {
+        heading: 'Notes',
+        items: [
+          'When you reread an old entry, you can leave what you think of it now beside it. A note is a thought of yours, not a suggested edit: the original text isn’t touched, and when you come back to the same passage years later you can add another note without losing the earlier ones.',
+          `Select a passage, a word or an image and click the note button in the toolbar (${mac ? '[[⌥⌘M]]' : '[[Ctrl+Alt+M]]'}); with nothing selected, the note is on the whole entry. Click anywhere else when you’re done. Every note shows when it was written and how long after the day the entry is about.`,
+          'A note appears right below its passage; notes on the whole entry come after the text. Point at a note to add another to the same passage, edit it or delete it. Click the number of notes below the title to hide them all and read only the original.',
+          'Notes and text don’t affect each other: writing a note doesn’t count as modifying the entry, so its modification time, earlier versions and word count stay the same, and copying the text never includes notes. Like everything else, notes are written to the file when you save, and search finds them.',
+          'If you edit the text later, a note stays with its passage. If the whole passage is deleted, the note moves to the end of the entry and says what it was about.',
+        ],
+      },
+      {
         heading: 'Keyboard Shortcuts',
         keys: [
           ['Undo / Redo', `[[${mod}Z]] / [[${mac ? '⇧⌘Z' : 'Ctrl+Y'}]]${mac ? ' (also [[Ctrl+Z]] / [[Ctrl+Y]])' : ''}`],
@@ -941,6 +988,7 @@ export const en: Messages = {
           ['Indent / Outdent in a List', '[[Tab]] / [[⇧Tab]]'],
           ['Copy / Paste Formatting', mac ? '[[⌥⌘C]] / [[⌥⌘V]]' : '[[Ctrl+Alt+C]] / [[Ctrl+Alt+V]]'],
           ['Copy as Citation / Paste Citation / Back to Citation', mac ? '[[⇧⌘K]] / [[⌘K]] / [[⌘[]]' : '[[Ctrl+Shift+K]] / [[Ctrl+K]] / [[Ctrl+[]]'],
+          ['Note', mac ? '[[⌥⌘M]]' : '[[Ctrl+Alt+M]]'],
           ['New Entry', `[[${mod}N]]`],
           ['Save / Save As', `[[${mod}S]] / [[${mod}⇧S]]`],
         ],

@@ -148,6 +148,14 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
 23. **A chat is two people and their words.** No group chats, pictures, voice messages, avatars or times. Messages copied from a chat application are pasted as ordinary text,
     all into the message the cursor is in; they aren’t sorted into bubbles. Deleting a selection that runs from one person’s message into the other’s
     leaves what remains of the last message in the first one’s bubble, as deleting across two paragraphs does.
+24. **Notes are plain text, and have no history.** No formatting, images or citations in a note, and at most 20,000 characters. Undo in the text doesn’t touch notes, and ⌘Z while writing one undoes only the typing in that input.
+    Once deleting a note has been confirmed, the only way back is to close without saving. Notes on an entry in the Trash can be read but not written, like the rest of the entry.
+    While notes are hidden, Find in the entry doesn’t see them; the search across all entries does, and opening such a result shows them again.
+25. **A note would rather move to the end of the entry than sit on the wrong words.** When its passage is replaced as a whole (selected and typed over, or changed by Replace), the note doesn’t stay on the replacement.
+    It follows a passage that is cut and pasted, or dragged, elsewhere in the entry. It doesn’t follow one that is copied, pasted and then deleted in the old place, nor one that is typed anew somewhere else: identical words that didn’t come from the passage are never taken for it.
+    The same goes for a passage that was cut and is pasted back only after the file was closed, unless it is long or lands in its old surroundings. In all these cases the note goes to the end and quotes its passage; undoing the edit puts it back, but it can’t be attached to another passage by hand.
+    Text cut from one entry and pasted into another leaves its notes behind.
+26. **“By day written” counts the notes that exist now, each on the day it was first written.** A note that was deleted is gone from the chart, and one that was made longer later counts in full for its first day.
 
 ## 3. Not yet verified
 
@@ -157,6 +165,9 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
   Pasting tables is tested with plain HTML tables, not with what Word, Excel or Numbers actually put on the clipboard.
 - **Chats** were typed with keystrokes and input-method composition sent through the debugging interface, not with a real Chinese input method,
   and pasted into with plain text and the app’s own copies, not with what a chat application actually puts on the clipboard.
+
+- **Notes** were typed with keystrokes and input-method composition sent through the debugging interface, not with a real Chinese input method.
+  Their shortcut (⌥⌘M) exists only as a menu accelerator, like the two of the format painter below: that the menu item carries it and that the command works is tested, pressing it on a real keyboard isn’t.
 
 - **System shortcuts pressed on a real keyboard with the app in front** (⌘S, ⌘Z, ⌘W, ⌘Q…) have never been driven directly by automation.
   They’re verified by sending keystrokes through the debugging interface in end-to-end tests, triggering native menu items in the background, and hands-on walkthroughs of the packaged app.
@@ -174,7 +185,7 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
   The built-in fonts have likewise been looked at only on a Mac with a high-resolution display: how they render on a low-resolution Windows screen,
   and Tinos / Arimo taking the place of Times New Roman / Arial on a computer without those two, haven’t been seen
   (the tests accept either the computer’s copy or the stand-in, and this Mac has the computer’s copy).
-- The project’s own randomized interleaving test (`tests/renderer/fuzz.test.ts`) covers: typing, changing formatting, the format painter, citations (copy, paste, restyle, follow, back), objects (images, tables, chats), title changes, switching, creating, deleting, restoring, changing the entry date,
+- The project’s own randomized interleaving test (`tests/renderer/fuzz.test.ts`) covers: typing, changing formatting, the format painter, citations (copy, paste, restyle, follow, back), notes, objects (images, tables, chats), title changes, switching, creating, deleting, restoring, changing the entry date,
   undo / redo, saving (with fast and slow writes), and, in the chaos rhythm, rejected syncs, failed saves, discards, permanent deletion, emptying the Trash, restoring versions, and find and replace.
   Adding / deleting / renaming categories and tags, Save As, changing the password and closing the file aren’t included (each has dedicated tests).
   The extended versions written during the reviews add those too, plus reloading the interface, recovering from the journal after a crash, doing other things while a native confirmation is open, and failed writes;

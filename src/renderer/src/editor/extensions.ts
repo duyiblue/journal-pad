@@ -24,6 +24,7 @@ import { Citation, type CiteHost } from './citation';
 import { alignedFigure, Caption, dispatchPaste, Doc, Figure, figureOf, fitPasted, touchesFigure } from './figure';
 import { findPlugin } from './find';
 import { ImageNode, type ImageHost } from './image';
+import { Notes, type NotesHost } from './notes';
 import { painterPlugin, type PainterHost } from './painter';
 import { Table, TableCell, TableHeader, TableRoles, TableRow } from './table';
 
@@ -380,11 +381,11 @@ function Painter(host: PainterHost): Extension {
 
 /**
  * cite：引用要显示被引文章的标题、日期，由这里提供；点一处引用之后怎么办（follow）只有正文编辑器才给。
- * painter：正文编辑器把格式刷接在这里。images：粘贴、拖进正文的图片文件交给谁。
- * 只用来显示内容的编辑器（历史版本的预览）不传这两样：文档模型完全一样，只是没有刷子，也放不进图片。
+ * painter：正文编辑器把格式刷接在这里。images：粘贴、拖进正文的图片文件交给谁。notes：批注画在哪些元素里。
+ * 只用来显示内容的编辑器（历史版本的预览）不传这几样：文档模型完全一样，只是没有刷子，放不进图片，也没有批注。
  */
-export function createExtensions(host: { cite: CiteHost; painter?: PainterHost; images?: ImageHost }): Extensions {
-  const { cite, painter, images } = host;
+export function createExtensions(host: { cite: CiteHost; painter?: PainterHost; images?: ImageHost; notes?: NotesHost }): Extensions {
+  const { cite, painter, images, notes } = host;
   return [
     Doc,
     StarterKit.configure({
@@ -426,6 +427,7 @@ export function createExtensions(host: { cite: CiteHost; painter?: PainterHost; 
     ChatMessage,
     ExtraKeys,
     Find,
+    ...(notes ? [Notes(notes)] : []),
     ...(painter ? [Painter(painter)] : []),
   ];
 }

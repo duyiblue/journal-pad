@@ -10,10 +10,10 @@ import type { ArticlePatch, ChatOp, CiteStyle, DocJson, OpenResult, Prefs, SaveR
 import { api, bridge, errorCode, errorMessage, reportError } from './api';
 import { matchesFilter, sortArticles, type Nav, type TimeSel } from './derive';
 import { NEW_CHAT } from './editor/chat';
-import { refreshCitations, type CiteSource } from './editor/citation';
+import { brief, refreshCitations, type CiteSource } from './editor/citation';
 import { controller, type ToggleCommand } from './editor/controller';
 import { measureImage } from './editor/images';
-import { fieldUndo } from './fieldHistory';
+import { fieldUndo, inNativeField } from './fieldHistory';
 import { applyDocumentLang } from './i18n';
 import {
   applyChange,
@@ -83,6 +83,7 @@ export async function bootApp(): Promise<void> {
   // 引用显示的是别的文章的标题和日期：那些文章有了变化（改标题、改日期、进出回收站、被永久删除），页面上的引用跟着重画。
   useStore.subscribe((s, prev) => {
     if (s.articles !== prev.articles) refreshCitations();
+    if (s.prefs.showNotes !== prev.prefs.showNotes) controller.showNotes(s.prefs.showNotes);
   });
 
   bridge.on('command', (cmd) => void runCommand(cmd));
@@ -305,6 +306,7 @@ async function runSave(): Promise<boolean> {
   try {
     for (;;) {
       saveAgain = false;
+      controller.keepNote();
       await controller.flush();
       if (!(await confirmSaveWithoutUnsynced())) return false;
       applySaveResult(await api.save());
@@ -330,6 +332,7 @@ export async function saveFileAs(): Promise<void> {
 async function runSaveAs(): Promise<boolean> {
   setState({ saving: true });
   try {
+    controller.keepNote();
     await controller.flush();
     if (!(await confirmSaveWithoutUnsynced())) return true;
     const result = await api.saveAs();
@@ -632,7 +635,7 @@ async function createIn(categoryId: string): Promise<void> {
       return;
     }
     const nav: Nav =
-      s.nav.kind === 'trash' || (s.nav.kind === 'category' && s.nav.id !== categoryId) ? { kind: 'all' } : s.nav;
+      s.nav.kind === 'trash' || s.nav.kind === 'noted' || (s.nav.kind === 'category' && s.nav.id !== categoryId) ? { kind: 'all' } : s.nav;
     setState({
       lastCategoryId: categoryId,
       nav,
@@ -788,6 +791,41 @@ export async function citeBack(): Promise<void> {
 /** 不用返回了：把记下的来路清掉（“返回”那一条随之消失）。 */
 export function dismissCiteTrail(): void {
   setState({ citeTrail: [] });
+}
+
+// ---------------------------------------------------------------------------
+// 批注
+// ---------------------------------------------------------------------------
+
+/** 写一条批注：正文里选中了一段话，批的就是这段话；没有选中，批的是整篇。只读的文章不能写。 */
+export function annotate(): void {
+  const s = getState();
+  if (s.currentId === null || controller.articleId !== s.currentId || !controller.getSnapshot().editable) return;
+  if (!s.prefs.showNotes) updatePrefs({ showNotes: true });
+  // 焦点在标题框、搜索框里时，正文里的选区在屏幕上是看不见的：不按它来，批整篇。
+  controller.annotate(inNativeField());
+}
+
+/** 收起全部批注、只看原文；或者再显示出来。 */
+export function toggleNotes(): void {
+  updatePrefs({ showNotes: !getState().prefs.showNotes });
+}
+
+export async function deleteNote(id: string): Promise<void> {
+  const articleId = controller.articleId;
+  const text = controller.noteText(id);
+  if (text === null) return;
+  const m = t();
+  const choice = await api.confirm({
+    type: 'warning',
+    message: m.note.deleteQuestion,
+    detail: m.note.deleteDetail(brief(text, 100)),
+    buttons: [m.common.delete, m.common.cancel],
+    defaultId: 1,
+    cancelId: 1,
+  });
+  // 问的时候屏幕上换了一篇文章：不能再动
+  if (choice === 0 && controller.articleId === articleId) controller.removeNote(id);
 }
 
 // ---------------------------------------------------------------------------
@@ -1136,6 +1174,8 @@ export async function openFromList(id: string): Promise<void> {
   const s = getState();
   if (s.currentId !== id) return;
   if (before.query) {
+    // 找到的在批注里，批注却收起来了：显示出来，不然什么也看不到
+    if (before.search?.hits.find((h) => h.id === id)?.noteCount && !s.prefs.showNotes) updatePrefs({ showNotes: true });
     setState({
       findOpen: true,
       findSeed: { query: before.query, options: before.searchOptions, index: 0, nonce: Date.now() },
@@ -1279,12 +1319,6 @@ export async function saveSelectedImage(): Promise<void> {
   }
 }
 
-/** 输入焦点是不是在普通的输入框里（标题、搜索框、类别下拉……），而不在正文里。 */
-export function inNativeField(): boolean {
-  const el = document.activeElement;
-  return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement;
-}
-
 export async function runCommand(cmd: Command): Promise<void> {
   const s = getState();
   if (cmd === 'about' || cmd === 'help') {
@@ -1367,6 +1401,12 @@ export async function runCommand(cmd: Command): Promise<void> {
       break;
     case 'citeBack':
       await citeBack();
+      break;
+    case 'annotate':
+      annotate();
+      break;
+    case 'toggleNotes':
+      toggleNotes();
       break;
     case 'insertImage':
       if (s.currentId) await insertImage();

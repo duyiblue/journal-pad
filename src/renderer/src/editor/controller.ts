@@ -26,17 +26,17 @@ import {
   type Align,
   type TextDetail,
 } from '../../../shared/text';
-import type { ArticleMeta, Change, ChatOp, ChatSide, CiteShow, CiteStyle, DocJson, TableOp } from '../../../shared/types';
+import type { ArticleInput, ArticleMeta, Change, ChatOp, ChatSide, CiteShow, CiteStyle, DocJson, Note, TableOp } from '../../../shared/types';
+import type { Range } from '../../../shared/search';
 import { t } from '../../../shared/i18n';
 import { api, errorCode, errorMessage, reportError } from '../api';
+import { inNativeField } from '../fieldHistory';
 import { chatFigure, chatState, chatTransaction, type ChatState } from './chat';
 import {
   citationsAt,
   dropCarried,
   isBlankDoc,
-  locate,
   markPassage,
-  passageAt,
   refreshCitations,
   sourceOf,
   stripPassage,
@@ -49,6 +49,7 @@ import {
   alignedFigure,
   dispatchStep,
   figureAt,
+  figureOf,
   inCaption,
   insertFigures,
   isFigureAlign,
@@ -61,13 +62,41 @@ import {
 import { clearFind, getFindState, replaceActive, replaceAll, selectActiveMatch, setFind, stepFind, stripFind } from './find';
 import { relabelImages } from './image';
 import { resetImages } from './images';
+import { changeNotes, notesIn, placeNew, placeNotes, writtenNote, writtenNotes, type NoteGroup, type PlacedNote, type WritingNote } from './notes';
 import { paintTransaction, pickFormat, type PaintFormat } from './painter';
+import { locate, passageAt } from './passage';
 import { tableFigure, tableState, tableTransaction, type TableState } from './table';
 
 export type { Align };
 export type ToggleCommand = 'bold' | 'italic' | 'underline' | 'strike' | 'bulletList' | 'orderedList';
 /** 格式刷怎么拿着：once 刷一次就放下；sticky 一直拿着，直到按 Esc 或者再点一次按钮。 */
 export type PainterMode = 'once' | 'sticky';
+
+/** 界面要画的一条批注。 */
+export interface NoteView extends Pick<Note, 'id' | 'text' | 'createdAt' | 'editedAt'> {
+  /** 文内查找找到的那些地方，和其中当前的那一处（没有是 -1）。 */
+  found: Range[];
+  foundActive: number;
+}
+
+/** 批的是同一段话的一组批注。 */
+export interface NoteGroupView {
+  key: string;
+  kind: NoteGroup['kind'];
+  inside: boolean;
+  /** 批的是哪句。只在看不出来的时候有：同一段文字下面有好几组，或者正文里已经没有那段话了。 */
+  quote: string | null;
+  notes: NoteView[];
+}
+
+/** 屏幕上这篇文章的批注。内容不变时是同一个对象。 */
+export interface NotesView {
+  groups: readonly NoteGroupView[];
+  /** 一共几条（还没写字的不算）。 */
+  count: number;
+  /** 正在写的那条。 */
+  writing: string | null;
+}
 
 export interface EditorSnapshot {
   articleId: string | null;
@@ -113,6 +142,7 @@ export interface EditorSnapshot {
   findQuery: string;
   findCount: number;
   findActive: number;
+  notes: NotesView;
 }
 
 const SYNC_DELAY_MS = 350;
@@ -190,6 +220,7 @@ interface StashEntry {
 /** 一篇文章里没能同步给主进程的部分。 */
 interface Unsynced {
   doc: boolean;
+  notes: boolean;
   title?: string;
 }
 
@@ -276,6 +307,7 @@ export class EditorController {
   private scroller: HTMLElement | null = null;
 
   private pendingDoc = false;
+  private pendingNotes = false;
   private pendingTitle: string | null = null;
   private syncTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingSince = 0;
@@ -309,6 +341,15 @@ export class EditorController {
   /** 最近一次“把正文滚到某个地方”是第几次：后来的取代先前的（见 scrollTo）。 */
   private scrollToken = 0;
 
+  /** 主进程手里的批注是什么样（写成 JSON），和现在的不一样就要交过去；null：上一次没有交成，不管现在是什么样都得再交。 */
+  private notesSynced: string | null = '[]';
+  /** 上一次看到的批注。 */
+  private notesSeen: readonly PlacedNote[] = [];
+  private writing: WritingNote | null = null;
+  /** 每一组批注画在哪个元素里（见 notes.ts 的 NotesHost）。 */
+  private readonly noteElements = new Map<string, HTMLElement>();
+  private notesView: { view: NotesView; json: string } = { view: { groups: [], count: 0, writing: null }, json: '' };
+
   /** 还没放完的图片插入（号码见 beginInsert）。 */
   private readonly inserts = new Map<number, PendingInsert>();
   private insertSeq = 0;
@@ -334,6 +375,7 @@ export class EditorController {
         cite: { lookup: (id) => this.citeLookup(id), follow: (cite, after) => this.citeClicked(cite, after) },
         painter: { press: () => this.painterPress(), release: () => this.painterRelease() },
         images: { insertFiles: (files, at) => this.onFiles(files, at) },
+        notes: { element: (key) => this.noteElement(key) },
       }),
       content: EMPTY_DOC,
       editable: false,
@@ -349,6 +391,7 @@ export class EditorController {
     this.editor.on('update', () => this.markDocPending());
     this.editor.on('transaction', ({ transaction }) => {
       this.followTitle(transaction);
+      this.noticeNotes();
       this.scheduleEmit();
     });
     this.editor.on('focus', () => this.scheduleEmit());
@@ -527,6 +570,7 @@ export class EditorController {
       findQuery: find.query,
       findCount: find.matches.length,
       findActive: find.active,
+      notes: this.viewNotes(state),
     };
   }
 
@@ -564,7 +608,7 @@ export class EditorController {
   }
 
   get hasPending(): boolean {
-    return this.pendingDoc || this.pendingTitle !== null;
+    return this.pendingDoc || this.pendingNotes || this.pendingTitle !== null;
   }
 
   /**
@@ -579,10 +623,15 @@ export class EditorController {
     const id = this.currentId;
     if (id === null || !this.hasPending) return this.inflight;
 
-    const input: { title?: string; doc?: DocJson } = {};
+    const input: ArticleInput = {};
     if (this.pendingDoc) input.doc = this.editor.getJSON() as DocJson;
+    if (this.pendingNotes) {
+      input.notes = this.notes;
+      this.notesSynced = JSON.stringify(input.notes);
+    }
     if (this.pendingTitle !== null) input.title = this.pendingTitle;
     this.pendingDoc = false;
+    this.pendingNotes = false;
     this.pendingTitle = null;
 
     const epoch = this.epoch;
@@ -612,25 +661,28 @@ export class EditorController {
     return this.inflight;
   }
 
-  private noteSynced(id: string, input: { title?: string; doc?: DocJson }): void {
+  private noteSynced(id: string, input: ArticleInput): void {
     const u = this.unsynced.get(id);
     if (!u) return;
     // 后发的同步成功了：它带着更新的内容，之前失败的那一部分也就作数了。
     if (input.doc) u.doc = false;
+    if (input.notes) u.notes = false;
     if (input.title !== undefined) delete u.title;
-    if (!u.doc && u.title === undefined) this.unsynced.delete(id);
+    if (!u.doc && !u.notes && u.title === undefined) this.unsynced.delete(id);
     this.scheduleEmit();
   }
 
-  private noteFailed(id: string, input: { title?: string; doc?: DocJson }): void {
-    const u = this.unsynced.get(id) ?? { doc: false };
+  private noteFailed(id: string, input: ArticleInput): void {
+    const u = this.unsynced.get(id) ?? { doc: false, notes: false };
     if (input.doc) u.doc = true;
+    if (input.notes) u.notes = true;
     if (input.title !== undefined) u.title = input.title;
     this.unsynced.set(id, u);
     // 文章还在屏幕上：内容就在编辑器里，下次有改动、切换文章或保存时会再试。
     // 已经切走了的：内容在暂存的状态里，重新打开它时再试（见 open）。
     if (this.currentId === id) {
       if (input.doc) this.pendingDoc = true;
+      if (input.notes) this.requeueNotes();
       // 重新排队的是标题框里**现在**的标题，不是失败那次带的：这期间用户可能又改过标题，
       // 而且新标题可能已经随后一次同步发出去了（那样的话 pendingTitle 是空的，却不代表“没有更新的”）。
       if (input.title !== undefined) this.pendingTitle = this.titleNow;
@@ -686,6 +738,7 @@ export class EditorController {
       this.syncTimer = null;
     }
     this.pendingDoc = false;
+    this.pendingNotes = false;
     this.pendingTitle = null;
   }
 
@@ -698,6 +751,9 @@ export class EditorController {
   }
 
   private swap(state: EditorState, editable: boolean): void {
+    this.writing = null;
+    this.notesSeen = notesIn(state).placed;
+    this.notesSynced = JSON.stringify(writtenNotes(state, null));
     this.editor.view.updateState(state);
     if (this.editor.isEditable !== editable) this.editor.setEditable(editable, false);
     this.statsDoc = null;
@@ -724,6 +780,7 @@ export class EditorController {
     const full = id === null ? null : await api.getArticle(id);
     if (token !== this.openToken) return false; // 期间又切到了别的文章
 
+    this.finishNote(); // 批注写到一半换了文章：写到哪儿算哪儿
     void this.flush(); // 等待期间如果又敲了字，先交出去（内容是这一刻同步取出来的）
     this.stashCurrent();
     this.clearPending();
@@ -741,7 +798,7 @@ export class EditorController {
     // 如果它里面有没能同步成功的修改，那它比主进程那份新，更要留着。
     const lost = this.unsynced.get(id);
     let entry = this.stash.get(id);
-    if (entry && !lost?.doc && JSON.stringify(entry.state.doc.toJSON()) !== JSON.stringify(full.doc)) entry = undefined;
+    if (entry && !lost?.doc && !lost?.notes && JSON.stringify(entry.state.doc.toJSON()) !== JSON.stringify(full.doc)) entry = undefined;
 
     let state: EditorState;
     if (entry) {
@@ -752,11 +809,14 @@ export class EditorController {
       state = this.freshState(built.node);
       this.degraded = !built.exact;
     }
+    const sameNotes = lost?.notes || JSON.stringify(writtenNotes(state, null)) === JSON.stringify(full.notes);
+    if (!entry || !sameNotes) state = state.apply(changeNotes(state.tr, { placed: placeNotes(state.doc, full.notes) }));
     this.titleNow = lost?.title ?? full.meta.title;
-    this.swap(state, full.meta.deletedAt === null && !this.degraded);
+    this.swap(this.withNotesShown(state), full.meta.deletedAt === null && !this.degraded);
     if (lost) {
       // 把上次没交成的部分重新排上队。
       this.pendingDoc = lost.doc && entry !== undefined;
+      if (lost.notes && entry) this.requeueNotes();
       this.pendingTitle = lost.title ?? null;
       if (this.hasPending) this.scheduleSync();
       else this.unsynced.delete(id);
@@ -1124,6 +1184,212 @@ export class EditorController {
     });
   }
 
+  // ---- 批注（规则见 notes.ts） ----------------------------------------------
+  //
+  // 批注记在编辑状态里（插件的状态），和正文一起暂存、一起交给主进程；写它、改它都不是修改正文。
+
+  /** 画不画出批注（“只看原文”时不画）。 */
+  private notesShown = true;
+
+  showNotes(shown: boolean): void {
+    this.notesShown = shown;
+    if (!shown) this.finishNote();
+    const view = this.editor.view;
+    if (notesIn(view.state).shown !== shown) view.dispatch(changeNotes(view.state.tr, { shown }));
+  }
+
+  private withNotesShown(state: EditorState): EditorState {
+    return notesIn(state).shown === this.notesShown ? state : state.apply(changeNotes(state.tr, { shown: this.notesShown }));
+  }
+
+  private get placedNotes(): readonly PlacedNote[] {
+    return notesIn(this.editor.state).placed;
+  }
+
+  /** 屏幕上这篇文章的批注，存下来该是什么样。 */
+  get notes(): Note[] {
+    return writtenNotes(this.editor.state, this.writing);
+  }
+
+  private setNotes(placed: readonly PlacedNote[], hot: string | null, tr = this.editor.state.tr): void {
+    this.editor.view.dispatch(changeNotes(tr, { placed, hot }));
+    this.emitNow(); // 输入框这就要出来，接着敲的字才落得进去
+  }
+
+  /** 批注没有交成：重新排上队。 */
+  private requeueNotes(): void {
+    this.pendingNotes = true;
+    this.notesSynced = null;
+  }
+
+  /** 批注有变化（写了、改了、删了，或者正文的改动让它批的那段话挪了地方）：排上队交给主进程。 */
+  private noticeNotes(): void {
+    const placed = this.placedNotes;
+    if (placed === this.notesSeen) return;
+    this.notesSeen = placed;
+    if (this.currentId === null || !this.editor.isEditable) return;
+    this.pendingNotes = JSON.stringify(this.notes) !== this.notesSynced;
+    if (this.pendingNotes) this.scheduleSync();
+  }
+
+  /**
+   * 新写一条批注：选中了一段话，批的就是这段话；没有选中，批的是整篇。whole：不管选区，批整篇。
+   * 返回 false：这篇文章现在不能改。
+   */
+  annotate(whole = false): boolean {
+    if (!this.canEdit) return false;
+    this.finishNote();
+    const placed = this.newNoteHere(whole);
+    const { tr } = this.editor.state;
+    if (!tr.selection.empty) {
+      // 光标收到选中的那段话（那个物体）后面，不让它还选着：不然写完批注回到正文，不小心按一个键就把它整段换掉了，全选的话就是整篇。
+      const $end = tr.doc.resolve(placed.range?.to ?? tr.selection.to);
+      const fig = figureOf($end) ?? figureAt(tr.selection);
+      tr.setSelection(fig ? Selection.near(tr.doc.resolve(fig.pos + fig.node.nodeSize)) : Selection.near($end, -1));
+    }
+    this.startNote(placed, tr);
+    return true;
+  }
+
+  /** 对现在选中的那段话（没有选中，或者 whole，就是整篇）新写的一条，还没有放上去。 */
+  private newNoteHere(whole = false): PlacedNote {
+    const { doc, selection } = this.editor.state;
+    const ends = whole ? [0] : selection.ranges.flatMap((r) => [r.$from.pos, r.$to.pos]); // 选中了表格里的几格时，是一格一段
+    return placeNew(doc, Math.min(...ends), Math.max(...ends), this.newNote());
+  }
+
+  /** 在 id 那条批的同一段话上（或者同样对整篇）再批一条。 */
+  annotateAgain(id: string): void {
+    const same = this.placedNotes.find((p) => p.note.id === id);
+    if (!this.canEdit || !same) return;
+    this.finishNote();
+    this.startNote({ ...same, note: { ...this.newNote(), passage: same.note.passage } });
+  }
+
+  private newNote(): Note {
+    const now = Date.now();
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(9)), (b) => b.toString(16).padStart(2, '0')).join('');
+    return { id, text: '', createdAt: now, editedAt: now, passage: null };
+  }
+
+  private startNote(placed: PlacedNote, tr?: Transaction): void {
+    const { id } = placed.note;
+    this.writing = { id, before: null };
+    this.setNotes([...this.placedNotes, placed], id, tr);
+  }
+
+  /** 接着改 id 那条批注。 */
+  editNote(id: string): void {
+    const placed = this.placedNotes.find((p) => p.note.id === id);
+    if (!this.canEdit || !placed) return;
+    this.finishNote();
+    this.writing = { id, before: placed.note };
+    this.setNotes(this.placedNotes, id);
+  }
+
+  /** 正在写的那条批注，输入框里现在是 text。 */
+  writeNote(text: string): void {
+    const { writing } = this;
+    if (!writing || !this.canEdit) return;
+    const now = Date.now();
+    this.setNotes(
+      this.placedNotes.map((p) => {
+        if (p.note.id !== writing.id) return p;
+        // 改回了原来的样子，就是没有改过。新写的一条，时间从写下第一个字算起。
+        if (writing.before?.text === text) return { ...p, note: { ...p.note, text, editedAt: writing.before.editedAt } };
+        const createdAt = !writing.before && p.note.text === '' ? now : p.note.createdAt;
+        return { ...p, note: { ...p.note, text, createdAt, editedAt: now } };
+      }),
+      writing.id,
+    );
+  }
+
+  /**
+   * 批注写完了（点了别处，按了 Esc，换了一篇文章）。一个字都没写的新批注不留下。
+   * 原来有字、现在删空了的那条先恢复原样，返回它的 id：要不要删掉它，由界面去问。
+   * id：只有正在写的还是这一条才算数（离开它的那一下，可能已经开始写另一条了）。
+   */
+  finishNote(id?: string): string | null {
+    const { writing } = this;
+    if (!writing || (id !== undefined && id !== writing.id)) return null;
+    this.writing = null;
+    let emptied: string | null = null;
+    const placed = this.placedNotes.flatMap((p) => {
+      if (p.note.id !== writing.id) return p;
+      const note = writtenNote(p.note, writing);
+      if (note && p.note.text.trim() === '') emptied = writing.id;
+      return note ? { ...p, note } : [];
+    });
+    this.setNotes(placed, null);
+    return emptied;
+  }
+
+  /** 就要保存文件了：正在写的那条，写到现在的会存进去。它从此是一条旧批注，以后再删空了，也得先问过才删。 */
+  keepNote(): void {
+    const note = this.notes.find((n) => n.id === this.writing?.id);
+    if (note) this.writing = { id: note.id, before: note };
+  }
+
+  removeNote(id: string): void {
+    if (!this.canEdit) return;
+    if (this.writing?.id === id) this.writing = null;
+    this.setNotes(this.placedNotes.filter((p) => p.note.id !== id), null);
+  }
+
+  /** 这条批注现在写着什么；没有这一条是 null。 */
+  noteText(id: string): string | null {
+    return this.placedNotes.find((p) => p.note.id === id)?.note.text ?? null;
+  }
+
+  /** 鼠标指着哪条批注：它批的那段话底色深一点。null：没有指着（正在写的那条照样亮着）。 */
+  pointAtNote(id: string | null): void {
+    const view = this.editor.view;
+    const hot = id ?? this.writing?.id ?? null;
+    if (notesIn(view.state).hot !== hot) view.dispatch(changeNotes(view.state.tr, { hot }));
+  }
+
+  /** key 这一组批注画在哪个元素里（同一组总是同一个）。 */
+  noteElement(key: string): HTMLElement {
+    let element = this.noteElements.get(key);
+    if (!element) {
+      element = document.createElement('div');
+      element.className = 'jp-notes';
+      element.tabIndex = -1; // 点在批注上，焦点就离开正文：接着敲的字不会落进正文里
+      this.noteElements.set(key, element);
+    }
+    return element;
+  }
+
+  private viewNotes(state: EditorState): NotesView {
+    const { groups } = notesIn(state);
+    const find = getFindState(state);
+    const passages = groups.filter((g) => g.kind === 'passage');
+    const view: NotesView = {
+      groups: groups.map(({ key, kind, at, inside, notes }) => ({
+        key,
+        kind,
+        inside,
+        quote: kind === 'gone' || (kind === 'passage' && passages.some((g) => g.at === at && g.key !== key)) ? (notes[0]!.passage?.quote ?? null) : null,
+        notes: notes.map(({ id, text, createdAt, editedAt }) => {
+          const found = find.matches.filter((m) => m.note?.id === id);
+          return { id, text, createdAt, editedAt, found: found.map((m) => m.note!.range), foundActive: found.indexOf(find.matches[find.active]!) };
+        }),
+      })),
+      count: writtenNotes(state, this.writing).length,
+      writing: this.editor.isEditable ? (this.writing?.id ?? null) : null,
+    };
+    const json = JSON.stringify(view);
+    if (json !== this.notesView.json) {
+      this.notesView = { view, json };
+      const keys = new Set(groups.map((g) => g.key));
+      for (const key of this.noteElements.keys()) if (!keys.has(key)) this.noteElements.delete(key);
+    }
+    return this.notesView.view;
+  }
+
+  /** 供界面订阅：批注没有变化时是同一个对象，平时打字不会引起重画。 */
+  getNotes = (): NotesView => this.snapshot.notes;
+
   /**
    * 用给定内容整体替换正文，可以连标题一起换（恢复历史版本时使用）。
    * 这是一步普通的编辑，可以撤销：撤销时正文和标题一起回到替换之前。
@@ -1214,7 +1480,7 @@ export class EditorController {
     const { figure, image, caption } = this.editor.schema.nodes;
     const figures = images.map(({ id, width, height }) => figure!.create(null, [image!.create({ src: id, width, height }), caption!.create()]));
     dispatchStep(view, insertFigures(view.state, figures, at ?? undefined).tr);
-    this.editor.commands.focus();
+    if (!inNativeField()) this.editor.commands.focus(); // 等图片的时候去写标题、写批注了：接着敲的字还要落在那里
     return 'done';
   }
 
@@ -1292,6 +1558,7 @@ export class EditorController {
       cut: this.canEdit && !sel.empty,
       copy: !sel.empty,
       paste: this.canEdit,
+      note: this.canEdit ? (this.newNoteHere().range ? 'passage' : 'entry') : null,
       image: this.selectedImage() !== null,
       table: this.canEdit ? tableState(view.state) : null,
       chat: this.canEdit ? chatState(view.state) : null,

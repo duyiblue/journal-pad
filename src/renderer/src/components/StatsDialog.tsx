@@ -45,6 +45,18 @@ function Choice<K extends string>(props: {
   );
 }
 
+/** 这些文章另外有多少批注：批注不算在文章的字数里，单独写一行。 */
+function NotesLine({ articles }: { articles: readonly ArticleMeta[] }): React.JSX.Element | null {
+  const t = useT();
+  const count = articles.reduce((n, a) => n + a.noteCount, 0);
+  if (count === 0) return null;
+  return (
+    <p className="hint stats-notes" data-testid="stats-notes">
+      {t.stats.notes(count, articles.reduce((n, a) => n + a.noteWords, 0))}
+    </p>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // 这篇文章
 // ---------------------------------------------------------------------------
@@ -55,6 +67,7 @@ function EntryStats(): React.JSX.Element {
   const t = useT();
   const m = t.stats;
   const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
+  const meta = useStore((s) => (s.currentId ? s.articles.get(s.currentId) : undefined));
   const detail = useMemo(() => (snap.articleId === null ? null : controller.textDetail()), [snap]);
   if (!detail) return <div className="empty-note">{t.status.noArticle}</div>;
   const { all, selection } = detail;
@@ -93,6 +106,7 @@ function EntryStats(): React.JSX.Element {
         </tbody>
       </table>
       <p className="hint">{m.entryHint}</p>
+      {meta && <NotesLine articles={[meta]} />}
     </>
   );
 }
@@ -276,6 +290,7 @@ function FileStats({ dialog }: { dialog: StatsState }): React.JSX.Element {
           </div>
         ))}
       </dl>
+      <NotesLine articles={chosen} />
       {chosen.length === 0 && <div className="empty-note">{m.empty}</div>}
       {error && <div className="form-error">{error}</div>}
 

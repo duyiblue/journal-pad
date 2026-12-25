@@ -5,9 +5,10 @@
  *
  * 正文里也会随机放进图片：保存之后索引里必须有正文用到的每一张，崩溃恢复（文件 + 日志 + 日志旁边的图片）之后也是。
  * （图片的字节真的写进文件、搬来搬去，在 images-model.test.ts 里测。）
+ * 批注也随机地写、改、删：它们要保存、要能恢复，但修改时间、历史版本只跟着标题和正文变。
  *
  * 重点是“空白草稿”规则：
- *   - 空白草稿（新建之后从来没有过内容、标题，也没动过属性的文章）不算改动、不进恢复日志、不写进文件；
+ *   - 空白草稿（新建之后从来没有过内容、标题、批注，也没动过属性的文章）不算改动、不进恢复日志、不写进文件；
  *   - 其余任何改动都必须算改动、必须进恢复日志、保存后必须在文件里。
  *     写过字又清空了的文章不是空白草稿。
  *
@@ -19,7 +20,7 @@ import type { ImageRecord } from '../../src/main/storage/codec';
 import { assetId, parseJournal, Vault } from '../../src/main/vault';
 import { docAssets } from '../../src/shared/assets';
 import { DEFAULT_ALIGN, hasContent } from '../../src/shared/text';
-import type { DocJson } from '../../src/shared/types';
+import type { ArticleInput, DocJson, Note } from '../../src/shared/types';
 import { doc, payloadOf, vaultOf } from './helpers';
 
 function mulberry32(a: number): () => number {
@@ -35,6 +36,10 @@ function mulberry32(a: number): () => number {
 interface MArticle {
   title: string;
   doc: string;
+  /** 批注，写成 JSON。 */
+  notes: string;
+  /** 标题或正文最近一次改动的时间。 */
+  editedAt: number;
   cat: string;
   tags: string[];
   inherent: string;
@@ -55,6 +60,7 @@ const cloneState = (s: MState): MState => ({
 const sameArticle = (a: MArticle, b: MArticle): boolean =>
   a.title === b.title &&
   a.doc === b.doc &&
+  a.notes === b.notes &&
   a.cat === b.cat &&
   a.inherent === b.inherent &&
   a.deletedAt === b.deletedAt &&
@@ -124,9 +130,17 @@ function run(seed: number, steps: number): string[] {
     }
   };
 
+  /** 标题和正文跟文件里的一样，就是没有修改过，时间也是文件里的：别的（类别、批注……）改没改都不算。 */
+  const settleTimes = (): void => {
+    for (const [id, a] of working.articles) {
+      const s = saved.articles.get(id);
+      if (s && s.title === a.title && s.doc === a.doc) a.editedAt = s.editedAt;
+    }
+  };
+
   const isBlank = (id: string): boolean => {
     const a = working.articles.get(id);
-    return !!a && drafts.has(id) && a.title === '' && isEmptyDoc(a.doc) && a.deletedAt === null;
+    return !!a && drafts.has(id) && a.title === '' && isEmptyDoc(a.doc) && a.notes === '[]' && a.deletedAt === null;
   };
   const modelDirty = (): boolean => {
     if (JSON.stringify(saved.cats) !== JSON.stringify(working.cats)) return true;
@@ -146,6 +160,8 @@ function run(seed: number, steps: number): string[] {
       articles.set(a.id, {
         title: a.title,
         doc: a.content.json,
+        notes: JSON.stringify(a.notes),
+        editedAt: a.editedAt,
         cat: a.categoryId,
         tags: [...a.tagIds],
         inherent: a.inherent,
@@ -183,6 +199,8 @@ function run(seed: number, steps: number): string[] {
       const expectDirty = !blank && (!s || !sameArticle(a, s));
       if (meta.dirty !== expectDirty) problem(`文章 ${id}：dirty 是 ${meta.dirty}，应为 ${expectDirty}`);
       if (meta.isNew !== !s) problem(`文章 ${id}：isNew 是 ${meta.isNew}，应为 ${!s}`);
+      if (meta.editedAt !== a.editedAt) problem(`文章 ${id}：修改时间是 ${meta.editedAt}，应为 ${a.editedAt}`);
+      if (meta.noteCount !== (JSON.parse(a.notes) as Note[]).length) problem(`文章 ${id}：有 ${meta.noteCount} 条批注，应为 ${a.notes}`);
       if (expectDirty) dirtyCount++;
     }
     for (const id of saved.articles.keys()) if (!working.articles.has(id)) dirtyCount++;
@@ -196,6 +214,9 @@ function run(seed: number, steps: number): string[] {
     const r = fresh.applyJournal(journal, now, new Set((journal.assets ?? []).map((a) => a.id)));
     if (r.skipped) problem(`恢复时跳过了 ${r.skipped} 篇`);
     diff(withoutBlank(working), readVault(fresh, false), '崩溃恢复');
+    for (const [id, a] of withoutBlank(working).articles) {
+      if (fresh.hasArticle(id) && fresh.getMeta(id).editedAt !== a.editedAt) problem(`崩溃恢复：文章 ${id} 的修改时间是 ${fresh.getMeta(id).editedAt}，应为 ${a.editedAt}`);
+    }
     imagesThere(fresh, [...withoutBlank(working).articles.values()].map((a) => a.doc), '崩溃恢复');
     if (fresh.isDirty !== dirty) problem(`恢复之后 isDirty 是 ${fresh.isDirty}，应为 ${dirty}`);
   };
@@ -213,11 +234,20 @@ function run(seed: number, steps: number): string[] {
       return;
     }
     const bytes = payloadOf(prepared); // 内容是 prepareSave 那一刻拍下的：之后的操作不能混进来
+    const historyOf = (id: string): string => JSON.stringify(vault.hasArticle(id) ? vault.getHistory(id).modified : null);
+    const historyBefore = new Map([...expectFile.articles.keys()].map((id) => [id, historyOf(id)]));
     prepared.commit();
     trace.push('  commit');
     lastPayload = bytes;
     const before = saved;
     saved = expectFile;
+    settleTimes();
+    for (const [id, a] of expectFile.articles) {
+      // 只写了批注（或者只改了类别、标签、日期）的文章，修改记录一条都不多
+      const s = before.articles.get(id);
+      const rewritten = !s || s.title !== a.title || s.doc !== a.doc;
+      if (vault.hasArticle(id) && !rewritten && historyOf(id) !== historyBefore.get(id)) problem(`文章 ${id}：正文没变，修改记录却变了`);
+    }
     for (const id of expectFile.articles.keys()) drafts.delete(id);
     diff(expectFile, readVault(vaultOf(bytes), false), '写进文件的内容');
     imagesThere(vaultOf(bytes), [...expectFile.articles.values()].map((a) => a.doc), '写进文件的内容');
@@ -252,6 +282,8 @@ function run(seed: number, steps: number): string[] {
         working.articles.set(meta.id, {
           title: withText ? meta.title : '',
           doc: JSON.stringify(withText ? vault.getDoc(meta.id) : doc()),
+          notes: '[]',
+          editedAt: meta.editedAt,
           cat,
           tags,
           inherent: meta.inherent,
@@ -261,7 +293,19 @@ function run(seed: number, steps: number): string[] {
       } else if (r < 0.4) {
         if (!id) return;
         const a = working.articles.get(id)!;
-        const input: { title?: string; doc?: DocJson } = {};
+        const input: ArticleInput = {};
+        if (rnd() < 0.35) {
+          // 写一条批注、改一条、删一条，或者改回上次保存的样子
+          const notes = JSON.parse(a.notes) as Note[];
+          const k = rnd();
+          if (k < 0.55 || !notes.length) {
+            const quote = rnd() < 0.3 ? null : pick(['甲', '乙丙', '一段话']);
+            const passage = quote === null ? null : { quote, before: '', after: '', at: rnd() < 0.2 ? null : 3 };
+            notes.push({ id: `n${n++}`, text: pick(['想法', '第二行\n也有', 'again']), createdAt: now, editedAt: now, passage });
+          } else if (k < 0.75) notes.splice(Math.floor(rnd() * notes.length), 1);
+          else pick(notes).text += '，又想了想';
+          input.notes = rnd() < 0.15 ? (JSON.parse(saved.articles.get(id)?.notes ?? '[]') as Note[]) : notes;
+        }
         if (rnd() < 0.6) {
           const s = saved.articles.get(id);
           const text = pick(texts);
@@ -272,11 +316,15 @@ function run(seed: number, steps: number): string[] {
         }
         if (rnd() < 0.4) input.title = rnd() < 0.3 ? '' : `标题${rnd() < 0.5 ? n++ : ''}`;
         trace.push(`update ${id} ${JSON.stringify(input).slice(0, 80)}`);
+        const rewrites = (input.doc !== undefined && JSON.stringify(input.doc) !== a.doc) || (input.title !== undefined && input.title !== a.title);
         vault.updateArticle(id, input, tick());
         if (input.doc) a.doc = JSON.stringify(input.doc);
         if (input.title !== undefined) a.title = input.title;
-        // 主进程见过它的内容或标题了：从此是普通文章，再清空也不算空白草稿。
-        if (a.title !== '' || !isEmptyDoc(a.doc)) drafts.delete(id);
+        if (input.notes) a.notes = JSON.stringify(input.notes);
+        if (rewrites) a.editedAt = now;
+        settleTimes();
+        // 主进程见过它的内容、标题或批注了：从此是普通文章，再清空也不算空白草稿。
+        if (a.title !== '' || !isEmptyDoc(a.doc) || a.notes !== '[]') drafts.delete(id);
       } else if (r < 0.5) {
         if (!id) return;
         const a = working.articles.get(id)!;

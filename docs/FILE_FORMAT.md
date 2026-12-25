@@ -3,7 +3,7 @@
 This document fully describes the on-disk format of `.jp` files. The format is public: with the password, the content can be extracted without this app.
 [`tools/decrypt.py`](../tools/decrypt.py) is a standalone Python implementation (a few hundred lines) written only from this document, and the automated tests use it to cross-check the files the app writes.
 
-Current versions: container version **2**, payload version **3**. All multi-byte integers are **big-endian**.
+Current versions: container version **2**, payload version **4**. All multi-byte integers are **big-endian**.
 
 ---
 
@@ -11,7 +11,7 @@ Current versions: container version **2**, payload version **3**. All multi-byte
 
 | Goal | Approach |
 | --- | --- |
-| Without the password, nothing can be learned except “this is a Journal Pad file” and the **approximate size** of its images and of everything else | Everything but the images (entries, titles, tags, categories, times, the number of entries and of images…) is in a single ciphertext block; the images are separate ciphertexts with no visible boundaries between them. The block and every image are padded up to a multiple of 64 KiB |
+| Without the password, nothing can be learned except “this is a Journal Pad file” and the **approximate size** of its images and of everything else | Everything but the images (entries, titles, notes, tags, categories, times, the number of entries and of images…) is in a single ciphertext block; the images are separate ciphertexts with no visible boundaries between them. The block and every image are padded up to a multiple of 64 KiB |
 | How long a save takes doesn’t depend on how many images the file already holds | Every image is encrypted once, with a random key of its own, and never touched again; a save rewrites only the block with the text and the index |
 | Any tampering or damage is detected | AES-256-GCM authenticated encryption, with the file header as additional authenticated data (AAD). The text is checked when the file is opened, an image whenever it is read |
 | Even weaker passwords are hard to brute-force | scrypt (N = 2¹⁸, r = 8, p = 1): each guess needs about 256 MiB of memory and half a second of CPU |
@@ -120,7 +120,7 @@ The padding makes the length of the sealed image a multiple of 65536. The key is
 ```
 offset  length  content
 0       4       magic, ASCII "JPDB"
-4       4       payload version (uint32, currently 3)
+4       4       payload version (uint32, currently 4)
 8       4       index length L (uint32)
 12      4       reserved, all zeros
 16      L       index: UTF-8 encoded JSON
@@ -129,7 +129,8 @@ offset  length  content
 
 The index holds all the metadata; the text isn’t in the index but is referenced through “content references” pointing into the content-block area. So opening a file only requires parsing the index, and text is read on demand; when saving, unchanged text is copied over as is.
 
-A reader must refuse any other payload version. Version 3 goes with container version 2: the index refers to images in the image area instead of the content-block area. This app doesn’t read earlier versions.
+Version 4 added notes (section 3.3) and changed nothing else, so a version 3 file is simply one without notes: this app reads both and always writes version 4. A reader must refuse any other payload version;
+earlier ones went with container version 1, where images were part of the payload.
 
 ### 3.1 Content references
 
@@ -147,7 +148,7 @@ Files containing any other codec value are refused.
 
 ```jsonc
 {
-  "v": 3,                      // payload version
+  "v": 4,                      // payload version
   "app": "0.1.0",              // version of the app that wrote the file (for troubleshooting only)
   "fileId": "…",               // random identifier of the file, fixed after creation
   "createdAt": 1796738400000,  // when the file was created (epoch milliseconds)
@@ -174,6 +175,7 @@ Files containing any other codec value are refused.
       "modified": [1796739000000, …],      // every modification time (complete record)
       "blob": [0, 812, 1],                 // content reference of the current text
       "assets": ["…"],                     // optional: ids of the images the current text uses (see below)
+      "notes": [ … ],                      // optional: the notes on this entry (section 3.3)
       "versions": [                        // earlier versions whose full content is still kept, old → new
         { "t": 1796739000000, "title": "The title back then", "words": 900, "blob": [812, 640, 1], "assets": ["…"] }
       ]
@@ -186,10 +188,10 @@ Files containing any other codec value are refused.
 }
 ```
 
-Notes:
+About these fields:
 
 - The **entry date** (`inherent`) is “which day and moment this entry is about”. The user decides it and it’s unrelated to physical time, so it’s stored as a string without a time zone; lexicographic order is chronological order.
-- **modified** is appended to on each save: an item is recorded only if the title or the text actually changed (the time is when the content was last edited). Changing only the category, tags or entry date doesn’t count as a modification.
+- **modified** is appended to on each save: an item is recorded only if the title or the text actually changed (the time is when the content was last edited). Changing only the category, tags, entry date or notes doesn’t count as a modification.
 - **versions** holds the “previous version” replaced at each save. To limit file size they’re thinned out automatically: all are kept within 24 hours; between 24 hours and 30 days, the last one in each whole hour is kept; beyond 30 days, the last one of each calendar day is kept. `modified` isn’t affected by thinning.
 - The order of categories and tags is the array order (the user can rearrange it).
 - **assets** lists the images. An image’s `id` is the first 16 bytes of the SHA-256 of its bytes, in base64url (22 characters), so the same image used any number of times,
@@ -204,12 +206,43 @@ Notes:
   an image that no entry or kept version uses any more is dropped from the index. A text may refer to an image that isn’t in the file
   (it couldn’t be recovered after a crash, for example). It is in this list all the same, but not among the file’s images; readers show it as missing.
 
-When reading, the index is validated field by field (types, out-of-range references, overlapping images, whether categories/tags/images exist, duplicate ids…), and the file is refused if anything is invalid.
+When reading, the index is validated field by field (types, out-of-range references, overlapping images, whether categories/tags/images exist, duplicate ids, malformed notes…), and the file is refused if anything is invalid.
 
 **Size.** The images in a file have no total limit (the header can describe 256 TiB of them); each can be at most 50 MiB, because an image is encrypted and decrypted in one piece.
 So is the text block, which together with the header can therefore be at most 2 GiB − 64 KiB; the app refuses to write a larger one rather than write a file it couldn’t open.
 
-**Compatibility rule**: when this app saves again, it writes out only the fields it knows, and unknown fields are dropped. So from now on, adding any field whose loss would cause problems requires bumping the payload version.
+**Compatibility rule**: when this app saves again, it writes out only the fields it knows, and unknown fields are dropped. So from now on, adding any field whose loss would cause problems requires bumping the payload version. (That is why notes did: an app that knows only version 3 would have dropped them at its next save.)
+
+### 3.3 Notes
+
+A note is something the user wrote about an entry when rereading it: what they think of a passage now. It belongs to the entry but is not part of its text, so the document tree (section 4) knows nothing about it,
+it is not in `versions`, `words` or `chars`, and adding, editing or deleting one changes neither `edited` nor `modified`.
+
+```jsonc
+"notes": [                               // in the order they were written; omitted when there are none
+  {
+    "id": "…",                           // unique within the entry
+    "text": "Who would have thought…",   // plain text, may contain \n; never blank, at most 20,000 UTF-16 code units
+    "createdAt": 1900077900000,          // when it was written (epoch milliseconds)
+    "editedAt": 1900077900000,           // when its text was last changed
+    "passage": {                         // the passage it is about; null = the entry as a whole
+      "quote": "listening to the waves",
+      "before": "he sea for a long time, ",
+      "after": " all afternoon and think",
+      "at": 106                          // where the passage starts in the plain text; null = it is no longer in the text
+    }
+  }
+]
+```
+
+- `quote`, `before` and `after` are taken from the entry’s plain text (one line per text block joined with `\n`, a `hardBreak` is `\n`, an image or any other inline node is U+FFFC; the same as for citations, section 4.1).
+  `quote` is the whole passage, of any length and without leading or trailing white space; `before` and `after` are up to 24 UTF-16 code units on each side, shorter only at the ends of the text.
+- `at` counts UTF-16 code units from the start of that plain text. The passage is written together with the text it is in, so in a file the app has saved, `quote` stands exactly at `at`.
+  A reader that finds something else there may look for `quote` elsewhere, using `before` and `after` to tell identical sentences apart, and otherwise treats the note as if `at` were `null`.
+- `at` is `null` once the passage has been deleted from the text or replaced as a whole. The other fields then hold what it was, and the app shows the note after the text.
+- Several notes may have the same passage. Each keeps its own copy; there is no other link between them.
+- `tools/decrypt.py --text` writes the notes after the text, oldest first, each under a line such as `〔批注 2030-03-18 08:25，批“listening to the waves”〕` (`批整篇` for a note on the whole entry,
+  `批“图片”` for one on an image, and `，正文里已经没有这段话` when `at` is `null`); `--list` shows how many notes an entry has.
 
 ---
 
@@ -379,6 +412,7 @@ The plaintext is again `uint64_be(length) ‖ content ‖ padding`, with the tot
   "articles": [             // the complete current state of each changed entry
     { "id": "…", "title": "…", "cat": "…", "tags": [], "inherent": "…",
       "created": 0, "edited": 0, "deleted": null, "words": 0, "chars": 0, "excerpt": "…",
+      "notes": [ … ],                                    // all notes on the entry, as in the index (3.3); omitted when it has none
       "doc": "{…JSON string of the document tree…}" }   // doc is omitted when the text didn’t change
   ],
   "purged": ["id of a permanently deleted entry", "…"],

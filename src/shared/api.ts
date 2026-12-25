@@ -8,6 +8,7 @@ import type { Lang } from './i18n';
 import type {
   ArticleFull,
   ArticleHistory,
+  ArticleInput,
   ArticlePatch,
   BootState,
   Category,
@@ -68,7 +69,7 @@ export interface InvokeApi {
   // ---- 文章 ----
   createArticle(input: { categoryId: string; inherent?: string; title?: string; doc?: DocJson; tagIds?: string[] }): Change;
   getArticle(id: string): ArticleFull;
-  updateArticle(id: string, input: { title?: string; doc?: DocJson }): Change;
+  updateArticle(id: string, input: ArticleInput): Change;
   setArticleMeta(id: string, patch: ArticlePatch): Change;
   trashArticles(ids: string[]): Change;
   restoreArticles(ids: string[]): Change;
@@ -90,7 +91,7 @@ export interface InvokeApi {
   getImage(id: string): { type: ImageType; bytes: Uint8Array };
   /** “图片另存为…”：弹出保存对话框，把原图存出去。返回是否存了。 */
   saveImage(id: string): boolean;
-  /** ids 这些文章每天实际写了多少字（从历史版本推算），按日期从旧到新；没动笔的日子不在里面。 */
+  /** ids 这些文章每天实际写了多少字（正文从历史版本推算，批注算在写它的那天），按日期从旧到新；没动笔的日子不在里面。 */
   getWritingLog(ids: string[]): DayWords[];
 
   // ---- 类别与标签 ----
@@ -115,6 +116,8 @@ export interface ContextMenuSpec {
   cut: boolean;
   copy: boolean;
   paste: boolean;
+  /** 能写的批注：选中了一段话，批的就是它（passage）；没有选中，批整篇（entry）。只读的文章里是 null。 */
+  note: 'passage' | 'entry' | null;
   /** 点在图片上：多一项“图片另存为…”。 */
   image: boolean;
   /** 点在表格里：表格的那些操作，以及哪几项能用（只读的文章里是 null）。 */
@@ -165,6 +168,8 @@ export type Command =
   | 'copyCitation'
   | 'pasteCitation'
   | 'citeBack'
+  | 'annotate'
+  | 'toggleNotes'
   | 'insertImage'
   | 'insertTable'
   | 'insertChat'

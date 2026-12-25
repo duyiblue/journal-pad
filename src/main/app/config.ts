@@ -52,6 +52,7 @@ export function sanitizePrefs(raw: unknown, base: Prefs = DEFAULT_PREFS): Prefs 
     showExcerpt: typeof r.showExcerpt === 'boolean' ? r.showExcerpt : base.showExcerpt,
     citeShow: CITE_SHOWS.includes(r.citeShow as CiteShow) ? (r.citeShow as CiteShow) : base.citeShow,
     citeParen: typeof r.citeParen === 'boolean' ? r.citeParen : base.citeParen,
+    showNotes: typeof r.showNotes === 'boolean' ? r.showNotes : base.showNotes,
   };
 }
 

@@ -875,7 +875,7 @@ describe('一段话在正文里的位置', () => {
   it('取一段话、再把它找回来：跨段、带硬换行、夹着别的引用都对得上', async () => {
     const r = (rig = await bootRenderer());
     const { main, actions, controller } = r;
-    const { flatten, locate, passageAt } = await citationModule();
+    const { flatten, locate, passageAt } = await import('../../src/renderer/src/editor/passage');
     const a = await write(r, '甲', 1, '被引的');
     actions.copyCitation();
     await write(r, '乙', 2, '第一段文字');

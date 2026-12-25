@@ -1,4 +1,4 @@
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, CaseSensitive, Plus, Search, Trash2, WholeWord, X } from 'lucide-react';
+import { ArrowDownWideNarrow, ArrowUpNarrowWide, CaseSensitive, PenLine, Plus, Search, Trash2, WholeWord, X } from 'lucide-react';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { Range } from '../../../shared/search';
 import { formatStampCompact, stampWeekday } from '../../../shared/time';
@@ -60,8 +60,12 @@ interface RowProps {
 const ArticleRow = memo(function ArticleRow({ meta, unsynced, hit, active, compact, showWords, categoryName, tagNames, countCap }: RowProps) {
   // 行是 memo 过的：父组件不重画时它也不重画，所以自己订阅语言，换语言时才会跟着变。
   const t = useT();
+  const hits = hit ? hit.count + hit.noteCount : 0;
   const body = hit?.snippet ? (
-    <Highlighted text={hit.snippet.text} ranges={[hit.snippet.range]} />
+    <>
+      {hit.count === 0 && <span className="row-from-note">{t.list.fromNote}</span>}
+      <Highlighted text={hit.snippet.text} ranges={[hit.snippet.range]} />
+    </>
   ) : (
     meta.excerpt || <span className="muted">{t.list.blank}</span>
   );
@@ -81,8 +85,12 @@ const ArticleRow = memo(function ArticleRow({ meta, unsynced, hit, active, compa
         <span className={`row-title-text ${meta.title ? '' : 'untitled'}`}>
           {meta.title ? <Highlighted text={meta.title} ranges={hit?.titleRanges ?? []} /> : t.common.untitled}
         </span>
-        {hit && hit.count > 0 && (
-          <span className="row-hits">{hit.count >= countCap ? t.list.hits(countCap, true) : t.list.hits(hit.count, false)}</span>
+        {hits > 0 && <span className="row-hits">{hits >= countCap ? t.list.hits(countCap, true) : t.list.hits(hits, false)}</span>}
+        {meta.noteCount > 0 && (
+          <span className="row-notes" title={t.list.notes(meta.noteCount)} data-testid="row-notes">
+            <PenLine size={11} />
+            {meta.noteCount}
+          </span>
         )}
         {showWords && <span className="row-words">{t.common.words(meta.words)}</span>}
       </div>
@@ -270,7 +278,7 @@ export function ArticleList(): React.JSX.Element {
   // 中栏可以拖得很窄：搜索框里的提示放不下就换成短的；排序那一排放不下，“新建文章”就只留图标。
   const searchHint = useFittingPlaceholder(searchRef, t.list.searchPlaceholder, t.list.searchPlaceholderShort);
   useTightWhenOverflowing(toolsRef, [t, inTrash, sortKey]);
-  const totalMatches = hits ? sorted.reduce((n, a) => n + (hits.get(a.id)?.count ?? 0), 0) : 0;
+  const matchesIn = (where: 'count' | 'noteCount'): number => (hits ? sorted.reduce((n, a) => n + (hits.get(a.id)?.[where] ?? 0), 0) : 0);
   const totalWords = useMemo(() => sorted.reduce((n, a) => n + a.words, 0), [sorted]);
   const hasChips = nav.kind === 'category' || tagFilter.length > 0 || timeSel !== null;
 
@@ -401,7 +409,7 @@ export function ArticleList(): React.JSX.Element {
             )}
             {query && (
               <span className="chip-note" data-testid="search-summary">
-                {searching ? t.list.searching : t.list.found(sorted.length, totalMatches)}
+                {searching ? t.list.searching : t.list.found(sorted.length, matchesIn('count'), matchesIn('noteCount'))}
               </span>
             )}
             {(tagFilter.length > 0 || timeSel || query) && (

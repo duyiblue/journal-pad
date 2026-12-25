@@ -1,4 +1,4 @@
-import { CalendarRange, ChevronDown, ChevronRight, Files, Folder, Hash, Plus, Settings2, Trash2 } from 'lucide-react';
+import { CalendarRange, ChevronDown, ChevronRight, Files, Folder, Hash, PenLine, Plus, Settings2, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { promptNewCategory, promptNewTag, setNav, setTimeSel, toggleTagFilter } from '../actions';
 import { buildCounts } from '../derive';
@@ -66,6 +66,17 @@ export function Sidebar(): React.JSX.Element {
           onClick={() => setNav({ kind: 'all' })}
           testId="nav-all"
         />
+        {/* 从来没写过批注的话，不多出这一项 */}
+        {(counts.noted > 0 || nav.kind === 'noted') && (
+          <Item
+            active={nav.kind === 'noted'}
+            icon={<PenLine size={15} />}
+            label={t.sidebar.noted}
+            count={counts.noted}
+            onClick={() => setNav(nav.kind === 'noted' ? { kind: 'all' } : { kind: 'noted' })}
+            testId="nav-noted"
+          />
+        )}
 
         <div className="side-head">
           <span>{t.sidebar.categories}</span>

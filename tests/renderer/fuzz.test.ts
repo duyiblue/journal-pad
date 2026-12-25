@@ -1,10 +1,11 @@
 /**
  * 随机交错测试：把打字、改格式、用格式刷、引用（复制、粘贴、点过去、返回）、图片、表格和聊天记录（放图片要等主进程存好，期间别的操作照常）、
- * 改标题、切换、新建、删除、还原、撤销、保存……按随机的顺序和间隔混在一起，
+ * 批注（写、再批一条、改、删、收起）、改标题、切换、新建、删除、还原、撤销、保存……按随机的顺序和间隔混在一起，
  * 线路延迟和写盘耗时（保存要多久才写完）也各不相同，然后检查“无论怎么交错都必须成立”的几条：
  *
  *   每一步之后  界面上的“当前文章”和编辑器显示的是同一篇
- *   全部停下后  每篇文章在主进程里的内容，正是它最后一次在屏幕上时的样子（正文和标题）
+ *               写下的批注，不亲手删就一直在，正文怎么改都不会少一条
+ *   全部停下后  每篇文章在主进程里的内容，正是它最后一次在屏幕上时的样子（正文、标题和批注）
  *               有内容的文章一篇都不会少；没人碰过的空白草稿一篇都不会多
  *               界面记着的元数据、“有改动”标记和主进程一致
  *               没有任何报错
@@ -45,7 +46,7 @@ import type { ConfirmOptions } from '../../src/shared/api';
 import { JournalPadError } from '../../src/shared/errors';
 import { docAssets } from '../../src/shared/assets';
 import { docToText } from '../../src/shared/text';
-import type { ChatOp, DocJson, TableOp } from '../../src/shared/types';
+import type { ArticleInput, ChatOp, DocJson, TableOp } from '../../src/shared/types';
 import { bootRenderer, sleep, typeText } from './harness';
 
 function mulberry32(a: number): () => number {
@@ -81,6 +82,9 @@ async function run(seed: number, mode: Mode, steps: number): Promise<{ problems:
   /** 每篇文章最后一次在屏幕上时的样子。 */
   const lastDoc = new Map<string, string>();
   const lastTitle = new Map<string, string>();
+  const lastNotes = new Map<string, string>();
+  /** 每篇文章该有哪些批注（id），以及那时放弃过几次修改：放弃修改会把没保存的批注一起丢掉，之后从头算起。 */
+  const noteIds = new Map<string, { ids: Set<string>; reverted: number }>();
   /** 在屏幕上出现过的文章（放弃修改之后 lastDoc 会清空，这个不清）。 */
   const seen = new Set<string>();
   let n = 0;
@@ -106,8 +110,8 @@ async function run(seed: number, mode: Mode, steps: number): Promise<{ problems:
       return state;
     };
     const realUpdate = main.handlers.updateArticle!;
-    main.handlers.updateArticle = (id: string, input: { doc?: DocJson }) => {
-      if (input?.doc && rejecting.has(id)) throw new JournalPadError('INVALID', '单篇文章内容过大');
+    main.handlers.updateArticle = (id: string, input: ArticleInput) => {
+      if ((input?.doc || input?.notes) && rejecting.has(id)) throw new JournalPadError('INVALID', '单篇文章内容过大');
       return realUpdate(id, input);
     };
     const realSave = main.handlers.save!;
@@ -135,6 +139,12 @@ async function run(seed: number, mode: Mode, steps: number): Promise<{ problems:
       seen.add(shown);
       lastDoc.set(shown, JSON.stringify(controller.editor.getJSON()));
       lastTitle.set(shown, getState().titleDraft);
+      const { notes } = controller;
+      lastNotes.set(shown, JSON.stringify(notes));
+      const ids = new Set(notes.map((x) => x.id));
+      const known = noteIds.get(shown);
+      if (known?.reverted === reverted) for (const id of known.ids) if (!ids.has(id)) problems.push(`文章 ${shown} 的批注 ${id} 不见了（第 ${trace.length} 步之后）`);
+      noteIds.set(shown, { ids, reverted });
     }
   };
   // 图片是过一会儿才放进来的，放进来的那一刻它就在屏幕上。这一刻可能正赶上点了别的文章、内容还在路上：
@@ -188,6 +198,7 @@ async function run(seed: number, mode: Mode, steps: number): Promise<{ problems:
         }
         lastDoc.clear();
         lastTitle.clear();
+        lastNotes.clear();
       };
       if (rnd() < 0.5) {
         await main.settle();
@@ -331,7 +342,42 @@ async function run(seed: number, mode: Mode, steps: number): Promise<{ problems:
           trace.push('cite-back');
           void actions.citeBack();
         }
-      } else if (r < 0.955) {
+      } else if (r < 0.94) {
+        // 批注：对随便选中的一段（或者整篇）写一条，有时写完，有时写到一半就去干别的；在旧的上面再批一条、改一条、删一条；收起或显示。
+        if (cur && controller.editor.isEditable && mayType) {
+          const { notes } = controller;
+          const how = rnd();
+          const view = controller.editor.view;
+          const tok = `［${n++}］`;
+          if (how < 0.5 || !notes.length) {
+            const saved = view.state.selection.toJSON();
+            const { doc } = view.state;
+            const ends = [Math.floor(rnd() * (doc.content.size + 1)), Math.floor(rnd() * (doc.content.size + 1))].sort((a, b) => a - b);
+            view.dispatch(view.state.tr.setSelection(TextSelection.between(doc.resolve(ends[0]!), doc.resolve(ends[1]!))));
+            trace.push(`note ${tok} -> ${cur}`);
+            actions.annotate();
+            controller.writeNote(tok);
+            view.dispatch(view.state.tr.setSelection(Selection.fromJSON(view.state.doc, saved)));
+          } else if (how < 0.65) {
+            trace.push(`note-again ${tok} -> ${cur}`);
+            controller.annotateAgain(pick(notes).id);
+            controller.writeNote(tok);
+          } else if (how < 0.85) {
+            trace.push(`note-edit ${tok} -> ${cur}`);
+            controller.editNote(pick(notes).id);
+            controller.writeNote(rnd() < 0.3 ? '' : tok); // 删空了的，存下来的还是原来那条
+          } else if (how < 0.95) {
+            const { id } = pick(notes);
+            trace.push(`note-remove ${id} -> ${cur}`);
+            noteIds.get(cur)?.ids.delete(id);
+            controller.removeNote(id);
+          } else {
+            trace.push('notes-toggle');
+            actions.toggleNotes();
+          }
+          if (rnd() < 0.6) controller.finishNote();
+        }
+      } else if (r < 0.962) {
         // 格式：随手改一处的格式，或者用格式刷（工具栏上的刷子 / “复制格式、粘贴格式”）把一处的格式刷到另一处。
         // 做完把光标放回原处：改格式不挪动位置，之后打的字还是落在原来的地方。
         if (cur && controller.editor.isEditable && mayType) {
@@ -374,7 +420,7 @@ async function run(seed: number, mode: Mode, steps: number): Promise<{ problems:
             view.dispatch(view.state.tr.setSelection(Selection.fromJSON(view.state.doc, saved)));
           }
         }
-      } else if (r < 0.975) {
+      } else if (r < 0.98) {
         // 物体：放一张图片（要等主进程存好、量出大小，这期间别的操作照常进行）、放一个表格、放一段聊天记录、
         // 对一个表格（一段聊天记录）做一种操作、改一个物体的对齐、在一个物体的题注里写字。
         if (cur && controller.editor.isEditable && mayType) {
@@ -472,8 +518,11 @@ async function run(seed: number, mode: Mode, steps: number): Promise<{ problems:
       if (!vault.hasArticle(id)) {
         if (maybeGone.has(id)) continue; // 用户亲手永久删除的
         const text = docToText(JSON.parse(doc) as DocJson).trim();
-        if (text !== '' || title !== '') problems.push(`有内容的文章 ${id} 不见了（标题“${title}”，正文“${text}”）`);
+        if (text !== '' || title !== '' || lastNotes.get(id) !== '[]') problems.push(`有内容的文章 ${id} 不见了（标题“${title}”，正文“${text}”，批注 ${lastNotes.get(id)}）`);
         continue;
+      }
+      if (JSON.stringify(vault.getNotes(id)) !== lastNotes.get(id)) {
+        problems.push(`文章 ${id} 的批注：主进程里是 ${JSON.stringify(vault.getNotes(id))}，最后在屏幕上是 ${lastNotes.get(id)}`);
       }
       if (normalize(vault.getDoc(id)) !== doc) {
         problems.push(`文章 ${id} 的正文：主进程里是“${main.text(id)}”，最后在屏幕上是“${docToText(JSON.parse(doc) as DocJson)}”`);
@@ -535,6 +584,7 @@ async function run(seed: number, mode: Mode, steps: number): Promise<{ problems:
           continue;
         }
         if (JSON.stringify(disk.vault.getDoc(a.id)) !== JSON.stringify(vault.getDoc(a.id))) problems.push(`文章 ${a.id}：文件里的正文和内存里的不一样`);
+        if (JSON.stringify(disk.vault.getNotes(a.id)) !== JSON.stringify(a.notes)) problems.push(`文章 ${a.id}：文件里的批注和内存里的不一样`);
         for (const image of docAssets(disk.vault.getDoc(a.id))) {
           try {
             await disk.readImage(image);

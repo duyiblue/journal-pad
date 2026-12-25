@@ -8,10 +8,10 @@
  *   1. 生成一个用“正式强度”密钥派生（scrypt N = 2^18）加密的示例文件；
  *   2. 启动打包好的应用并让它打开这个文件：第一次打开先选界面语言（这里选英文，顺便确认英文那套文案在包里），
  *      然后错误的密码被拒绝，正确的密码能进去；
- *   3. 新建一篇文章、加粗、保存；粘贴一张 PNG 和一张 HEIC 照片（显示 HEIC 用的 JPEG 由 macOS 自己转），都显示得出来，再保存；
+ *   3. 新建一篇文章、加粗、保存；粘贴一张 PNG 和一张 HEIC 照片（显示 HEIC 用的 JPEG 由 macOS 自己转），都显示得出来，再保存；写一条批注，保存；
  *      确认自带的字体都在包里、读得进来；确认这期间整个进程树没有任何对外的网络连接；
- *   4. 退出后用独立的 Python 解密工具确认改动和图片确实写进了文件（两张都是原图，一字节不差），且磁盘上没有明文（图片的字节也算）；
- *   5. 再启动一次：不再问语言，仍是英文界面；从“最近打开”进入，确认内容和格式都在。
+ *   4. 退出后用独立的 Python 解密工具确认改动、批注和图片确实写进了文件（两张都是原图，一字节不差），且磁盘上没有明文（图片的字节也算）；
+ *   5. 再启动一次：不再问语言，仍是英文界面；从“最近打开”进入，确认内容、格式和批注都在。
  *
  * 动手之前先核对成品的 Info.plist：应用名、标识、关联的文件扩展名都和配置一致。
  *
@@ -39,6 +39,8 @@ const PASSWORD = 'correct-horse-battery'; // 示例文件的密码（见 tests/u
 const SEEDED = 25;
 const TITLE = '成品验证';
 const BODY = '这一段是在打包后的应用里写下的';
+const LINE = '照片下面又写了一句';
+const NOTE = '后来再看这张照片，想法变了';
 /** 自带的字体（字体文件在应用里的那几款，见 src/renderer/src/styles/fonts.ts）。 */
 const BUNDLED_FAMILIES = ['Noto Serif SC', 'Noto Sans SC', 'LXGW WenKai', 'Zhuque Fangsong', 'Tinos', 'Arimo', 'Source Code Pro'];
 
@@ -277,13 +279,26 @@ async function main() {
     const { birthtimeMs } = await stat(file);
     if (imageArea(withImages).length === 0) fail('图片没有写进文件的图片区');
     await page.keyboard.press('Meta+ArrowDown');
-    await page.keyboard.type('照片下面又写了一句');
+    await page.keyboard.type(LINE);
     await page.keyboard.press('Meta+s');
     await waitFor('又保存了一次', async () => !(await readFile(file)).equals(withImages));
     await waitFor('保存完成', async () => !/dirty/.test((await page.getByTestId('save-state').getAttribute('class')) ?? ''));
     if (!imageArea(await readFile(file)).equals(imageArea(withImages))) fail('只改了文字，文件里的图片却动了');
     if ((await stat(file)).birthtimeMs !== birthtimeMs) fail('保存时没有用上克隆，图片又重新写了一遍');
     step('又写了一句再保存：文件里的图片原封不动，没有重写');
+
+    // 批注：选中刚写的那一句，点工具栏上的按钮，写在它下面
+    const withoutNote = await readFile(file);
+    await page.keyboard.press('Shift+Meta+ArrowLeft');
+    await page.getByTestId('tb-annotate').click();
+    await page.getByTestId('note-input').waitFor();
+    await page.keyboard.type(NOTE);
+    await page.keyboard.press('Escape');
+    await waitFor('批注写在那句话下面', async () => (await page.locator('.jp-noted').innerText()) === LINE && (await page.getByTestId('note-text').innerText()) === NOTE);
+    await page.keyboard.press('Meta+s');
+    await waitFor('批注存进文件', async () => !(await readFile(file)).equals(withoutNote));
+    await waitFor('保存完成', async () => !/dirty/.test((await page.getByTestId('save-state').getAttribute('class')) ?? ''));
+    step('选中一句话，写一条批注，保存');
 
     // 自带字体：每一款都读得进来（放在查网络连接之前：读字体也不许碰网络）；许可文件带在成品里
     const faces = await page.evaluate(
@@ -310,7 +325,7 @@ async function main() {
     if (after.equals(before)) fail('保存之后文件没有变化');
     if (after.length % 65536 !== 0 || after[10] !== 18) fail('保存后的文件长度或密钥派生参数不对');
     // config.json 里会有文件路径（含文件名“成品验证”），所以标题那几个字只在文件本体里检查。
-    const secrets = [BODY, PASSWORD, '日记', '今天起得很早'].map((text) => Buffer.from(text));
+    const secrets = [BODY, LINE, NOTE, PASSWORD, '日记', '今天起得很早'].map((text) => Buffer.from(text));
     // 图片也是内容：它压缩之后的那段字节不能原样出现在磁盘上
     const idat = png.subarray(png.indexOf('IDAT') + 4, png.indexOf('IDAT') + 4 + 48);
     secrets.push(idat, heic.subarray(-48));
@@ -338,6 +353,7 @@ async function main() {
         fail(`解密出来的文章数量不对（${data.articles.length} 篇，应为 ${SEEDED + 1}；其中没有标题的 ${untitled} 篇），或者找不到刚写的那一篇（${written ? '找到了' : '没找到'}）`);
       }
       if (!JSON.stringify(written).includes(BODY) || !JSON.stringify(written).includes('bold')) fail('刚写的内容或格式没有写进文件');
+      if (written.notes?.length !== 1 || written.notes[0].text !== NOTE || written.notes[0].passage?.quote !== LINE) fail(`批注没有原样写进文件：${JSON.stringify(written.notes)}`);
       const exported = join(tmp, 'images');
       await mkdir(exported);
       execFileSync('python3', [join(ROOT, 'tools', 'decrypt.py'), file, '--images', exported], { env: { ...process.env, JOURNAL_PAD_PASSWORD: PASSWORD }, stdio: 'ignore' });
@@ -347,7 +363,7 @@ async function main() {
       if (names.length !== 2 || pngs.length !== 1 || heics.length !== 1) fail(`导出的图片不对：${names.join('、') || '一张都没有'}`);
       if (!(await readFile(join(exported, pngs[0]))).equals(png)) fail('导出的 PNG 和粘贴进去的不是同一份字节');
       if (!(await readFile(join(exported, heics[0]))).equals(heic)) fail('导出的 HEIC 和粘贴进去的不是同一份字节');
-      step(`独立的 Python 工具解密成功：${data.articles.length} 篇，刚写的那一篇内容和格式都在；两张图片都在，都是原图，一字节不差`);
+      step(`独立的 Python 工具解密成功：${data.articles.length} 篇，刚写的那一篇内容、格式和批注都在；两张图片都在，都是原图，一字节不差`);
     }
 
     // 5. 再次启动：不再问语言；从“最近打开”进入
@@ -366,8 +382,9 @@ async function main() {
     await page.getByTestId('search-input').fill(BODY);
     await page.getByTestId('article-row').first().click();
     await waitFor('重新打开后看到刚写的文章', async () => (await page.locator('.page-body .jp-doc strong').innerText()) === BODY);
+    if ((await page.getByTestId('note-text').innerText()) !== NOTE) fail('重新打开后批注不对');
     if (await page.getByTestId('dlg-recovery').count()) fail('正常退出之后不应该出现“恢复”提示');
-    step('重新启动：记得英文界面，不再问语言；从“最近打开”进入，内容和格式都在，没有多余的恢复提示');
+    step('重新启动：记得英文界面，不再问语言；从“最近打开”进入，内容、格式和批注都在，没有多余的恢复提示');
     await quit(app);
     app = null;
 

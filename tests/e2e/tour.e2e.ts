@@ -4,10 +4,7 @@
  */
 import { expect, test } from '@playwright/test';
 import { join } from 'node:path';
-import { addTag, answerPrompt, createFile, doc, generateFile, launch, openFile, save, spot, writeArticle, writePng, type Running } from './helpers';
-
-/** 把光标移到正文末尾的按键（macOS 上 End 键只滚动、不移动光标）。 */
-const DOC_END = process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End';
+import { addTag, answerPrompt, createFile, doc, DOC_END, dragOver, generateFile, launch, openFile, save, spot, writeArticle, writePng, type Running } from './helpers';
 
 let r: Running;
 test.afterEach(async () => {
@@ -143,6 +140,39 @@ async function chatShots(name: string, words: { title: string; lead: string; who
   await r.shot(`${name}-9-chat`);
 }
 
+/**
+ * 批注：回到 title 那篇，在末尾添一段 more；隔几年回来写三条批注（时钟拨到那几天）：两条批 passage，一条批整篇。截一张图（name-10-notes）。
+ */
+async function noteShots(name: string, words: { title: string; more: string; passage: string; notes: [when: string, text: string][]; whole: [when: string, text: string] }): Promise<void> {
+  const { page } = r;
+  await page.getByTestId('article-row').filter({ hasText: words.title }).click();
+  await expect(page.getByTestId('title-input')).toHaveValue(words.title);
+  await doc(r).click();
+  await page.keyboard.press(DOC_END);
+  await page.keyboard.press('Enter');
+  await page.keyboard.type(words.more);
+  const input = page.getByTestId('note-input');
+  for (const [when, text] of words.notes) {
+    await page.clock.setFixedTime(new Date(when));
+    await dragOver(r, words.passage);
+    await page.getByTestId('tb-annotate').click();
+    await expect(input).toBeFocused();
+    await page.keyboard.type(text);
+    await page.keyboard.press('Escape');
+  }
+  await page.clock.setFixedTime(new Date(words.whole[0]));
+  await page.getByTestId('tb-annotate').click();
+  await expect(input).toBeFocused();
+  await page.keyboard.type(words.whole[1]);
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('note')).toHaveCount(3);
+  await save(r);
+  await page.locator('.editor-scroll').evaluate((el) => (el.scrollTop = 0));
+  await page.getByTestId('note').first().hover();
+  await page.waitForTimeout(300);
+  await r.shot(`${name}-10-notes`);
+}
+
 test('界面巡览', async () => {
   r = await launch();
   await createFile(r);
@@ -246,6 +276,18 @@ test('界面巡览', async () => {
     lines: ['<到了吗？', '>还有两站，地铁上人特别多，信号也不好', '<不急，我先点菜。你想吃什么？', '>都行！要不来个汽锅鸡', '<好，再加一份米线'],
     caption: '出站之前',
     tail: '鸡汤很鲜，一直聊到店里打烊才走。',
+  });
+
+  // 批注
+  await noteShots('tour', {
+    title: '周末去了海边',
+    more: '小林说，以后每年都要来一次。我说好。',
+    passage: '听了一下午的海浪',
+    notes: [
+      ['2027-12-05T22:10', '去年的今天。那时候以为只是普通的一个周末。'],
+      ['2030-03-18T08:25', '又读到这里。已经想不起那天在烦什么了，只记得风。'],
+    ],
+    whole: ['2030-03-18T08:31', '写得很平静，可是每一句都在舍不得。后来真的每年都去了。'],
   });
 });
 
@@ -361,6 +403,18 @@ test('界面巡览（英文界面）', async () => {
     lines: ['<Are you here yet?', '>Two more stops. The train is packed and I keep losing signal', '<No rush, I’ll order. What would you like?', '>Anything! Maybe the steam-pot chicken?', '<Sure, and some rice noodles'],
     caption: 'Just before my stop',
     tail: 'The broth was wonderful. We stayed until they closed.',
+  });
+
+  // 批注
+  await noteShots('tour-en', {
+    title: 'A Weekend by the Sea',
+    more: 'Lin said we should come back every year. I said yes.',
+    passage: 'listening to the waves',
+    notes: [
+      ['2027-12-05T22:10', 'A year ago today. I thought it was just an ordinary weekend.'],
+      ['2030-03-18T08:25', 'Here again. I can’t remember what was troubling me back then, only the wind.'],
+    ],
+    whole: ['2030-03-18T08:31', 'Such calm sentences, and every one of them is reluctant to leave. We did go back every year.'],
   });
 });
 

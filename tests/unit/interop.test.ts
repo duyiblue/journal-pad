@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FileSession } from '../../src/main/fileSession';
 import { DEFAULT_ALIGN, docToText } from '../../src/shared/text';
-import type { DocJson } from '../../src/shared/types';
+import type { DocJson, Note } from '../../src/shared/types';
 import { doc, makeTempEnv, type TempEnv } from './helpers';
 
 const TOOL = join(__dirname, '..', '..', 'tools', 'decrypt.py');
@@ -214,6 +214,58 @@ describe.skipIf(!python)('与独立的 Python 解密实现互通', () => {
     const body = readFileSync(join(out, readdirSync(out)[0]!), 'utf8');
     expect(body).toContain(`前面\n〔图片 ${img}.png：傍晚的海边〕\n〔图片 ${heic}.heic〕\n日期 | 去了哪儿\n周六 | 海边\n一整天都在下雨\n`);
     expect(body).toContain('小林：到了吗\n我：还有两站 你先点菜\n〔和小林的聊天记录：约饭〕\n对方：到了吗\n我：还有两站 你先点菜\n〔聊天记录〕');
+  });
+
+  it('批注：Python 读到的每一项都一样，那段话就在记着的位置上；导出纯文本时写在正文后面，写明什么时候写的、批的是哪句', async () => {
+    const password = 'annotations';
+    const file = t.file('notes.jp');
+    const s = await FileSession.create(file, password, t.env);
+    const diary = s.vault.addCategory('日记', t.clock.now).id;
+    const obj = String.fromCharCode(0xfffc);
+    const body = doc('风很大。', '听了一下午的海浪，什么也没想。');
+    const note = (id: string, text: string, when: string, passage: Note['passage']): Note => {
+      const createdAt = new Date(when).getTime();
+      return { id, text, createdAt, editedAt: createdAt, passage };
+    };
+    const notes = [
+      note('b', '又读到这里。\n只记得风。', '2030-03-18T08:25:00', { quote: '听了一下午的海浪', before: '风很大。\n', after: '，什么也没想。', at: 5 }),
+      note('a', '去年的今天。', '2027-12-05T22:10:00', { quote: '听了一下午的海浪', before: '风很大。\n', after: '，什么也没想。', at: 5 }),
+      note('c', '写得很平静。', '2030-03-18T08:31:00', null),
+      note('d', '那时候还不敢写出来。', '2030-03-18T08:40:00', { quote: '其实很难过', before: '什么也没想。', after: '', at: null }),
+      note('e', '这张照片呢？', '2030-03-18T08:50:00', { quote: obj, before: '', after: '\n', at: null }),
+    ];
+    const id = s.vault.createArticle({ categoryId: diary, title: '周末去了海边', doc: body }, t.clock.now).id;
+    s.vault.updateArticle(id, { notes }, t.clock.now);
+    s.vault.createArticle({ categoryId: diary, title: '没有批注的', doc: doc('…') }, t.clock.now);
+    await s.save();
+    await s.close('discard');
+
+    const env = { ...process.env, JOURNAL_PAD_PASSWORD: password };
+    const db = JSON.parse(execFileSync(python!, [TOOL, file, '--json', '-'], { env }).toString('utf8')) as {
+      articles: { id: string; doc: DocJson; notes?: Note[] }[];
+    };
+    const read = db.articles.find((x) => x.id === id)!;
+    expect(read.notes).toEqual(notes);
+    expect(docToText(read.doc).slice(5, 5 + 8)).toBe('听了一下午的海浪');
+    expect(db.articles.filter((x) => 'notes' in x)).toHaveLength(1);
+
+    const listing = execFileSync(python!, [TOOL, file, '--list'], { env }).toString('utf8').split('\n');
+    expect(listing.find((line) => line.includes('周末去了海边'))).toContain('批注5条');
+    expect(listing.find((line) => line.includes('没有批注的'))).not.toContain('批注5条');
+
+    const out = join(t.dir, 'notes-text');
+    execFileSync(python!, [TOOL, file, '--text', out], { env });
+    const text = readFileSync(join(out, readdirSync(out).find((f) => f.includes('周末去了海边'))!), 'utf8');
+    expect(text.slice(text.indexOf('风很大。\n听'))).toBe(
+      [
+        '风很大。\n听了一下午的海浪，什么也没想。\n\n',
+        '〔批注 2027-12-05 22:10，批“听了一下午的海浪”〕\n去年的今天。\n',
+        '〔批注 2030-03-18 08:25，批“听了一下午的海浪”〕\n又读到这里。\n只记得风。\n',
+        '〔批注 2030-03-18 08:31，批整篇〕\n写得很平静。\n',
+        '〔批注 2030-03-18 08:40，批“其实很难过”，正文里已经没有这段话〕\n那时候还不敢写出来。\n',
+        '〔批注 2030-03-18 08:50，批“图片”，正文里已经没有这段话〕\n这张照片呢？\n',
+      ].join('\n'),
+    );
   });
 
   it('一张图片坏了：Python 说出是哪一张，别的照样导出', async () => {

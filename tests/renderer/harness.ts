@@ -21,7 +21,7 @@ import { toErrorInfo, JournalPadError } from '../../src/shared/errors';
 // 界面那一侧的在 bootRenderer 里随界面模块一起重新加载，是另一份——正像真实应用里两个进程各有一份。
 import { setLang as setMainLang, type Lang } from '../../src/shared/i18n';
 import { DEFAULT_ALIGN, docToText, LEAF_PLACEHOLDER } from '../../src/shared/text';
-import { DEFAULT_PREFS, type BootState, type Change, type DocJson, type Prefs, type RecoveryInfo } from '../../src/shared/types';
+import { DEFAULT_PREFS, type ArticleInput, type BootState, type Change, type DocJson, type Prefs, type RecoveryInfo } from '../../src/shared/types';
 import { makeTempEnv, type TempEnv } from '../unit/helpers';
 
 export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -280,8 +280,8 @@ export class FakeMain {
 
     createArticle: (input: Parameters<FileSession['vault']['createArticle']>[0]) =>
       this.changed({ articles: [this.need().vault.createArticle(input, Date.now())] }),
-    getArticle: (id: string) => ({ meta: this.need().vault.getMeta(id), doc: this.need().vault.getDoc(id) }),
-    updateArticle: (id: string, input: { title?: string; doc?: DocJson }) =>
+    getArticle: (id: string) => ({ meta: this.need().vault.getMeta(id), doc: this.need().vault.getDoc(id), notes: this.need().vault.getNotes(id) }),
+    updateArticle: (id: string, input: ArticleInput) =>
       this.changed({ articles: [this.need().vault.updateArticle(id, input ?? {}, Date.now())] }),
     setArticleMeta: (id: string, patch: object) => this.changed({ articles: [this.need().vault.setMeta(id, patch ?? {})] }),
     trashArticles: (ids: string[]) => this.changed({ articles: this.need().vault.trash(ids, Date.now()) }),
@@ -361,9 +361,10 @@ function summarize(payload: unknown[]): string {
       if (typeof p === 'string') return p.length > 14 ? `${p.slice(0, 12)}…` : p;
       if (Array.isArray(p)) return `[${p.length}]`;
       if (p && typeof p === 'object') {
-        const o = p as { doc?: DocJson; title?: unknown };
+        const o = p as ArticleInput;
         const bits: string[] = [];
         if (o.doc) bits.push(`doc="${docToText(o.doc).slice(0, 30)}"`);
+        if (o.notes) bits.push(`notes=[${o.notes.map((n) => n.text.slice(0, 12)).join('|')}]`);
         if (typeof o.title === 'string') bits.push(`title="${o.title}"`);
         return `{${bits.join(' ')}}`;
       }

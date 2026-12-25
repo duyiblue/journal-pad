@@ -138,6 +138,9 @@ export function buildMenu(config: AppConfig): void {
       { label: m.insertImage, click: command('insertImage') },
       { label: m.insertTable, click: command('insertTable') },
       { label: m.insertChat, click: command('insertChat') },
+      { type: 'separator' },
+      // 选中了一段话，批的就是这段话；没有选中，批整篇。快捷键和 Google Docs、Windows 版 Word 的批注一样
+      { label: m.annotate, accelerator: 'CmdOrCtrl+Alt+M', click: command('annotate') },
     ],
   });
 
@@ -180,6 +183,8 @@ export function buildMenu(config: AppConfig): void {
       { label: m.zoomIn, accelerator: 'CmdOrCtrl+=', click: command('zoomIn') },
       { label: m.zoomOut, accelerator: 'CmdOrCtrl+-', click: command('zoomOut') },
       { label: m.actualSize, accelerator: 'CmdOrCtrl+0', click: command('zoomReset') },
+      { type: 'separator' },
+      { label: m.toggleNotes, click: command('toggleNotes') },
       { type: 'separator' },
       { label: m.fullScreen, role: 'togglefullscreen' },
       { type: 'separator' },
@@ -248,6 +253,10 @@ export function popupEditorMenu(ctx: WindowCtx, spec: ContextMenuSpec): void {
   const add = (label: string, cmd: Command, extra: MenuItemConstructorOptions = {}): void => {
     items.push({ label, click: send(cmd), command: cmd, ...extra });
   };
+  if (spec.note) {
+    items.push({ type: 'separator' });
+    add(t().note.annotate[spec.note], 'annotate');
+  }
   if (spec.image) {
     items.push({ type: 'separator' });
     add(f.saveImage, 'saveImage');
