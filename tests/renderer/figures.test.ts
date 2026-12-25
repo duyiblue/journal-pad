@@ -15,7 +15,7 @@ import { JournalPadError } from '../../src/shared/errors';
 import { zh } from '../../src/shared/i18n/zh';
 import { countText, DEFAULT_ALIGN, docToText } from '../../src/shared/text';
 import type { DocJson } from '../../src/shared/types';
-import { blockAt, bootRenderer, caretIn, copyPaste, paste, pickFigure, rangeOf, select, selectFrom, typeText, type Rig } from './harness';
+import { blockAt, bootRenderer, caretIn, copyPaste, levels, paste, pickFigure, rangeOf, select, selectFrom, typeText, type Rig } from './harness';
 
 let rig: Rig | undefined;
 const fake = globalThis as { __jpImageSize?: unknown; __jpImageDecode?: unknown };
@@ -297,7 +297,8 @@ it('不管光标在哪儿、粘贴什么：物体不会断开，没有空图片�
     figure({ type: 'image', attrs: { src: '图片的编号' } }, '晚霞'),
     figure(chat, '约饭'),
     para(''),
-    list('甲项', '乙项'),
+    levels('•甲项 ••子项 •乙项'),
+    figure({ type: 'image', attrs: { src: '图片的编号' } }, '夜景'),
     para('后面'),
   );
   const { editor } = r.controller;
@@ -313,7 +314,9 @@ it('不管光标在哪儿、粘贴什么：物体不会断开，没有空图片�
     between('行程表', '晚霞'),
     between('晚霞', '还有'),
     between('还有', '约饭'),
-    between('约饭', '乙项'),
+    between('约饭', '子项'),
+    between('子项', '乙项'),
+    between('子项', '夜景'),
   ];
   const letters = (node: { textContent: string }): string => [...node.textContent.replace(/\s/g, '')].sort().join('');
   doc.descendants((node, pos) => {
@@ -355,6 +358,82 @@ it('光标在格子里、题注里，粘贴的内容里有物体：都放到那�
   const { pos, node } = blockAt(r, 1);
   copyPaste(r, () => r.controller.editor.commands.setTextSelection(pos + node.nodeSize - 2));
   expect(screen()).toEqual(['p:开头', 'table1x1[]', 'table1x1[]', 'p:开头', 'table1x1[]', 'p:末尾', 'p:']);
+});
+
+// ---------------------------------------------------------------------------
+// 放进多级列表里
+// ---------------------------------------------------------------------------
+
+/**
+ * 新建一篇文章，里面是一个多级列表（写法见 levels），“|”是光标。
+ * screen 把正文现在的样子写成同样的写法：物体是“图”，前面没有“•”的是普通的段落。
+ */
+async function outlined(text: string): Promise<{ r: Rig; screen: () => string }> {
+  const { r } = await article(levels(text.replace('|', '')));
+  const { editor } = r.controller;
+  const screen = (): string => {
+    const { doc, selection } = editor.state;
+    const lines: string[] = [];
+    doc.descendants((node, pos) => {
+      if (node.type.name === 'figure') lines.push('图');
+      if (!node.isTextblock) return node.type.name !== 'figure';
+      const at = selection.from - pos - 1;
+      const line = node.textContent;
+      lines.push('•'.repeat(doc.resolve(pos).depth / 2) + (at >= 0 && at <= line.length ? `${line.slice(0, at)}|${line.slice(at)}` : line));
+      return false;
+    });
+    return lines.join(' ');
+  };
+  for (let at = 1; screen() !== text && at < editor.state.doc.content.size; at++) editor.commands.setTextSelection(at);
+  return { r, screen };
+}
+
+it('光标在多级列表里：列表从光标处断开，每一项的字、级别都不变，也不多出空的项；上一级的字留在了物体上面的，下面用空着的一项顶着；撤销一步就回去', async () => {
+  for (const [before, after] of [
+    // 在一项中间
+    ['•甲 •乙|丙 •丁', '•甲 •乙 图 •|丙 •丁'],
+    ['•甲 ••乙|丙 ••丁 •戊', '•甲 ••乙 图 • ••|丙 ••丁 •戊'],
+    ['•甲 ••乙 •••丙|丁 ••戊', '•甲 ••乙 •••丙 图 • •• •••|丁 ••戊'],
+    // 在一项开头：放在它前面
+    ['•甲 •|乙', '•甲 图 •|乙'],
+    ['•甲 ••|乙 ••丙 •丁', '•甲 图 • ••|乙 ••丙 •丁'],
+    ['•甲 ••乙 ••|丙', '•甲 ••乙 图 • ••|丙'],
+    // 在一项末尾、空着的一项里：放在它后面，光标到下面的空行
+    ['•甲| •乙', '•甲 图 | •乙'],
+    ['•甲| ••乙', '•甲 图 | • ••乙'],
+    ['•甲 ••乙| ••丙', '•甲 ••乙 图 | • ••丙'],
+    ['•甲 ••乙| •丙', '•甲 ••乙 图 | •丙'],
+    ['•甲 ••| •乙', '•甲 •• 图 | •乙'],
+    ['•甲 ••乙|', '•甲 ••乙 图 |'],
+  ] as const) {
+    const { r, screen } = await outlined(before);
+    expect(screen()).toBe(before);
+    await insertImage(r, 1);
+    expect(screen()).toBe(after);
+    r.controller.editor.state.doc.check();
+    r.controller.undo();
+    expect(screen()).toBe(before);
+  }
+});
+
+it('多级列表里放表格、聊天记录，拖进来的图片（光标在别处）：一样从那里断开；接着打的字写进表格的第一格、聊天记录的名字里', async () => {
+  const { r, screen } = await outlined('•甲 ••乙|丙 ••丁');
+  const after = '•甲 ••乙 图 • ••丙 ••丁';
+  r.controller.insertTable(1, 2);
+  typeText(r.controller, '格子');
+  expect(cells(r)).toEqual(['格子', '']);
+  expect(screen()).toBe(after);
+  r.controller.undo();
+  r.controller.undo();
+  r.controller.insertChat(['them']);
+  typeText(r.controller, '小林');
+  expect(blockAt(r, 1).node.textContent).toBe('小林');
+  expect(screen()).toBe(after);
+  r.controller.undo();
+  r.controller.undo();
+  caretIn(r, '甲', 0);
+  await insertImage(r, 1, rangeOf(r, '乙丙').from + 1);
+  expect(screen()).toBe('•甲 ••乙 图 • ••|丙 ••丁');
 });
 
 // ---------------------------------------------------------------------------

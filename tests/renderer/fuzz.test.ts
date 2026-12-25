@@ -47,17 +47,7 @@ import { JournalPadError } from '../../src/shared/errors';
 import { docAssets } from '../../src/shared/assets';
 import { docToText } from '../../src/shared/text';
 import type { ArticleInput, ChatOp, DocJson, TableOp } from '../../src/shared/types';
-import { bootRenderer, sleep, typeText } from './harness';
-
-function mulberry32(a: number): () => number {
-  return () => {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+import { bootRenderer, mulberry32, sleep, typeText } from './harness';
 
 type Mode = 'any' | 'human' | 'chaos';
 

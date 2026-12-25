@@ -270,6 +270,13 @@ These were all learned the hard way; please keep them when changing the interfac
   A `textStyle` mark always carries a font or a size. `setFont` removes the mark when both are back to default, and a pasted `<span>` counts
   only if it really has a font family or an absolute font size (not when it has only a color, say).
 
+- **Plugins that edit after an edit must not work against each other, nor change anything behind an undo.** `appendTransaction` lets a plugin follow up on a change, and ProseMirror keeps asking all of them until none has anything to add.
+  TipTap’s `clearDocument` plugin uses it so that selecting all the text and deleting it leaves an ordinary empty paragraph, not an empty bullet. But it only looks at “all the text was selected before, and there is no text now”,
+  which also holds when two empty paragraphs are centered or made into a list: it undid that on the spot. Worse, it took away the alignment, `alignPlugin` put one back, and the two never stopped, which froze the page.
+  It also holds when an undo leads back to an empty list. The history records what a plugin adds after an undo only for redo, so the older steps no longer fitted the document, and the next undo threw an error.
+  `ClearOnDelete` (`editor/extensions.ts`) leaves the plugin only real deletions: changes after which just a cursor is left, and which aren’t an undo or redo.
+  `undo.test.ts` checks at random that undo and redo lead back to exactly what was there, and in the interface tests a hundred follow-ups in a row are an error (`headless-tiptap.ts`).
+
 - **Seven fonts come with the app; every other font is whatever the computer has.** A document stores a `font-family` value (a list of font names, tried in order), never a font,
   so text set in a font the computer lacks is drawn in the next name on the list, and the same entry looks different from one computer to the next.
   The app can’t fetch a font when one is needed (no network), so the only way to make an entry look the same everywhere is to carry the fonts.
@@ -393,12 +400,15 @@ These were all learned the hard way; please keep them when changing the interfac
   A future kind (a formula, a gallery) is another node in `figureBody` with its own view; see section 11.
   *Inserting* follows one rule (`insertFigures`): in the middle of a paragraph the paragraph is split at the cursor and the object goes between the halves, with the cursor at the start of the second half,
   so what comes next is what was after the cursor; at the start of a paragraph the object goes before it; at its end, or on an empty line, after it, with the cursor on an empty line below
-  (the existing one if there is one). Inside a list, the list is split. With the cursor inside an object, or an object selected, the new one goes after that object.
+  (the existing one if there is one). Inside a list, the list is split there too, between two items where possible (`gapAt`), so no empty item or paragraph is left behind, and every item keeps its level.
+  A list item can’t begin with a nested list, so when the text of an outer item stays above the object and nested items go below it, an empty item stands in for the outer one there; Backspace in it removes it and moves the nested ones up a level.
+  With the cursor inside an object, or an object selected, the new one goes after that object.
   *Pasting and dropping never split an object.* Content that doesn’t fit where it is put makes the editor cut the object in two there, so `fitPasted` refits it first (from `transformPasted`).
   If it contains objects, all of it goes after the object the cursor is in (`pasteAfterFigure`; a drop puts it beside that object). If it is only text, it is written right there:
   in a caption as lines of the caption, however many paragraphs there are; in a cell as paragraphs, one for each list item. Copied cells, or a table from a web page, still fill a table cell by cell from the cursor.
   A copy that starts or ends inside an object carries only part of it (`tidy`): a few words of it, or some of its caption alone, are plain text; anything more is completed into a whole object,
-  closed at both ends so that the text around the paste doesn’t run into its caption or cells.
+  closed at both ends so that the text around the paste doesn’t run into its caption or cells. A list that comes along and was copied from the middle of a nested item is completed as well, with an empty outer item (`whole`):
+  half a list is not a valid document, and an entry holding one would open read-only the next time.
   *An object that has lost its body is no longer an object* (`dropHollow`): deleting from the text above into an object can leave only the caption, for which the editor would make up an empty image;
   the caption becomes a paragraph instead.
   *Lists and objects don’t mix*, so the list commands do nothing when the selection touches an object (`ListsBesideFigures`). TipTap’s own command, finding that no list can be made,
@@ -591,10 +601,12 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   finding the passage again (duplicates, edited text), the trail back, and following a citation while replies are held back or the user goes elsewhere.
   `notes.test.ts` covers notes: what a note is on for each kind of selection, writing, editing, emptying and deleting one, every way an edit can affect a passage (typing around and inside it, splitting, partial and complete deletion, replacement, cut and paste, dragging, merging cells, restoring a version, moving or exchanging an image), the same words or another image elsewhere not being taken for it,
   undo back to exactly the state in the file (also after random edits; another run with `NOTES_SEED=<seed>`), switching entries in the middle of writing, rejected syncs, saving and discarding meanwhile, a recovery journal whose positions don’t match, and Find.
-  `figures.test.ts` covers objects: where an insertion goes and where the cursor ends up, one undo step, what each kind of paste turns into inside an object or when copied out of one
+  `figures.test.ts` covers objects: where an insertion goes (nested lists included) and where the cursor ends up, one undo step, what each kind of paste turns into inside an object or when copied out of one
   (and, for every cursor position, that no paste splits an object, makes up an empty image or loses a character), inserting while the image is still on its way (typing meanwhile, switching entries or going away and back, the image arriving while a switch waits for its content, discarding all changes, the entry becoming read-only, the main process refusing it),
   the dialog with a file that isn’t an image, alignment, the table operations with their widths and the alignment of new cells, plain text and word counts, blank drafts and read-only entries.
   `chat.test.ts` covers chats: Enter, Tab, Backspace and Delete at every kind of place, the menu operations, what each kind of paste turns into, plain text and word counts, blank drafts and read-only entries.
+  `undo.test.ts` is a random test of undo: typing, keys, formatting, lists, objects, copying and pasting in random order, checking after every step that the document is valid and that undo and redo lead back to exactly what was there.
+  100 seeds by default; run more with `UNDO_SEEDS=3000 npm run test:renderer -- undo`, and replay one with `UNDO_ONLY=<seed>`.
   `stats.test.ts` covers the word count: the details, the status bar and the main process agree for any selection, looking at statistics syncs nothing and changes nothing, and the sums behind the charts are right.
   `save-race.test.ts` holds back (or fails) the “write the .jp file” step
   to test what happens when other operations arrive while a save is still being written (there’s also a unit test of the same name that tests the session layer). `fuzz.test.ts` is a randomized interleaving test: it mixes typing, formatting, the format painter, citations (copy, paste, restyle, follow, back), notes (on passages and entries, more on the same passage, editing, deleting, hiding), objects (images that arrive asynchronously, tables and chats and their operations, alignment, captions), title changes, switching, creating, deleting,
@@ -619,7 +631,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   a note on an image, the right-click menu, the Trash, the narrowest window at 300 %, and the English interface.
   It also steps through every zoom level in a narrow and in a default-sized window: the page never needs sideways scrolling, its margins give way before the text column does,
   and everything in the row under the title, the date in particular, stays inside its own frame.
-  `figures.e2e.ts` goes through images and tables in the real app: the dialog, pasting a screenshot, dropping a file, a HEIC photo, clicking, the caption, alignment, dragging a corner and a column line,
+  `figures.e2e.ts` goes through images and tables in the real app: the dialog, inserting into a nested list, pasting a screenshot, dropping a file, a HEIC photo, clicking, the caption, alignment, dragging a corner and a column line,
   the arrow keys, Enter and Backspace around objects, typing a caption and table cells with an input method, Tab in a table, the table and right-click menus, copy and paste, web content pasted and dropped into a cell and a caption, saving and reopening with identical image bytes,
   the HEIC original coming back out through “Save Image As…”, no plaintext on disk, `kill -9` with an unsaved image, the history preview, a read-only entry, and a narrow window at 300 %.
   `chat.e2e.ts` does the same for chats: laying out the messages before inserting, writing one with Enter and Tab, which side the bubbles are on, a click beside a bubble, an input method, both menus,

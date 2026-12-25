@@ -10,8 +10,8 @@
  *
  * 规则（对每一种物体都一样）：
  *   1. 独占一行，只能放在正文的最外层（不能放进列表、别的物体里）；文字在它上面、下面，不绕在旁边。
- *   2. 插入在光标处（insertFigures）：光标在一段话中间，就从光标处把这段话分开；插完光标到物体下面，接着写就行
- *      （里面要写字的，光标到第一个写字的地方）。光标在一个物体里时，放在（粘贴到）那个物体后面。
+ *   2. 插入在光标处（insertFigures）：光标在一段话中间，就从光标处把这段话（在列表里，连同列表）分开；插完光标到物体下面，
+ *      接着写就行（里面要写字的，光标到第一个写字的地方）。光标在一个物体里时，放在（粘贴到）那个物体后面。
  *   3. 点图片、点别的主体左上角的小方块，就选中整个物体；选中之后删除、复制、剪切、拖动，都连题注一起。
  *   4. 对齐用工具栏上的左、中、右（“两端对齐”对物体没有意义）；新物体居中。题注跟着物体对齐。
  *   5. 大小：默认自动（图片按原大小，表格和正文一样宽，聊天记录像手机屏幕那么宽），拖四个角上的把手改宽度，双击把手回到自动；
@@ -109,12 +109,26 @@ export function alignBefore(doc: PMNode, pos: number): Align {
 // ---------------------------------------------------------------------------
 
 /**
+ * 要在 $at 处放物体，从哪儿断开它外面的几层（段落、列表的一项、列表）：$at 在一段的末尾，就是这一段后面；那里又是列表一项的末尾，
+ * 就是这一项后面……一层层往外找；在开头也一样。断在这样的地方，不会多出一个空的段落、空的项目符号。
+ * 空着的一段算末尾。最外层的空行不一样：物体放在它前面，它就是物体下面的那个空行。
+ */
+function gapAt($at: ResolvedPos): ResolvedPos {
+  const { doc, depth, parent } = $at;
+  const emptyLine = depth === 1 && parent.content.size === 0;
+  let $gap = $at;
+  while (!emptyLine && $gap.depth > 0 && $gap.parentOffset === $gap.parent.content.size) $gap = doc.resolve($gap.after());
+  while ($gap.depth > 0 && $gap.parentOffset === 0) $gap = doc.resolve($gap.before());
+  return $gap;
+}
+
+/**
  * 把一个或几个物体放进正文，返回要执行的那一步（独立成一步撤销由调用方负责），以及物体放在了哪儿（第一个物体的位置）。
  * at：放在哪儿，省略就是选区所在的地方。
- *   - 在一段话中间：从这里把这段话分开（在列表里，列表也从这里断开），物体放在两半中间，光标在后半段开头——
- *     接着写的就是原来光标后面的那些字；
+ *   - 在一段话中间：从这里把这段话分开，物体放在两半中间，光标在后半段开头——接着写的就是原来光标后面的那些字；
  *   - 在一段的开头：物体放在这一段前面，光标还在这一段开头；
  *   - 在一段的末尾、空行上：物体放在这一段后面，光标到物体下面的一个空行上（下面本来就是空行就用它，不然新起一行）；
+ *   - 在列表里：列表也从这里断开，每一项还是原来的第几级。上一级的字留在了物体上面的，下面用空着的一项顶着；
  *   - 在一个物体里（题注、表格里），或者选中了一个物体：放在那个物体后面。
  */
 export function insertFigures(state: EditorState, figures: readonly PMNode[], at?: number): { tr: Transaction; at: number } {
@@ -123,31 +137,19 @@ export function insertFigures(state: EditorState, figures: readonly PMNode[], at
   const selected = at === undefined && selection instanceof NodeSelection ? figureAt(selection) : null;
   const $at = doc.resolve(at ?? selection.from);
   const host = selected ?? figureOf($at);
-
-  let insertAt: number;
-  /** 光标原来所在的那一段，光标后面还有没有字。 */
-  let textAfter = false;
-  if (host) insertAt = host.pos + host.node.nodeSize;
-  else if ($at.depth === 0) insertAt = at ?? selection.from;
-  else {
-    textAfter = $at.parent.isTextblock && $at.parentOffset < $at.parent.content.size;
-    const first = Selection.findFrom(doc.resolve($at.start(1)), 1, true);
-    const last = Selection.findFrom(doc.resolve($at.end(1)), -1, true);
-    if (first && first.from === $at.pos) insertAt = $at.before(1);
-    else if (last && last.from === $at.pos) insertAt = $at.after(1);
-    else {
-      tr.split($at.pos, $at.depth);
-      insertAt = $at.pos + $at.depth;
-    }
-  }
-  tr.insert(insertAt, Fragment.from(figures));
+  const $gap = host ? doc.resolve(host.pos + host.node.nodeSize) : gapAt($at);
+  // 物体只能放在最外层：$gap 外面有几层，编辑器就从这里断开几层；后半边的列表项里要是没了自己的那段字，它会补上一段空的
+  tr.insert($gap.pos, Fragment.from(figures));
+  const insertAt = $gap.pos + $gap.depth;
 
   // 光标放到物体下面
   let after = insertAt;
   for (const f of figures) after += f.nodeSize;
   const next = tr.doc.resolve(after).nodeAfter;
-  if (textAfter || (next?.type.name === 'paragraph' && next.content.size === 0)) {
-    tr.setSelection(Selection.findFrom(tr.doc.resolve(after), 1, true) ?? Selection.near(tr.doc.resolve(after)));
+  if (!host && $at.parent.isTextblock && $at.parentOffset < $at.parent.content.size) {
+    tr.setSelection(TextSelection.create(tr.doc, tr.mapping.map($at.pos))); // 原来光标后面的那些字，现在在哪儿
+  } else if (next?.type.name === 'paragraph' && next.content.size === 0) {
+    tr.setSelection(TextSelection.create(tr.doc, after + 1));
   } else {
     const align = $at.parent.type.name === 'paragraph' && isAlign($at.parent.attrs.textAlign) ? $at.parent.attrs.textAlign : alignBefore(tr.doc, insertAt);
     tr.insert(after, state.schema.nodes.paragraph!.create({ textAlign: align }));
@@ -308,13 +310,16 @@ function reopen(slice: Slice, nodes: readonly PMNode[]): Slice {
   return new Slice(content, Math.min(slice.openStart, most.openStart), Math.min(slice.openEnd, most.openEnd));
 }
 
+/** 从一个物体、一个列表的中间开始（到中间结束）复制的，不齐全：缺的主体、题注，列表里上一级自己的那段字，都补上空的。 */
+function whole(node: PMNode): PMNode {
+  return node.isTextblock || node.isLeaf ? node : node.type.createAndFill(node.attrs, node.children.map(whole))!;
+}
+
 /**
  * 把复制的内容理成一段段文字和一个个完整的物体。从一个物体里面开始（到里面结束）复制的，那个物体不齐全：
  * 只剩题注的、只是它里面几个字的，就是文字；别的补齐，成为完整的一个。
  */
 function tidy(slice: Slice): Slice {
-  const whole = (node: PMNode): PMNode =>
-    node.isTextblock || node.isLeaf ? node : node.type.createAndFill(node.attrs, node.children.map(whole))!;
   const part = partOfFigure(slice);
   const nodes = slice.content.content.flatMap((node) => {
     if (node.type.name !== 'figure') return node;
@@ -351,7 +356,7 @@ export function fitPasted(pasted: Slice, $pos: ResolvedPos): Slice {
   const slice = tidy(pasted);
   const first = slice.content.firstChild;
   if (!first || !figureOf($pos)) return slice;
-  if (slice.content.content.some((node) => node.type === figure)) return closed(slice.content);
+  if (slice.content.content.some((node) => node.type === figure)) return closed(slice.content.content.map(whole));
   if (place === caption || place === chatMessage || place === chatName) {
     const lines = first.isInline ? [slice.content] : paragraphsIn(slice.content).map((p) => p.content).filter((line) => line.size > 0);
     const inline = lines.flatMap((line, i) => (i ? [hardBreak!.create(), ...line.content] : line.content));

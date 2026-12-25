@@ -9,7 +9,7 @@
  */
 
 import type { Node as PMNode, Slice } from '@tiptap/pm/model';
-import { NodeSelection } from '@tiptap/pm/state';
+import { NodeSelection, Selection } from '@tiptap/pm/state';
 import { vi } from 'vitest';
 import { sanitizePrefs } from '../../src/main/app/config';
 import { FileSession } from '../../src/main/fileSession';
@@ -25,6 +25,17 @@ import { DEFAULT_PREFS, type ArticleInput, type BootState, type Change, type Doc
 import { makeTempEnv, type TempEnv } from '../unit/helpers';
 
 export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+/** 由种子决定的一串随机数（0 到 1 之间）：随机测试用它，失败了能照样重放。 */
+export function mulberry32(a: number): () => number {
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
 const PW = 'correct-horse-battery';
 
@@ -432,6 +443,15 @@ export function typeText(controller: Controller, text: string): void {
   view.dispatch(view.state.tr.insertText(text));
 }
 
+const KEYS = { Enter: 13, Tab: 9, Backspace: 8, Delete: 46 };
+
+/** 按一个键，交给编辑器的各个扩展处理。返回有没有哪个处理了它。 */
+export function press(r: Rig, key: keyof typeof KEYS, shiftKey = false): boolean {
+  const { view, state } = r.controller.editor;
+  const event = { key, keyCode: KEYS[key], shiftKey, ctrlKey: false, altKey: false, metaKey: false, preventDefault() {} };
+  return state.plugins.some((p) => p.props.handleKeyDown?.call(p, view, event as unknown as KeyboardEvent));
+}
+
 /** 屏幕上（编辑器里）某段文字在文档里的位置。 */
 export function rangeOf(r: Rig, needle: string): { from: number; to: number } {
   let found: { from: number; to: number } | null = null;
@@ -459,6 +479,12 @@ export function caretIn(r: Rig, needle: string, offset: number): void {
 /** 从某段文字的第 i 个字符之后，选到另一段文字的第 j 个字符之后。 */
 export function selectFrom(r: Rig, a: string, i: number, b: string, j: number): void {
   r.controller.editor.commands.setTextSelection({ from: rangeOf(r, a).from + i, to: rangeOf(r, b).from + j });
+}
+
+/** 从头选到尾，像 ⇧⌘↓、鼠标拖过全文那样：选中的是全部文字。（⌘A 选中的是整个文档，编辑器对它们的处理不一样。） */
+export function selectAllText(r: Rig): void {
+  const { doc } = r.controller.editor.state;
+  r.controller.editor.commands.setTextSelection({ from: Selection.atStart(doc).from, to: Selection.atEnd(doc).to });
 }
 
 /** 正文最外层的第 index 块：它的位置和节点。 */
@@ -497,6 +523,23 @@ export function copyPaste(r: Rig, at: () => void): void {
   const { doc, selection } = r.controller.editor.state;
   at();
   paste(r, doc.slice(selection.from, selection.to, true));
+}
+
+/** 一个多级列表：空格隔开一项一项，前面有几个“•”就是第几级，例如 '•一 ••二 •三'。没有写明对齐方式，像网页来的那样。 */
+export function levels(text: string): DocJson {
+  const lines = text.split(' ');
+  const next = (): number => (lines[0] ?? '').lastIndexOf('•') + 1;
+  const take = (level: number): DocJson => {
+    const items: DocJson[] = [];
+    while (next() >= level) {
+      const line = lines.shift()!.slice(level);
+      const content: DocJson[] = [{ type: 'paragraph', ...(line && { content: [{ type: 'text', text: line }] }) }];
+      if (next() > level) content.push(take(level + 1));
+      items.push({ type: 'listItem', content });
+    }
+    return { type: 'bulletList', content: items };
+  };
+  return take(1);
 }
 
 export function paraDoc(...lines: string[]): DocJson {

@@ -13,6 +13,7 @@ import { commands as builtin, Extension, getMarkType, type Extensions } from '@t
 import TextAlign from '@tiptap/extension-text-align';
 import { TextStyle } from '@tiptap/extension-text-style';
 import { Placeholder } from '@tiptap/extensions';
+import { isHistoryTransaction } from '@tiptap/pm/history';
 import { Fragment, Slice, type Mark, type Node as PMNode, type TagParseRule } from '@tiptap/pm/model';
 import { Plugin, PluginKey, type Transaction } from '@tiptap/pm/state';
 import { Mapping } from '@tiptap/pm/transform';
@@ -177,6 +178,29 @@ const ListsBesideFigures = Extension.create({
             const { selection, tr } = view.state;
             return dispatchPaste(view, slice.size && figureOf(selection.$from) ? tr.replaceSelection(slice).scrollIntoView() : null);
           },
+        },
+      }),
+    ];
+  },
+});
+
+/**
+ * 选中全部文字再删除，不留下一个空的项目符号：这是 TipTap 的一个插件（clearDocument）做的，它把剩下的那一段还原成最普通的样子。
+ * 可它看的只是“改动之前选中了全部文字，改动之后一个字都没有”，不看是不是删除。有两种要叫它别管（preventClearDocument 是它认的记号）：
+ *   - 改完还选中着的，是在改格式。几个空段落选中了居中、变成列表，它会当场改回去；而且它清掉对齐方式，alignPlugin 补上，
+ *     它又清掉……没完没了，页面就卡死了。
+ *   - 撤销、重做：回到的本来就是当时的样子。它在后面再改一下，撤销历史并不知道，接着撤销时位置对不上，就会出错。
+ */
+const ClearOnDelete = Extension.create({
+  name: 'jpClearOnDelete',
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        key: new PluginKey('jpClearOnDelete'),
+        // 每个事务生效之前都先经过这里：只做记号，一个都不拦
+        filterTransaction(tr) {
+          if (!tr.selection.empty || isHistoryTransaction(tr)) tr.setMeta('preventClearDocument', true);
+          return true;
         },
       }),
     ];
@@ -406,6 +430,7 @@ export function createExtensions(host: { cite: CiteHost; painter?: PainterHost; 
     FontStyle,
     CursorMarks,
     ListsBesideFigures,
+    ClearOnDelete,
     AlignExtension.configure({
       types: ['paragraph'],
       alignments: [...ALIGNS],

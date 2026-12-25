@@ -1,6 +1,6 @@
 # Known limitations and things not yet verified
 
-Updated 2026-12-24.
+Updated 2026-12-25.
 
 The 16 issues recorded here from the 2026-12-08 code review (“editor ↔ main-process syncing, switching entries, the close flow”) **have all been fixed**.
 Two more independent reviews followed (2026-12-09, archived locally in `.review-repros/round3` and `round4`, not in the repository), and the issues they found were fixed as well; each one is guarded by automated tests.
@@ -127,7 +127,8 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
     The fonts add about 30 MB to the app.
 
 17. **Images, tables and chats stand on their own.** They always take a line of their own at the top level of the text: no text flows around them, and none can go inside a list,
-    a table cell or a message (inserting one inside a list splits the list there). Table cells and messages hold text only. There is no cropping, rotating, borders, shading or caption numbering.
+    a table cell or a message. Inserting one inside a list splits the list there; nested items that end up below it without their outer item get an empty one, so that they keep their level.
+    Table cells and messages hold text only. There is no cropping, rotating, borders, shading or caption numbering.
 18. **Copying images elsewhere.** Copying an object to another application gives its caption (and a table’s text, a tab between cells, or a chat’s messages, a line each), not the picture: “Save Image As…” is the way out.
     An image copied in one window and pasted in another, or after its file was closed or the app restarted, is left out and its caption becomes a line of text.
     Images inside HTML from other applications (a web page, Word) are left out as well, since the app fetches nothing; image files pasted or dropped on their own are inserted.

@@ -3,7 +3,7 @@ import { afterEach, expect, it } from 'vitest';
 import { BUNDLED_FONTS } from '../../src/renderer/src/editor/fonts';
 import { DEFAULT_ALIGN } from '../../src/shared/text';
 import type { DocJson } from '../../src/shared/types';
-import { bootRenderer, caretIn, select, typeText, type Rig } from './harness';
+import { bootRenderer, caretIn, press, select, selectAllText, typeText, type Rig } from './harness';
 
 let rig: Rig | undefined;
 afterEach(async () => {
@@ -134,6 +134,96 @@ it('编辑命令偶尔生成的段落（没带对齐方式）：跟它前面那�
   await main.settle();
   expect(paragraphs(main.vault.getDoc(a))).toEqual([['丙', J], ['甲', 'center'], ['乙', 'center']]);
   expect(main.reported).toEqual([]);
+});
+
+// ---------------------------------------------------------------------------
+// 选中了全部文字，正文里又一个字都没有
+// ---------------------------------------------------------------------------
+
+/** 新建一篇文章。look：正文的大样，一段写成“文字:对齐方式”，列表写成 ul[…]、ol[…]。 */
+async function blank(): Promise<{ r: Rig; look: () => string }> {
+  const r = (rig ??= await bootRenderer());
+  await r.actions.newArticle();
+  const sketch = ({ type, attrs, content = [] }: DocJson): string => {
+    if (type === 'paragraph') return `${content.map((t) => t.text ?? '').join('')}:${attrs?.textAlign}`;
+    const inside = content.map(sketch).join(' ');
+    return type === 'bulletList' ? `ul[${inside}]` : type === 'orderedList' ? `ol[${inside}]` : inside;
+  };
+  return { r, look: () => sketch(r.controller.editor.getJSON() as DocJson) };
+}
+
+it('两个空段落都选上：点居中就居中，点列表就成列表，再点就变回段落，清除格式回到默认对齐；各是一步撤销', async () => {
+  const { r, look } = await blank();
+  const { controller } = r;
+  press(r, 'Enter');
+  selectAllText(r);
+  const steps: [() => void, string][] = [
+    [() => controller.setAlign('center'), ':center :center'],
+    [() => controller.toggle('bulletList'), 'ul[:center :center]'],
+    [() => controller.toggle('orderedList'), 'ol[:center :center]'],
+    [() => controller.setAlign('right'), 'ol[:right :right]'],
+    [() => controller.toggle('orderedList'), ':right :right'],
+    [() => controller.clearFormat(), `:${J} :${J}`],
+  ];
+  const seen: string[] = [];
+  for (const [step, after] of steps) {
+    controller.closeUndoGroup();
+    seen.push(look());
+    step();
+    expect(look()).toBe(after);
+  }
+  for (const before of seen.reverse()) {
+    controller.undo();
+    expect(look()).toBe(before);
+  }
+});
+
+it('选中全部文字再删除：不留下空的列表、空的居中段落，只剩一个普通的空段落；撤销一步就回去', async () => {
+  for (const [first, second] of [['甲', '乙'], ['', '']] as const) {
+    const { r, look } = await blank();
+    const { controller } = r;
+    typeText(controller, first);
+    press(r, 'Enter');
+    typeText(controller, second);
+    controller.editor.commands.selectAll();
+    controller.setAlign('center');
+    controller.toggle('bulletList');
+    controller.closeUndoGroup();
+    selectAllText(r);
+    press(r, 'Backspace');
+    expect(look()).toBe(`:${J}`);
+    controller.undo();
+    expect(look()).toBe(`ul[${first}:center ${second}:center]`);
+  }
+});
+
+it('选中全部文字再撤销、重做：回到的就是当时的样子，空的列表、居中都还在；撤销到底、重做到底都不出错', async () => {
+  const { r, look } = await blank();
+  const { controller } = r;
+  const steps = [
+    () => controller.setAlign('center'),
+    () => controller.toggle('bulletList'),
+    () => typeText(controller, '甲'),
+    () => controller.editor.commands.deleteRange({ from: 3, to: 4 }),
+    () => typeText(controller, '乙'),
+  ];
+  const seen = [look()];
+  for (const step of steps) {
+    controller.closeUndoGroup();
+    step();
+    seen.push(look());
+  }
+  expect(seen).toEqual([`:${J}`, ':center', 'ul[:center]', 'ul[甲:center]', 'ul[:center]', 'ul[乙:center]']);
+  for (const before of seen.slice(0, -1).reverse()) {
+    selectAllText(r);
+    controller.undo();
+    expect(look()).toBe(before);
+  }
+  for (const after of seen.slice(1)) {
+    selectAllText(r);
+    controller.redo();
+    expect(look()).toBe(after);
+  }
 });
 
 // ---------------------------------------------------------------------------

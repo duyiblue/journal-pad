@@ -8,7 +8,7 @@ import { Fragment, Slice } from '@tiptap/pm/model';
 import { afterEach, expect, it } from 'vitest';
 import { countText, docToText } from '../../src/shared/text';
 import type { DocJson } from '../../src/shared/types';
-import { blockAt, bootRenderer, caretIn, copyPaste, paste, pickFigure, rangeOf, select, selectFrom, typeText, type Rig } from './harness';
+import { blockAt, bootRenderer, caretIn, copyPaste, paste, pickFigure, press, rangeOf, select, selectFrom, typeText, type Rig } from './harness';
 
 let rig: Rig | undefined;
 afterEach(async () => {
@@ -50,15 +50,6 @@ async function chatEntry(name: string, ...lines: string[]) {
     chat: () => outline(r.controller.editor.getJSON() as DocJson).find(Array.isArray),
     stored: () => outline(r.main.vault.getDoc(id)),
   };
-}
-
-const KEYS = { Enter: 13, Tab: 9, Backspace: 8, Delete: 46 };
-
-/** 按一个键，交给编辑器的各个扩展处理。返回有没有哪个处理了它。 */
-function press(r: Rig, key: keyof typeof KEYS, shiftKey = false): boolean {
-  const { view } = r.controller.editor;
-  const event = { key, keyCode: KEYS[key], shiftKey, ctrlKey: false, altKey: false, metaKey: false, preventDefault() {} };
-  return r.controller.editor.state.plugins.some((p) => p.props.handleKeyDown?.call(p, view, event as unknown as KeyboardEvent));
 }
 
 /** 工具栏、状态栏看到的状态（编辑之后下一刻才更新）。 */

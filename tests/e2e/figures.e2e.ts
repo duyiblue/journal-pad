@@ -168,6 +168,51 @@ test('图片：从对话框放进来（光标处分段），点一下选中，�
   expect(await width(image)).toBe(380);
 });
 
+test('光标在二级列表项中间：图片、表格、聊天记录都放得进去，列表从光标处断开，每一项还是原来的第几级；撤销一步就回去', async () => {
+  const { page } = r;
+  await writeArticle(r, '周末', '- 周六');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('去海边');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('吃饭');
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press(HOME);
+  await page.keyboard.press('ArrowRight');
+  /** 一项一项列出来，前面有几个“•”就是第几级；物体是“图”。 */
+  const outline = (): Promise<string> =>
+    doc(r).evaluate((el) => {
+      const lines = [...el.querySelectorAll('li > p, figure')].map((line) => {
+        let level = 0;
+        for (let li = line.closest('li'); li; li = li.parentElement!.closest('li')) level++;
+        return line.tagName === 'FIGURE' ? '图' : '•'.repeat(level) + line.textContent;
+      });
+      return lines.join(' ');
+    });
+  const before = '•周六 ••去海边 ••吃饭';
+  const after = '•周六 ••去 图 • ••海边 ••吃饭';
+  expect(await outline()).toBe(before);
+
+  await insertPhoto(r, (await photo(r)).path);
+  await expect.poll(outline).toBe(after);
+  await page.keyboard.type('看'); // 光标在后半段的开头
+  await expect.poll(outline).toBe('•周六 ••去 图 • ••看海边 ••吃饭');
+  await sendCommand(r, 'undo');
+  await sendCommand(r, 'undo');
+  await expect.poll(outline).toBe(before);
+
+  await page.getByTestId('tb-table').click();
+  await page.getByTestId('grid-2-2').click();
+  await expect.poll(outline).toBe(after);
+  await sendCommand(r, 'undo');
+  await expect.poll(outline).toBe(before);
+
+  await sendCommand(r, 'insertChat');
+  await expect.poll(outline).toBe(after);
+  await sendCommand(r, 'undo');
+  await expect.poll(outline).toBe(before);
+});
+
 test('“正在放入图片…”落在写着提示的空行里（空白文章、空着的题注）：提示先让开，两行字不叠在一起；不放了，提示又回来', async () => {
   const { page } = r;
   const marker = doc(r).locator('.jp-pending');

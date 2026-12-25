@@ -400,6 +400,41 @@ test('项目符号列表与编号列表', async () => {
   await expect(doc(r).locator('em')).toHaveCount(0);
 });
 
+test('两个空段落都选上（⇧↑）：点居中就居中，点项目符号就成列表，页面不会卡死；选中列表里的字再撤销，列表还在；全选删除才不留下空列表', async () => {
+  const { page } = r;
+  await writeArticle(r, '空着的两段', '');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Shift+ArrowUp');
+  const items = doc(r).locator('ul > li');
+  const centered = doc(r).locator('p[style*="text-align: center"]');
+  await page.getByTestId('tb-align-center').click();
+  await expect(centered).toHaveCount(2);
+  await page.getByTestId('tb-bullet').click();
+  await expect(items).toHaveCount(2);
+  await expect(centered).toHaveCount(2);
+
+  // 两项还选着：打的字顶替它们。再把打的字选中，撤销一步，只撤销打字
+  await page.waitForTimeout(700); // 打字另算一步
+  await page.keyboard.type('甲');
+  await expect(items).toHaveText(['甲']);
+  await page.keyboard.press('Shift+ArrowLeft');
+  await expect(page.getByTestId('word-count')).toHaveText('已选 1 / 1 字');
+  await page.keyboard.press(`${MOD}+z`);
+  await expect(items).toHaveText(['', '']);
+  await expect(centered).toHaveCount(2);
+
+  // 撤销之后又是两项都选着：这回删除，剩下一个普通的空段落
+  await page.keyboard.press('Backspace');
+  await expect(doc(r).locator('ul')).toHaveCount(0);
+  await expect(doc(r).locator('p')).toHaveCount(1);
+  await expect(centered).toHaveCount(0);
+
+  // 一路撤销到底
+  for (let i = 0; i < 4; i++) await page.keyboard.press(`${MOD}+z`);
+  await expect(doc(r).locator('p')).toHaveCount(1);
+  await expect(page.getByTestId('tb-undo')).toBeDisabled();
+});
+
 test('撤销与重做：文字、格式、列表都可以回退', async () => {
   const { page } = r;
   await writeArticle(r, '撤销', '第一句。');
