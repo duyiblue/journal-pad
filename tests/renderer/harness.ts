@@ -399,6 +399,11 @@ export interface Rig {
   current: () => string;
   /** 屏幕上（编辑器里）的正文。 */
   screen: () => string;
+  /**
+   * 给光标所在的那条消息标日期和时间：打开输入框，依次填成 times 里的样子（null 是没填全，也就是不标），再收起。
+   * 走的是输入框走的那几步，只是没有那两个框（它们见 tests/e2e/chat.e2e.ts）。光标不在一条消息里：什么都不做，返回 false。
+   */
+  stamp: (...times: (string | null)[]) => boolean;
   dispose: () => Promise<void>;
 }
 
@@ -419,6 +424,7 @@ export async function bootRenderer(prepare?: (main: FakeMain, category: string) 
   const actions = await import('../../src/renderer/src/actions');
   const store = await import('../../src/renderer/src/store');
   const { controller } = await import('../../src/renderer/src/editor/controller');
+  const { setTime, stripTimeEdit } = await import('../../src/renderer/src/editor/chat');
   await actions.bootApp();
   return {
     main,
@@ -433,6 +439,16 @@ export async function bootRenderer(prepare?: (main: FakeMain, category: string) 
       return id;
     },
     screen: () => controller.editor.getText({ blockSeparator: '\n' }),
+    stamp: (...times) => {
+      if (!controller.chatCommand('editTime')) return false;
+      const { view } = controller.editor;
+      for (const time of times) {
+        const tr = setTime(view.state, time);
+        if (tr) view.dispatch(tr);
+      }
+      view.updateState(stripTimeEdit(view.state));
+      return true;
+    },
     dispose: () => main.dispose(),
   };
 }

@@ -289,6 +289,7 @@ export function popupEditorMenu(ctx: WindowCtx, spec: ContextMenuSpec): void {
     op('meBelow');
     items.push({ type: 'separator' });
     op('switchSide', chat.message);
+    op('editTime', chat.message);
     op('deleteMessage', chat.deletable);
     items.push({ type: 'separator' });
     op('deleteChat');

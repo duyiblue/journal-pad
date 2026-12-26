@@ -9,7 +9,7 @@
 import { Eye, EyeOff, Pencil, Trash2 } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { elapsed, formatStampDate, stampDay, toLocalStamp } from '../../../shared/time';
+import { elapsed, formatStamp, formatStampDate, stampDay, toLocalStamp } from '../../../shared/time';
 import { NOTE_MAX_CHARS, type ArticleMeta } from '../../../shared/types';
 import { deleteNote, toggleNotes } from '../actions';
 import { brief } from '../editor/citation';
@@ -130,9 +130,7 @@ function NoteCard(props: { note: NoteView; inherent: string; writing: boolean; e
       onMouseLeave={linked ? () => controller.pointAtNote(null) : undefined}
     >
       <header className="jp-note-head">
-        <time data-testid="note-time">
-          {formatStampDate(created, false)} {created.slice(11, 16)}
-        </time>
+        <time data-testid="note-time">{formatStamp(created, false)}</time>
         {gap && <span data-testid="note-later">{m.later(gap.years, gap.months, gap.days)}</span>}
         {stampDay(edited) !== stampDay(created) && <span data-testid="note-edited">{m.edited(formatStampDate(edited, false))}</span>}
         {writing ? (

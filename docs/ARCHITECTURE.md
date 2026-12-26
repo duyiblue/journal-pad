@@ -460,7 +460,7 @@ These were all learned the hard way; please keep them when changing the interfac
   *Copying.* The clipboard carries an image as its id only. A paste is accepted only for images copied in this window since the file was opened (`carryImage` / `claimImage`,
   like a citation’s passage); from another window or after a restart the image is dropped and its caption becomes a line of text, rather than leaving a “missing image” behind.
   Images in HTML from other applications are dropped too (the app can’t fetch them); image *files* on the clipboard or dropped on the page are inserted when there is no text with them.
-  In plain text an object is its caption, a table row by row with tabs between the cells (`figureText`), so it pastes into a spreadsheet cell by cell; a chat is one line per message, each starting with who said it.
+  In plain text an object is its caption, a table row by row with tabs between the cells (`figureText`), so it pastes into a spreadsheet cell by cell; a chat is one line per message, each starting with who said it, with the date and time on a line before it where there is one.
 - **An image takes a moment to arrive; the spot it goes to moves with the text.** Inserting one means handing the bytes to the main process (converting a HEIC photo) and measuring it.
   Meanwhile the user keeps typing, so `beginInsert` marks the spot with a decoration that follows every edit (“Inserting image…”, not part of the document), and `finishInsert`
   puts the images where the mark is by then, as one undo step. The mark appears as soon as the button is clicked, while the file dialog is still open.
@@ -485,6 +485,15 @@ These were all learned the hard way; please keep them when changing the interfac
   *Nobody’s words end up in the other’s mouth.* Backspace and Delete at the edge of a message (`deleteAtEdge`) remove an empty message or join two by the same speaker, and otherwise do nothing;
   Enter over a selection that spans both speakers leaves the rest of the last message with its own speaker. The editor reaches the edge of a block through several keys (⌥⌫, ⌘⌫, ⌃D…),
   so the two commands they all end in (`joinBackward`, `deleteCurrentNode`) are overridden, not the keys.
+  *When it was said is optional* (`time`, a wall-clock stamp like an entry’s date). Like the speaker it is an attribute of the message, not text: it goes where the message goes, counts for no words and isn’t found by search.
+  It stands centered above the bubble as in WeChat, drawn as a widget decoration between two rows, because its wording follows the interface language.
+  A click replaces it, in the same place, with an input for the date and one for the time (`timeBox`); the menu item opens the same inputs above a message that has none yet (`editTime`).
+  The date is already filled in, with that of the nearest message above that has one, or else the entry’s own, and typing starts in the time, which is what differs from one message to the next.
+  There is no OK button, for the reason notes have none: what is typed is in the document at once, so saving, switching entries or a crash can’t lose it, and as long as one of the two is incomplete the message has no time.
+  The inputs report every digit, so all changes of one visit are tied into a single undo step, with the mark by which the history keeps an input method’s composition together (`setTime`).
+  Leaving the inputs closes them, except while the mouse button is still down (as with notes), and when it is the whole window that lost focus: looking up the time in the chat application is exactly what one does at that moment.
+  They live in the page like the dragging handles above, and check `view.editable` for the same reason.
+  When a message is split, the time stays with the first half, or with the words if Enter was pressed right before them. Backspace at the start of a message, or Delete at the end of the one above, first takes away the time, as that is what the cursor is next to.
   *A message is a whole row.* The bubble is drawn inside a block as wide as the chat, with no gaps between the rows: a click beside a bubble puts the cursor in that message.
   With the bubbles themselves as the blocks, the browser puts it in the next one.
   *Pasting* (`fitPasted` in `figure.ts`, `pasteMessages`): a copy of several messages arrives still wrapped in its `figure` and `chat`, which is how it is recognized (`partOfFigure`).
@@ -583,7 +592,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   `images-model.test.ts` does all of that at random against a real file (including failed writes, a file deleted or replaced behind the app’s back, a disk that can’t clone, and days going by)
   and checks after every step that every image is still there byte for byte, and at the end that nothing was left behind: temporary files, recovery files, open files.
   Run more with `IMAGES_SEEDS=200 npx vitest run tests/unit/images-model.test.ts`, and replay one with `IMAGES_ONLY=<seed>`.
-  `notes.test.ts` covers notes in the main process: they change neither the modification time nor the versions nor the word count, but are unsaved until saved and come back after a crash; blank drafts, the Trash, invalid input, files of payload version 3, search, and the words written each day.
+  `notes.test.ts` covers notes in the main process: they change neither the modification time nor the versions nor the word count, but are unsaved until saved and come back after a crash; blank drafts, the Trash, invalid input, files of payload versions 3 and 4, search, and the words written each day.
   `writing-log.test.ts` checks “how much was written each day” against a plain ledger kept alongside a hundred days of random writing, with versions being thinned along the way.
   `naming.test.ts` checks that the names in `package.json`, `electron-builder.yml` and `index.html` match `src/shared/brand.ts`.
   `i18n.test.ts` checks the two sets of interface strings, and that no Chinese text has slipped outside the string catalogs in the source (see section 7).
@@ -604,7 +613,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   `figures.test.ts` covers objects: where an insertion goes (nested lists included) and where the cursor ends up, one undo step, what each kind of paste turns into inside an object or when copied out of one
   (and, for every cursor position, that no paste splits an object, makes up an empty image or loses a character), inserting while the image is still on its way (typing meanwhile, switching entries or going away and back, the image arriving while a switch waits for its content, discarding all changes, the entry becoming read-only, the main process refusing it),
   the dialog with a file that isn’t an image, alignment, the table operations with their widths and the alignment of new cells, plain text and word counts, blank drafts and read-only entries.
-  `chat.test.ts` covers chats: Enter, Tab, Backspace and Delete at every kind of place, the menu operations, what each kind of paste turns into, plain text and word counts, blank drafts and read-only entries.
+  `chat.test.ts` covers chats: Enter, Tab, Backspace and Delete at every kind of place, the menu operations, the date and time of a message (one undo step, where it goes when messages are split, joined and copied, edits elsewhere while it is being filled in), what each kind of paste turns into, plain text and word counts, blank drafts and read-only entries.
   `undo.test.ts` is a random test of undo: typing, keys, formatting, lists, objects, copying and pasting in random order, checking after every step that the document is valid and that undo and redo lead back to exactly what was there.
   100 seeds by default; run more with `UNDO_SEEDS=3000 npm run test:renderer -- undo`, and replay one with `UNDO_ONLY=<seed>`.
   `stats.test.ts` covers the word count: the details, the status bar and the main process agree for any selection, looking at statistics syncs nothing and changes nothing, and the sums behind the charts are right.
@@ -634,7 +643,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   `figures.e2e.ts` goes through images and tables in the real app: the dialog, inserting into a nested list, pasting a screenshot, dropping a file, a HEIC photo, clicking, the caption, alignment, dragging a corner and a column line,
   the arrow keys, Enter and Backspace around objects, typing a caption and table cells with an input method, Tab in a table, the table and right-click menus, copy and paste, web content pasted and dropped into a cell and a caption, saving and reopening with identical image bytes,
   the HEIC original coming back out through “Save Image As…”, no plaintext on disk, `kill -9` with an unsaved image, the history preview, a read-only entry, and a narrow window at 300 %.
-  `chat.e2e.ts` does the same for chats: laying out the messages before inserting, writing one with Enter and Tab, which side the bubbles are on, a click beside a bubble, an input method, both menus,
+  `chat.e2e.ts` does the same for chats: laying out the messages before inserting, writing one with Enter and Tab, which side the bubbles are on, a click beside a bubble, an input method, both menus, setting, changing and removing the date and time of a message and leaving halfway,
   the clipboard, saving and reopening, `kill -9`, the history preview, a read-only entry, and a narrow window at 300 %.
   `stats.e2e.ts` goes through the word count: the details from the status bar (with a selection, which survives the dialog), closing it with a click outside, the totals in the entry list and how they follow filters and search,
   sorting by word count, the differences in the version history, and the page for the whole file with both ways of looking at a year.
@@ -653,7 +662,8 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
 - **New formats or nodes (color, headings)**: add the extension in `src/renderer/src/editor/extensions.ts`; the plain-text extraction in `src/shared/text.ts` must recognize the new node
   (an inline one must be listed in `INLINE_TYPES`, or the paragraph around it falls apart into several lines), and so must `doc_to_text` in `tools/decrypt.py`; update `docs/FILE_FORMAT.md`.
   The citation node (`editor/citation.ts`) is a worked example of an inline node with attributes.
-  The format painter carries every mark automatically; a new paragraph attribute (indentation, spacing) has to be added to it by hand (`PaintFormat` in `editor/painter.ts`). If older versions of the app would lose information when opening such a file, bump `PAYLOAD_VERSION`.
+  The format painter carries every mark automatically; a new paragraph attribute (indentation, spacing) has to be added to it by hand (`PaintFormat` in `editor/painter.ts`). If older versions of the app would lose information when opening such a file, bump `PAYLOAD_VERSION`:
+  a node they don’t know makes them open the entry read-only, but a new attribute on a node they do know is dropped without a word (the `time` of a chat message is the example).
 - **Another built-in font**: add its npm package as a devDependency at an exact version (a license that allows redistribution with software; no install scripts, no dependencies; if it isn’t published by the font’s own project,
   compare its glyphs with the upstream release first), import its style sheets in `src/renderer/src/styles/fonts.ts`, add it to `BUNDLED_FONTS`, and add its copyright notice to `build/FONT-LICENSES.txt`.
   `tests/renderer/fonts.test.ts` fails until the three agree. The family name written into documents can’t be changed later without changing how existing entries look.

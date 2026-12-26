@@ -113,6 +113,11 @@ export function formatStampDate(stamp: string, withWeekday = true): string {
   return t().time.date(p.year, p.month, p.day, withWeekday ? stampWeekday(stamp) : null);
 }
 
+/** 2026年12月8日 周二 21:30 / Tue, Dec 8, 2026 21:30（当前界面语言） */
+export function formatStamp(stamp: string, withWeekday = true): string {
+  return `${formatStampDate(stamp, withWeekday)} ${stamp.slice(11, 16)}`;
+}
+
 /** 2026-12-08 21:30 */
 export function formatStampCompact(stamp: string, withTime = true): string {
   const p = parseStamp(stamp);

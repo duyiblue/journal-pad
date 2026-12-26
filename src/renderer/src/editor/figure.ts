@@ -35,6 +35,7 @@ import { ReplaceAroundStep } from '@tiptap/pm/transform';
 import { Decoration, DecorationSet, type EditorView, type NodeView, type ViewMutationRecord } from '@tiptap/pm/view';
 import { t } from '../../../shared/i18n';
 import { DEFAULT_ALIGN, isAlign, type Align } from '../../../shared/text';
+import { formatStamp } from '../../../shared/time';
 import { claimImage } from './images';
 
 /** 物体的对齐方式。 */
@@ -396,7 +397,7 @@ function leafText(leaf: PMNode): string {
 
 /**
  * 一个物体复制到别的软件里是什么样的纯文字：表格一行一行，格子之间用制表符隔开（贴进电子表格就是一格一格的）；
- * 聊天记录一句一行，前面写着是谁说的（“小林：到了吗”“我：到了”）；题注单独一行；图片本身没有文字。
+ * 聊天记录一句一行，前面写着是谁说的（“小林：到了吗”“我：到了”），标着日期和时间的，写在它上面一行；题注单独一行；图片本身没有文字。
  * 只复制了物体里的一部分（几个格子里的几个字、一句话里的几个字）时，就是那一部分的字；复制了几句话，每一句前面也写着是谁说的。
  */
 function figureText(node: PMNode, from: number, to: number): string {
@@ -411,7 +412,9 @@ function figureText(node: PMNode, from: number, to: number): string {
     const { me, them } = t().chat;
     const name = textOf(node.firstChild!.firstChild!) || them;
     body.forEach((line) => {
-      if (line.type.name === 'chatMessage' && line.content.size) lines.push(t().common.colon(line.attrs.side === 'me' ? me : name, textOf(line)));
+      if (line.type.name !== 'chatMessage' || !line.content.size) return;
+      if (line.attrs.time) lines.push(formatStamp(line.attrs.time, false));
+      lines.push(t().common.colon(line.attrs.side === 'me' ? me : name, textOf(line)));
     });
   }
   const caption = part.lastChild!;

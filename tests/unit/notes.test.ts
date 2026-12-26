@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { searchVault } from '../../src/main/search';
-import { PAYLOAD_HEAD_SIZE } from '../../src/main/storage/codec';
+import { PAYLOAD_HEAD_SIZE, PAYLOAD_VERSION } from '../../src/main/storage/codec';
 import { parseJournal, Vault } from '../../src/main/vault';
 import { NOTE_MAX_CHARS, type Note } from '../../src/shared/types';
 import { elapsed } from '../../src/shared/time';
@@ -183,20 +183,22 @@ describe('文件格式', () => {
   const asVersion = (payload: Buffer, version: number): Buffer => {
     const out = Buffer.from(payload);
     out.writeUInt32BE(version, 4);
-    const v = out.indexOf('"v":4', PAYLOAD_HEAD_SIZE);
+    const v = out.indexOf(`"v":${PAYLOAD_VERSION}`, PAYLOAD_HEAD_SIZE);
     out.write(`"v":${version}`, v);
     return out;
   };
 
-  it('版本 3 的文件（还没有批注的时候存的）照样打得开，就是一条批注都没有；更早、更新的都不认', () => {
+  it('版本 3（还没有批注的时候存的）、版本 4 的文件照样打得开，存过之后就是现在的版本；更早、更新的都不认', () => {
     const { v, id } = setup();
     const payload = payloadOf(v.savedContent('test'));
-    const old = vaultOf(asVersion(payload, 3));
-    expect(old.getNotes(id)).toEqual([]);
-    expect(old.getMeta(id)).toEqual(v.getMeta(id));
-    expect(reopen(old, at(2)).getMeta(id)).toEqual(v.getMeta(id));
+    for (const version of [3, 4]) {
+      const old = vaultOf(asVersion(payload, version));
+      expect(old.getNotes(id)).toEqual([]);
+      expect(old.getMeta(id)).toEqual(v.getMeta(id));
+      expect(reopen(old, at(2)).getMeta(id)).toEqual(v.getMeta(id));
+    }
     expect(() => vaultOf(asVersion(payload, 2))).toThrow('文件内容版本无法识别');
-    expect(() => vaultOf(asVersion(payload, 5))).toThrow('更新版本');
+    expect(() => vaultOf(asVersion(payload, PAYLOAD_VERSION + 1))).toThrow('更新版本');
   });
 
   it('索引里的批注不合法，就不打开，并说明是哪里不对', () => {

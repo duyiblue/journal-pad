@@ -126,7 +126,7 @@ def parse_payload(payload: bytes) -> dict:
     if payload[0:4] != PAYLOAD_MAGIC:
         raise FormatError("payload 魔数不对")
     version, index_len = struct.unpack(">II", payload[4:12])
-    if version not in (3, 4):  # 版本 4 只比版本 3 多了批注
+    if version not in (3, 4, 5):  # 版本 4 多了批注，版本 5 多了聊天记录里消息的日期和时间，没有别的变化
         raise FormatError("不支持的 payload 版本")
     index = json.loads(payload[16 : 16 + index_len].decode("utf-8"))
     blob_area = payload[16 + index_len :]
@@ -213,7 +213,7 @@ def doc_to_text(node: dict, articles: dict = None, images: dict = None) -> str:
     def figure(n):
         """
         一个物体（图片、表格或聊天记录，下面可以有一行题注）：图片写成一行说明；表格一行一行写出来，格子之间用 | 隔开；
-        聊天记录一条消息一行，前面写着是谁说的，最后一行写明是和谁聊的。
+        聊天记录一条消息一行，前面写着是谁说的（标着日期和时间的，写在它上面一行），最后一行写明是和谁聊的。
         """
         parts = (n.get("content") or []) + [{}, {}]
         body, caption = parts[0], parts[1]
@@ -232,7 +232,10 @@ def doc_to_text(node: dict, articles: dict = None, images: dict = None) -> str:
             name, *messages = body.get("content") or [{}]
             who = line(name).replace("\n", " ")
             for m in messages:
-                speaker = "我" if (m.get("attrs") or {}).get("side") == "me" else who or "对方"
+                attrs = m.get("attrs") or {}
+                if attrs.get("time"):
+                    lines.append(f'〔{attrs["time"][:16].replace("T", " ")}〕')
+                speaker = "我" if attrs.get("side") == "me" else who or "对方"
                 lines.append(f"{speaker}：" + line(m).replace("\n", " "))
             lines.append((f"〔和{who}的聊天记录" if who else "〔聊天记录") + (f"：{title}〕" if title else "〕"))
 

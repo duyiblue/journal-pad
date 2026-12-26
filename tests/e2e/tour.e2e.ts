@@ -115,10 +115,16 @@ async function figureShots(name: string, words: { title: string; lead: string; p
 /**
  * 聊天记录：新写一篇，放一段带题注的聊天记录，截一张图（name-9-chat）。
  * words：标题、开头一句、对方的名字、一条条消息（“<”对方说的，“>”我说的）、题注、末尾一句。
+ * 文章的日子定在 12 月 12 日，第一条、第三条消息标上那天的时间。
  */
 async function chatShots(name: string, words: { title: string; lead: string; who: string; lines: string[]; caption: string; tail: string }): Promise<void> {
   const { page } = r;
   await writeArticle(r, words.title, words.lead);
+  await page.getByTestId('meta-inherent').click();
+  await page.getByTestId('inherent-input').fill('2026-12-12T22:40');
+  await page.keyboard.press('Escape');
+  await doc(r).click();
+  await page.keyboard.press(DOC_END);
   await page.getByTestId('tb-chat').click();
   // 面板上排着一来一回两条，正好是开头两条；再排上后面的
   for (const line of words.lines.slice(2)) await page.getByTestId(line.startsWith('>') ? 'chat-add-me' : 'chat-add-them').click();
@@ -128,6 +134,14 @@ async function chatShots(name: string, words: { title: string; lead: string; who
     await page.keyboard.press('Enter');
     await page.keyboard.type(line.slice(1));
   }
+  for (const [index, clock] of [[0, '18:32'], [2, '18:41']] as const) {
+    await doc(r).locator('.jp-bubble').nth(index).click();
+    await page.getByTestId('tb-chat').click();
+    await page.getByTestId('chat-editTime').click();
+    await page.getByTestId('chat-time').fill(clock);
+    await page.keyboard.press('Enter');
+  }
+  await expect(doc(r).locator('.jp-chat-time')).toHaveCount(2);
   await doc(r).locator('figcaption').click();
   await page.keyboard.type(words.caption);
   await doc(r).locator('p').last().click();

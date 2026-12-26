@@ -1,13 +1,13 @@
 /**
  * 聊天记录在真实应用里：插入面板，写起来（回车、Tab、输入法），气泡画在哪一边，点气泡旁边的空白，菜单和右键菜单，
- * 复制粘贴，保存再打开、崩溃恢复、历史版本的预览，只读，窄窗口和放大。
+ * 标在消息上面的日期和时间，复制粘贴，保存再打开、崩溃恢复、历史版本的预览，只读，窄窗口和放大。
  * 规则本身（回车、退格、各种粘贴、菜单上的每一项）见 tests/renderer/chat.test.ts；所有物体共同的规则见 figures.e2e.ts。
  */
 
 import { expect, test, type Locator } from '@playwright/test';
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { createFile, doc, launch, openFile, save, sendCommand, writeArticle, type Running } from './helpers';
+import { clickMenu, createFile, doc, launch, openFile, save, sendCommand, writeArticle, type Running } from './helpers';
 
 let r: Running;
 let r2: Running | undefined;
@@ -22,12 +22,17 @@ test.afterEach(async () => {
 });
 
 const END = process.platform === 'darwin' ? 'Meta+ArrowRight' : 'End';
+const HOME = process.platform === 'darwin' ? 'Meta+ArrowLeft' : 'Home';
 
 const message = (run: Running, index: number): Locator => doc(run).locator('[data-jp-chat-message]').nth(index);
 const nameOf = (run: Running): Locator => doc(run).locator('[data-jp-chat-name]').first();
+/** 标着的日期和时间；改它时换成的两个框（日期、时间）。 */
+const labels = (run: Running): Locator => doc(run).locator('.jp-chat-time > span');
+const dateBox = (run: Running): Locator => run.page.getByTestId('chat-date');
+const timeBox = (run: Running): Locator => run.page.getByTestId('chat-time');
 
 /**
- * 正文最外层的大样：“p:文字”；一段聊天记录写成“名字: <对方说的 >我说的 #题注”。
+ * 正文最外层的大样：“p:文字”；一段聊天记录写成“名字: <对方说的 >我说的 #题注”，标着日期和时间的，前面多一个“[2026年12月5日 18:30]”。
  */
 function blocks(run: Running): Promise<string[]> {
   return doc(run).evaluate((el) =>
@@ -35,7 +40,10 @@ function blocks(run: Running): Promise<string[]> {
       .filter((child) => !child.classList.contains('ProseMirror-gapcursor'))
       .map((child) => {
         if (child.tagName !== 'FIGURE') return `p:${child.textContent}`;
-        const messages = [...child.querySelectorAll('[data-jp-chat-message]')].map((m) => (m.getAttribute('data-side') === 'me' ? '>' : '<') + m.textContent);
+        const messages = [...child.querySelectorAll('[data-jp-chat-message]')].map((m) => {
+          const above = m.previousElementSibling!;
+          return (above.matches('.jp-chat-time') ? `[${above.textContent}]` : '') + (m.getAttribute('data-side') === 'me' ? '>' : '<') + m.textContent;
+        });
         const caption = child.querySelector('figcaption')!.textContent;
         return `${child.querySelector('[data-jp-chat-name]')!.textContent}: ${[...messages, ...(caption ? [`#${caption}`] : [])].join(' ')}`;
       }),
@@ -56,6 +64,17 @@ async function insertChat(run: Running, name: string, ...lines: string[]): Promi
     await page.keyboard.press('Enter');
     if (line.length > 1) await page.keyboard.insertText(line.slice(1));
   }
+}
+
+/** 给第 index 条消息标上日期和时间（clock 是一个个敲的数字，比如 1830）。 */
+async function stamp(run: Running, index: number, day: string, clock: string): Promise<void> {
+  await message(run, index).locator('.jp-bubble').click();
+  await sendCommand(run, 'chat:editTime');
+  await dateBox(run).fill(day);
+  await run.page.keyboard.press('Enter'); // 时间还空着：接着写时间
+  await expect(timeBox(run)).toBeFocused();
+  await run.page.keyboard.type(clock);
+  await run.page.keyboard.press('Enter');
 }
 
 /** 光标放到这一条（这一段）的末尾，等编辑器自己的选区真的到了那里（页面报告光标挪动要慢一拍）。 */
@@ -239,6 +258,144 @@ test('光标在聊天记录里时，工具栏按钮和右键菜单里是消息�
   await expect.poll(() => blocks(r)).toEqual(['p:']);
 });
 
+test('日期和时间：从菜单里标，日期先填好，写几点就行；居中写在那条消息上面，点它在原处改，下面的不动；存好重新打开一样，跟着界面语言写', async () => {
+  const { page } = r;
+  await writeArticle(r, '约饭', '开头');
+  await page.getByTestId('meta-inherent').click();
+  await page.getByTestId('inherent-input').fill('2026-12-05T22:00'); // 补写的：文章那天不是今天
+  await page.keyboard.press('Escape');
+  await caretAtEnd(r, doc(r).locator('p').first());
+  await insertChat(r, '小林', '<到了吗', '>还有两站', '<好');
+  await caretAtEnd(r, message(r, 1).locator('.jp-bubble'));
+  await page.getByTestId('tb-chat').click();
+  await page.getByTestId('chat-editTime').click();
+  await expect(timeBox(r)).toBeFocused();
+  await expect(dateBox(r)).toHaveValue('2026-12-05');
+  await expect(timeBox(r)).toHaveValue('');
+  await page.keyboard.type('1830');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('路上'); // 焦点回到那条消息里，接着写
+  await expect.poll(() => blocks(r)).toEqual(['p:开头', '小林: <到了吗 [2026年12月5日 18:30]>还有两站路上 <好', 'p:']);
+
+  const box = async (at: Locator) => (await at.boundingBox())!;
+  const [panel, label, above, below] = [await box(doc(r).locator('.jp-chat-panel')), await box(labels(r)), await box(message(r, 0)), await box(message(r, 1))];
+  expect(label.x + label.width / 2).toBeCloseTo(panel.x + panel.width / 2, 0);
+  expect(label.y).toBeGreaterThanOrEqual(above.y + above.height);
+  expect(label.y + label.height).toBeLessThanOrEqual(below.y);
+
+  await labels(r).click();
+  await expect(timeBox(r)).toHaveValue('18:30');
+  expect((await box(message(r, 1))).y).toBeCloseTo(below.y, 0);
+  // 点日期框右端的小日历，在弹出来的日历里选前一天：框不会因此收起。
+  // 日历是另外一个小窗口，页面上看不到它；别的测试窗口抢走焦点，它就没了，所以没选上就再点开一次。
+  await expect(async () => {
+    const day = await box(dateBox(r));
+    await page.mouse.click(day.x + day.width - 9, day.y + day.height / 2);
+    await page.waitForTimeout(300);
+    await page.keyboard.press('ArrowLeft');
+    await expect(dateBox(r)).toHaveValue('2026-12-04', { timeout: 500 });
+  }).toPass();
+  // 回车先收起日历，再收起输入框
+  await expect(async () => {
+    await page.keyboard.press('Enter');
+    await expect(dateBox(r)).toHaveCount(0, { timeout: 300 });
+  }).toPass();
+  await expect(labels(r)).toHaveText('2026年12月4日 18:30');
+
+  // 右键菜单里也有。日期跟前面标过的同一天
+  await message(r, 2).locator('.jp-bubble').click({ button: 'right' });
+  const item = (await r.menus()).at(-1)!.find((i) => i.label === '标上日期和时间…')!;
+  expect(item.enabled).toBe(true);
+  await sendCommand(r, item.command!);
+  await expect(dateBox(r)).toHaveValue('2026-12-04');
+  await page.keyboard.type('1905');
+  await page.keyboard.press('Escape'); // 和回车一样，也是改完了
+  await expect(labels(r)).toHaveText(['2026年12月4日 18:30', '2026年12月4日 19:05']);
+  await sendCommand(r, 'undo');
+  await expect(labels(r)).toHaveCount(1);
+  await sendCommand(r, 'redo');
+  await expect(labels(r)).toHaveCount(2);
+
+  await save(r);
+  await sendCommand(r, 'closeFile');
+  await openFile(r);
+  await page.getByTestId('article-row').first().click();
+  await expect.poll(() => blocks(r)).toEqual(['p:开头', '小林: <到了吗 [2026年12月4日 18:30]>还有两站路上 [2026年12月4日 19:05]<好', 'p:']);
+  await labels(r).first().click();
+  await page.getByTestId('chat-time-remove').click();
+  await expect(doc(r)).toBeFocused();
+  await expect(labels(r)).toHaveText(['2026年12月4日 19:05']);
+  await clickMenu(r, '视图', '语言（Language）', 'English');
+  await expect(labels(r)).toHaveText(['Dec 4, 2026 19:05']);
+});
+
+test('填日期和时间时去了别处：什么都没填就什么都不留，按着鼠标的时候不收起；切到别的软件再回来接着填；填着就保存、就换一篇，都算数', async () => {
+  const { page } = r;
+  await writeArticle(r, '离开', '');
+  await insertChat(r, '小林', '<到了吗', '>还有两站');
+  await doc(r).locator('p').last().click();
+  await page.keyboard.type('第一行');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('第二行');
+  const open = async (): Promise<void> => {
+    await message(r, 0).locator('.jp-bubble').click();
+    await sendCommand(r, 'chat:editTime');
+    await expect(timeBox(r)).toBeFocused();
+  };
+
+  await open();
+  const line = (await doc(r).locator('p').last().boundingBox())!;
+  await page.mouse.move(line.x + 100, line.y + line.height / 2);
+  await page.mouse.down();
+  await expect(doc(r)).toBeFocused();
+  await expect(timeBox(r)).toBeVisible();
+  await page.mouse.up();
+  await expect(timeBox(r)).toHaveCount(0);
+  await page.keyboard.type('。');
+  await expect.poll(() => blocks(r)).toEqual(['小林: <到了吗 >还有两站', 'p:第一行', 'p:第二行。']);
+
+  await open();
+  // 窗口失去焦点时浏览器就是这样：发一个 focusout，可焦点还记在这个框上
+  await timeBox(r).evaluate((el) => el.dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
+  await dateBox(r).fill('2026-12-05');
+  await timeBox(r).fill('18:30');
+  await save(r);
+  await expect(timeBox(r)).toBeVisible();
+  await sendCommand(r, 'newArticle');
+  await expect(page.getByTestId('title-input')).toHaveValue('');
+  await page.getByTestId('article-row').filter({ hasText: '离开' }).click();
+  await expect.poll(() => blocks(r)).toEqual(['小林: [2026年12月5日 18:30]<到了吗 >还有两站', 'p:第一行', 'p:第二行。']);
+  await expect(page.getByTestId('save-state')).not.toHaveClass(/dirty/);
+
+  // 一路按 Tab 走出去，也回到正文
+  await labels(r).click();
+  for (let i = 0; i < 4; i++) await page.keyboard.press('Tab');
+  await expect(doc(r)).toBeFocused();
+  await expect(timeBox(r)).toHaveCount(0);
+});
+
+test('方向键、选字越过标着的时间；复制出去，它在那条消息上面一行，粘贴回来还标着', async () => {
+  const { page } = r;
+  await writeArticle(r, '复制', '开头');
+  await insertChat(r, '小林', '<到了吗', '>还有两站');
+  await stamp(r, 1, '2026-12-05', '1830');
+  await caretAtEnd(r, message(r, 0).locator('.jp-bubble'));
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.type('嗯，');
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press(END);
+  await page.keyboard.type('？');
+  await expect.poll(() => blocks(r)).toEqual(['p:开头', '小林: <到了吗？ [2026年12月5日 18:30]>嗯，还有两站', 'p:']);
+  await page.keyboard.press(HOME);
+  await page.keyboard.press('Shift+ArrowDown');
+  await page.keyboard.press(`Shift+${END}`);
+  await expect.poll(async () => (await copy(r)).text).toBe('小林：到了吗？\n2026年12月5日 18:30\n我：嗯，还有两站');
+  const lines = await copy(r);
+  await caretAtEnd(r, doc(r).locator('p').first());
+  await paste(r, lines);
+  await expect.poll(() => blocks(r).then((b) => b[1])).toBe(': <到了吗？ [2026年12月5日 18:30]>嗯，还有两站');
+});
+
 test('复制粘贴：剪贴板里的文字写明是谁说的；几条消息粘贴到正文里是一段新的聊天记录，粘贴回来还是一条一条的；整段粘贴在消息里，放到它后面', async () => {
   const { page } = r;
   await writeArticle(r, '复制', '开头');
@@ -246,7 +403,7 @@ test('复制粘贴：剪贴板里的文字写明是谁说的；几条消息粘�
   const one = '小林: <到了吗 >还有两站';
   // 从第一条开头选到第二条末尾
   await message(r, 0).locator('.jp-bubble').click();
-  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowLeft' : 'Home');
+  await page.keyboard.press(HOME);
   await page.keyboard.press('Shift+ArrowDown');
   await page.keyboard.press(`Shift+${END}`);
   await expect.poll(async () => (await copy(r)).text).toBe('小林：到了吗\n我：还有两站');
@@ -282,10 +439,16 @@ test('磁盘上没有明文；没保存就被强行杀掉，重新打开时恢�
   await writeArticle(r, '崩溃之前', '上面');
   await save(r);
   await insertChat(r, '小林', '<独一无二的一句话', '>');
+  await stamp(r, 0, '2026-12-05', '1830');
+  const marked = Date.now();
   const recovery = join(r.userData, 'recovery');
+  // 只有一份恢复日志，里面有刚标上的时间：它 350 毫秒后交给主进程，再过 800 毫秒才写进日志，更早写的那几次不算
   await expect
-    .poll(async () => (await readdir(recovery).catch(() => [] as string[])).filter((n) => n.endsWith('.jpj')).length)
-    .toBe(1);
+    .poll(async () => {
+      const journals = (await readdir(recovery).catch(() => [] as string[])).filter((n) => n.endsWith('.jpj'));
+      return Promise.all(journals.map(async (n) => (await stat(join(recovery, n))).mtimeMs > marked + 600));
+    })
+    .toEqual([true]);
   const secret = Buffer.from('独一无二的一句话');
   for (const name of await readdir(recovery)) expect((await readFile(join(recovery, name))).includes(secret)).toBe(false);
   await r.kill();
@@ -294,7 +457,7 @@ test('磁盘上没有明文；没保存就被强行杀掉，重新打开时恢�
   await openFile(r2);
   await r2.page.getByTestId('recovery-apply').click();
   await r2.page.getByTestId('article-row').first().click();
-  const want = ['p:上面', '小林: <独一无二的一句话 >', 'p:'];
+  const want = ['p:上面', '小林: [2026年12月5日 18:30]<独一无二的一句话 >', 'p:'];
   await expect.poll(() => blocks(r2!)).toEqual(want);
   await save(r2);
   expect((await readFile(r2.file())).includes(secret)).toBe(false);
@@ -307,9 +470,10 @@ test('磁盘上没有明文；没保存就被强行杀掉，重新打开时恢�
   const history = r2.page.getByTestId('dlg-history');
   await history.locator('.history-item[data-kind="version"]').first().click();
   await expect(history.locator('.jp-bubble')).toHaveText(['独一无二的一句话', '']);
+  await expect(history.locator('.jp-chat-time')).toHaveText('2026年12月5日 18:30');
   await r2.page.keyboard.press('Escape');
 
-  // 回收站里：回车、Tab、打字都不起作用，空着的消息里也没有提示，右键菜单里没有它的操作
+  // 回收站里：回车、Tab、打字都不起作用，标着的时间点了也不变成输入框；空着的消息里没有提示，右键菜单里没有它的操作
   const before = await blocks(r2);
   await sendCommand(r2, 'trashArticle');
   await r2.page.getByTestId('nav-trash').click();
@@ -317,6 +481,7 @@ test('磁盘上没有明文；没保存就被强行杀掉，重新打开时恢�
   await expect(r2.page.getByTestId('trash-banner')).toBeVisible();
   await message(r2, 0).locator('.jp-bubble').click();
   for (const key of ['Enter', 'Tab', 'Backspace', 'x']) await r2.page.keyboard.press(key);
+  await labels(r2).click();
   expect(await blocks(r2)).toEqual(before);
   expect(await message(r2, 1).locator('.jp-bubble').evaluate((el) => getComputedStyle(el, '::before').content)).toBe('none');
   await message(r2, 0).locator('.jp-bubble').click({ button: 'right' });
@@ -324,31 +489,38 @@ test('磁盘上没有明文；没保存就被强行杀掉，重新打开时恢�
   await expect(r2.page.getByTestId('tb-chat')).toBeDisabled();
 });
 
-test('窄窗口、放大到 300%：聊天记录不超出正文那一栏，气泡不超出聊天记录，页面不用横着滚', async () => {
+test('窄窗口、放大到 300%：聊天记录不超出正文那一栏，气泡、标着的时间、改它的输入框都不超出聊天记录，页面不用横着滚', async () => {
   const { page } = r;
   await writeArticle(r, '宽的', '');
   await insertChat(r, '小林', `<${'很长很长的一句话'.repeat(12)}`, `>${'abcdefghij'.repeat(12)}`);
+  await stamp(r, 0, '2026-12-05', '1830');
   await r.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(900, 700));
   for (let i = 0; i < 9; i++) await page.getByTestId('zoom-in').click();
   await expect(page.getByTestId('zoom-value')).toHaveText('300%');
-  const fits = await page.evaluate(() => {
-    const within = (inner: Element, outer: Element): boolean => {
-      const [a, b] = [inner.getBoundingClientRect(), outer.getBoundingClientRect()];
-      return a.left >= b.left - 1 && a.right <= b.right + 1;
-    };
-    /** 气泡里的字没有伸到气泡外面。 */
-    const wraps = (bubble: Element): boolean => {
-      const text = document.createRange();
-      text.selectNodeContents(bubble);
-      return text.getBoundingClientRect().width <= bubble.getBoundingClientRect().width;
-    };
-    const chat = document.querySelector('.jp-chat')!;
-    const scroller = document.querySelector('.editor-scroll')!;
-    return {
-      chat: within(chat, document.querySelector('.page-body')!),
-      bubbles: [...chat.querySelectorAll('.jp-bubble')].every((b) => within(b, chat) && wraps(b)),
-      noSideScroll: scroller.scrollWidth <= scroller.clientWidth,
-    };
-  });
-  expect(fits).toEqual({ chat: true, bubbles: true, noSideScroll: true });
+  const fits = () =>
+    page.evaluate(() => {
+      const within = (inner: Element, outer: Element): boolean => {
+        const [a, b] = [inner.getBoundingClientRect(), outer.getBoundingClientRect()];
+        return a.left >= b.left - 1 && a.right <= b.right + 1;
+      };
+      /** 气泡里的字没有伸到气泡外面。 */
+      const wraps = (bubble: Element): boolean => {
+        const text = document.createRange();
+        text.selectNodeContents(bubble);
+        return text.getBoundingClientRect().width <= bubble.getBoundingClientRect().width;
+      };
+      const chat = document.querySelector('.jp-chat')!;
+      const scroller = document.querySelector('.editor-scroll')!;
+      return {
+        chat: within(chat, document.querySelector('.page-body')!),
+        bubbles: [...chat.querySelectorAll('.jp-bubble')].every((b) => within(b, chat) && wraps(b)),
+        time: [...chat.querySelectorAll('.jp-chat-time > *')].every((el) => within(el, chat)),
+        noSideScroll: scroller.scrollWidth <= scroller.clientWidth,
+      };
+    });
+  const all = { chat: true, bubbles: true, time: true, noSideScroll: true };
+  expect(await fits()).toEqual(all);
+  await labels(r).click();
+  await expect(timeBox(r)).toBeVisible();
+  expect(await fits()).toEqual(all);
 });

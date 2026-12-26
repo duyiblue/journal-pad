@@ -26,7 +26,7 @@ import {
   type HelpSection,
   type Lang,
 } from '../../src/shared/i18n';
-import { formatStampDate, stampWeekday } from '../../src/shared/time';
+import { formatStamp, formatStampDate, stampWeekday } from '../../src/shared/time';
 import { doc, payloadOf, vaultOf } from './helpers';
 
 const ROOT = join(__dirname, '..', '..');
@@ -388,9 +388,11 @@ describe('当前语言', () => {
 
   it('日期和星期按当前语言写', () => {
     expect(formatStampDate('2026-12-08T21:30:00')).toBe('2026年12月8日 周二');
+    expect(formatStamp('2026-12-08T21:30:45')).toBe('2026年12月8日 周二 21:30');
     setLang('en');
     expect(formatStampDate('2026-12-08T21:30:00')).toBe('Tue, Dec 8, 2026');
     expect(formatStampDate('2026-12-08T21:30:00', false)).toBe('Dec 8, 2026');
+    expect(formatStamp('2026-12-08T21:30:45', false)).toBe('Dec 8, 2026 21:30');
     expect(stampWeekday('2000-01-01T23:59:59')).toBe('Sat');
   });
 });

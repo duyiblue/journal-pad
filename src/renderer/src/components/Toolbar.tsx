@@ -497,10 +497,10 @@ function TableMenu({ snap }: { snap: EditorSnapshot }): React.JSX.Element {
 }
 
 /** 聊天记录菜单上的操作，null 是分隔线。 */
-const CHAT_OPS: (ChatOp | null)[] = ['themAbove', 'meAbove', 'themBelow', 'meBelow', null, 'switchSide', 'deleteMessage', null, 'deleteChat'];
+const CHAT_OPS: (ChatOp | null)[] = ['themAbove', 'meAbove', 'themBelow', 'meBelow', null, 'switchSide', 'editTime', 'deleteMessage', null, 'deleteChat'];
 
 /**
- * 聊天记录按钮。光标在聊天记录里时，菜单里是消息的操作（插入、换人说、删除）；
+ * 聊天记录按钮。光标在聊天记录里时，菜单里是消息的操作（插入、换人说、标日期和时间、删除）；
  * 不在里面时，是一小段预览：先排好有几条消息、各是谁说的，再插入。
  */
 function ChatMenu({ snap }: { snap: EditorSnapshot }): React.JSX.Element {
@@ -510,7 +510,7 @@ function ChatMenu({ snap }: { snap: EditorSnapshot }): React.JSX.Element {
   const rows = useRef<HTMLDivElement>(null);
   const chat = snap.editable ? snap.chat : null;
   const usable = (op: ChatOp): boolean =>
-    !chat || (op === 'deleteMessage' ? chat.deletable : op === 'themAbove' || op === 'meAbove' || op === 'switchSide' ? chat.message : true);
+    !chat || (op === 'deleteMessage' ? chat.deletable : ['themAbove', 'meAbove', 'switchSide', 'editTime'].includes(op) ? chat.message : true);
   const add = (side: ChatSide): void => {
     flushSync(() => setSides([...sides, side]));
     if (rows.current) rows.current.scrollTop = rows.current.scrollHeight; // 排了很多条时，滚到刚加的这条

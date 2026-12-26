@@ -2,7 +2,7 @@
  * 明文 payload 的布局（正文块解密之后看到的东西）：
  *
  *    0.. 3  魔数 "JPDB"
- *    4.. 7  payload 版本（大端 u32，目前为 4）
+ *    4.. 7  payload 版本（大端 u32，目前为 5）
  *    8..11  索引长度 L（大端 u32）
  *   12..15  保留（0）
  *   16..    索引：L 字节的 UTF-8 JSON
@@ -24,8 +24,11 @@ import { NOTE_MAX_CHARS, type Category, type FileSettings, type Note, type NoteP
 import { FILE_PAD_BLOCK, sealedImageSize } from './container';
 
 export const PAYLOAD_MAGIC = Buffer.from('JPDB', 'latin1');
-export const PAYLOAD_VERSION = 4;
-/** 能读的最早的版本。版本 4 多了批注（articles 里的 notes），没有别的变化：版本 3 的文件就是一条批注都没有的文件。 */
+export const PAYLOAD_VERSION = 5;
+/**
+ * 能读的最早的版本。版本 4 多了批注（articles 里的 notes），版本 5 多了聊天记录里标在消息上的日期和时间（正文里 chatMessage 的 time），
+ * 没有别的变化：更早的文件就是没有这两样东西的文件。
+ */
 const OLDEST_PAYLOAD_VERSION = 3;
 export const PAYLOAD_HEAD_SIZE = 16;
 

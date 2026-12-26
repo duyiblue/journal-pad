@@ -2863,6 +2863,63 @@ body.resizing * {
   left: auto;
   right: -0.2em;
 }
+/*
+ * 标在一条消息上面的日期和时间：居中，字小一点、灰一点。点它就在原处换成输入框，两种样子一样高，下面的消息不会跟着动；
+ * 聊天记录太窄，一行放不下的，就折成两行。只有字和输入框接得住鼠标：点在它们旁边，和点在消息旁边一样，是放光标。
+ */
+.jp-chat-time {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 2.5em; /* 上面空出的 0.7em，加上输入框的高度 */
+  padding-top: 0.7em;
+  font-size: 0.8em;
+  text-align: center;
+  color: var(--text-3);
+  pointer-events: none;
+  user-select: none;
+}
+.jp-chat-time > * {
+  pointer-events: auto;
+}
+.jp-chat-time > span {
+  padding: 0 0.4em;
+  border-radius: 4px;
+  cursor: default;
+}
+.jp-doc[contenteditable='true'] .jp-chat-time > span {
+  cursor: pointer;
+}
+.jp-doc[contenteditable='true'] .jp-chat-time > span:hover {
+  background: var(--bg-hover);
+  color: var(--text-2);
+}
+.jp-chat-time > input,
+.jp-chat-time > button {
+  max-width: 100%;
+  height: 1.8em;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--bg-input);
+  color: var(--text);
+  font: inherit;
+}
+.jp-chat-time > input:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+.jp-chat-time > button {
+  width: 1.8em;
+  padding: 0;
+  border-color: transparent;
+  background: none;
+  color: var(--text-2);
+}
+.jp-chat-time > button:hover {
+  background: var(--bg-hover);
+}
 /* 空着的名字、消息里写着提示（消息的写在气泡里）。只读的文章里不写；名字空着，那一行也不画。 */
 .jp-chat-panel > [data-placeholder] {
   --hint: attr(data-placeholder);

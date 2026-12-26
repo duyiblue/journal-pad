@@ -1,8 +1,8 @@
 import { CalendarDays, Check, Folder, Hash, Plus, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
+  formatStamp,
   formatStampCompact,
-  formatStampDate,
   inputValueToStamp,
   stampToInputValue,
   toLocalStamp,
@@ -163,9 +163,7 @@ function InherentPicker({ meta, disabled }: { meta: ArticleMeta; disabled: boole
           title={t.meta.inherentTitle}
         >
           <CalendarDays size={14} />
-          <span>
-            {formatStampDate(meta.inherent)} {meta.inherent.slice(11, 16)}
-          </span>
+          <span>{formatStamp(meta.inherent)}</span>
         </button>
       )}
     >

@@ -3,7 +3,7 @@
 This document fully describes the on-disk format of `.jp` files. The format is public: with the password, the content can be extracted without this app.
 [`tools/decrypt.py`](../tools/decrypt.py) is a standalone Python implementation (a few hundred lines) written only from this document, and the automated tests use it to cross-check the files the app writes.
 
-Current versions: container version **2**, payload version **4**. All multi-byte integers are **big-endian**.
+Current versions: container version **2**, payload version **5**. All multi-byte integers are **big-endian**.
 
 ---
 
@@ -120,7 +120,7 @@ The padding makes the length of the sealed image a multiple of 65536. The key is
 ```
 offset  length  content
 0       4       magic, ASCII "JPDB"
-4       4       payload version (uint32, currently 4)
+4       4       payload version (uint32, currently 5)
 8       4       index length L (uint32)
 12      4       reserved, all zeros
 16      L       index: UTF-8 encoded JSON
@@ -129,8 +129,8 @@ offset  length  content
 
 The index holds all the metadata; the text isn’t in the index but is referenced through “content references” pointing into the content-block area. So opening a file only requires parsing the index, and text is read on demand; when saving, unchanged text is copied over as is.
 
-Version 4 added notes (section 3.3) and changed nothing else, so a version 3 file is simply one without notes: this app reads both and always writes version 4. A reader must refuse any other payload version;
-earlier ones went with container version 1, where images were part of the payload.
+Version 4 added notes (section 3.3), and version 5 the time of a chat message (`time`, section 4.2). Nothing else changed, so an older file is simply one that has neither:
+this app reads versions 3 to 5 and always writes version 5. A reader must refuse any other payload version; earlier ones went with container version 1, where images were part of the payload.
 
 ### 3.1 Content references
 
@@ -148,7 +148,7 @@ Files containing any other codec value are refused.
 
 ```jsonc
 {
-  "v": 4,                      // payload version
+  "v": 5,                      // payload version
   "app": "0.1.0",              // version of the app that wrote the file (for troubleshooting only)
   "fileId": "…",               // random identifier of the file, fixed after creation
   "createdAt": 1796738400000,  // when the file was created (epoch milliseconds)
@@ -211,7 +211,7 @@ When reading, the index is validated field by field (types, out-of-range referen
 **Size.** The images in a file have no total limit (the header can describe 256 TiB of them); each can be at most 50 MiB, because an image is encrypted and decrypted in one piece.
 So is the text block, which together with the header can therefore be at most 2 GiB − 64 KiB; the app refuses to write a larger one rather than write a file it couldn’t open.
 
-**Compatibility rule**: when this app saves again, it writes out only the fields it knows, and unknown fields are dropped. So from now on, adding any field whose loss would cause problems requires bumping the payload version. (That is why notes did: an app that knows only version 3 would have dropped them at its next save.)
+**Compatibility rule**: when this app saves again, it writes out only the fields it knows, and unknown fields are dropped. So from now on, adding any field whose loss would cause problems requires bumping the payload version. (That is why notes did: an app that knows only version 3 would have dropped them at its next save. The same goes for attributes in the text, see section 4.)
 
 ### 3.3 Notes
 
@@ -269,7 +269,7 @@ Nodes:
 | `tableHeader` / `tableCell` | A cell (a header cell is drawn bold, on a light background); its children are paragraphs | `colspan`, `rowspan` |
 | `chat` | The body of a chat figure, a conversation between the writer and one other person: a `chatName`, then one or more `chatMessage` | |
 | `chatName` | The other person’s name: inline content like a paragraph’s, possibly empty | |
-| `chatMessage` | One message: inline content like a paragraph’s | `side` |
+| `chatMessage` | One message: inline content like a paragraph’s | `side`, `time` |
 | `caption` | The caption of a figure: inline content like a paragraph’s, empty when there is no caption | |
 
 Marks:
@@ -308,6 +308,7 @@ Example:
 ```
 
 A new kind of node doesn’t need a new payload version: an app that doesn’t know it opens the entry read-only and writes its text back unchanged, so nothing is lost.
+A new attribute on a known node does need one: an app that doesn’t know it would open the entry as usual and leave the attribute out as soon as the entry is edited (`time` is why there is a version 5).
 
 ### 4.1 Citations
 
@@ -357,22 +358,23 @@ An object is a `figure` node: a body (an `image`, a `table` or a `chat`), then a
 | `table.widths` | array of numbers or `null` | The share of each column, in percent (they add up to about 100); `null`, or a list whose length isn’t the number of columns: all columns equally wide |
 | `tableCell.colspan`, `rowspan` | number | How many columns and rows a merged cell spans (1 when not merged). Same on `tableHeader` |
 | `chatMessage.side` | string | Who said it: `"them"` (the person named in `chatName`, drawn on the left) or `"me"` (the writer, on the right) |
+| `chatMessage.time` | string or `null` | When it was said, shown above the message: local wall-clock time without a time zone, written like an entry’s `inherent` (section 3.2); `null` when it isn’t noted. The app sets it to the minute, so the seconds are `00` |
 
 - A table’s rows all span the same number of columns once `colspan` and `rowspan` are counted; each cell holds one or more paragraphs (no lists, images or tables).
   The header row is the first row made of `tableHeader` cells.
-- A chat has exactly two people and holds text only. `chatName` may be empty, and so may any message; the order of the messages is the order of the conversation:
+- A chat has exactly two people and holds text only. `chatName` may be empty, and so may any message; the order of the messages is the order of the conversation, whatever their times say:
 
 ```json
 { "type": "chat", "content": [
   { "type": "chatName", "content": [ { "type": "text", "text": "Lin" } ] },
-  { "type": "chatMessage", "attrs": { "side": "them" }, "content": [ { "type": "text", "text": "Are you here yet?" } ] },
-  { "type": "chatMessage", "attrs": { "side": "me" }, "content": [ { "type": "text", "text": "Two more stops" } ] } ] }
+  { "type": "chatMessage", "attrs": { "side": "them", "time": "2026-12-05T18:30:00" }, "content": [ { "type": "text", "text": "Are you here yet?" } ] },
+  { "type": "chatMessage", "attrs": { "side": "me", "time": null }, "content": [ { "type": "text", "text": "Two more stops" } ] } ] }
 ```
 
 - **Plain text** (word count, search, excerpts, citations, section 4.1): an image is a line of its own holding one U+FFFC, so it counts for no words; every paragraph in a table cell is a line,
-  row by row; the name in a chat is a line, and so is every message (who said it is not part of the text); the caption is a line after the body. An entry containing nothing but an image, an empty table or an empty chat is not empty.
+  row by row; the name in a chat is a line, and so is every message (who said it, and when, is not part of the text); the caption is a line after the body. An entry containing nothing but an image, an empty table or an empty chat is not empty.
 - `tools/decrypt.py --text` writes an image as `〔图片 <id>.<ext>：caption〕`, a table as one line per row with the cells separated by ` | `, followed by `〔表格：caption〕` when it has a caption,
-  and a chat as one line per message, `name：message` or `我：message` (`对方` when the name is empty), followed by `〔和name的聊天记录：caption〕`;
+  and a chat as one line per message, `name：message` or `我：message` (`对方` when the name is empty), with a line such as `〔2026-12-05 18:30〕` before a message that has a time, followed by `〔和name的聊天记录：caption〕`;
   `--images DIR` writes out the images themselves (of a HEIC photo, the photo, not its JPEG copy).
 
 ---

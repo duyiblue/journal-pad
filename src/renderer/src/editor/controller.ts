@@ -29,9 +29,10 @@ import {
 import type { ArticleInput, ArticleMeta, Change, ChatOp, ChatSide, CiteShow, CiteStyle, DocJson, Note, TableOp } from '../../../shared/types';
 import type { Range } from '../../../shared/search';
 import { t } from '../../../shared/i18n';
+import { stampDay } from '../../../shared/time';
 import { api, errorCode, errorMessage, reportError } from '../api';
 import { inNativeField } from '../fieldHistory';
-import { chatFigure, chatState, chatTransaction, type ChatState } from './chat';
+import { chatFigure, chatState, chatTransaction, editTime, stripTimeEdit, type ChatState } from './chat';
 import {
   citationsAt,
   dropCarried,
@@ -722,7 +723,8 @@ export class EditorController {
     this.stash.delete(id);
     // 查找高亮属于查找条，不跟着文章走：暂存之前去掉。跳到原文时标出的那段话也一样，下次打开不该还标着。
     // 还没放进来的图片的标记也一样：那些图片不会再放进这一篇了，转一圈回来也不会（finishInsert 找不到它们，就说“换了一篇文章”）。
-    this.stash.set(id, { state: stripPending(stripPassage(stripFind(this.editor.state))), scrollTop: this.scroller?.scrollTop ?? 0 });
+    // 正开着的、改一条消息的日期和时间的输入框也收起来。
+    this.stash.set(id, { state: stripTimeEdit(stripPending(stripPassage(stripFind(this.editor.state)))), scrollTop: this.scroller?.scrollTop ?? 0 });
     for (const [token, pending] of this.inserts) if (pending.articleId === id) this.inserts.delete(token);
     if (this.stash.size <= STASH_LIMIT) return;
     for (const key of [...this.stash.keys()]) {
@@ -1518,7 +1520,16 @@ export class EditorController {
 
   /** 对光标所在的聊天记录做一种操作（独立成一步撤销）。返回做了没有。 */
   chatCommand(op: ChatOp): boolean {
-    return this.bodyCommand((state) => chatTransaction(state, op));
+    return op === 'editTime' ? this.editChatTime() : this.bodyCommand((state) => chatTransaction(state, op));
+  }
+
+  /** 在光标所在的那条消息上面打开输入框，标上日期和时间（见 chat.ts）；日期先填这篇文章写的那天。它自己不是编辑，焦点也归输入框。 */
+  private editChatTime(): boolean {
+    const entry = this.canEdit ? this.citeLookup(this.currentId!) : null;
+    const { view } = this.editor;
+    const tr = entry && editTime(view.state, stampDay(entry.inherent));
+    if (tr) view.dispatch(tr);
+    return !!tr;
   }
 
   private bodyCommand(step: (state: EditorState) => Transaction | null): boolean {

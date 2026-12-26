@@ -65,6 +65,7 @@ it('随便怎么改：每一步都能撤销、重做，回到的和当时一模�
       聊天记录: () => controller.insertChat(['them', 'me']),
       图片: () => controller.finishInsert(controller.beginInsert()!, [{ id: image, width: 1, height: 1 }]),
       改物体: () => controller.tableCommand(pick(TABLE_OPS)) || controller.chatCommand(pick(CHAT_OPS)),
+      标时间: () => r.stamp(pick([null, '2026-12-05T18:03:00']), pick([null, '2026-12-05T18:30:00', '2026-12-05T21:00:00'])),
       复制: () => (clip = editor.state.selection.content()),
       粘贴: () => paste(r, clip),
     };

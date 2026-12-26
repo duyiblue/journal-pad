@@ -449,7 +449,7 @@ async function run(seed: number, mode: Mode, steps: number): Promise<{ problems:
               view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos + node.nodeSize - 2)));
               typeText(controller, tok);
             } else if (node.firstChild?.type.name === 'chat') {
-              // 光标放到名字或者随便哪条消息里，做一种操作，再写几个字
+              // 光标放到名字或者随便哪条消息里，做一种操作，有时标上时间，再写几个字
               const lines = node.firstChild;
               let at = pos + 3;
               for (let k = Math.floor(rnd() * lines.childCount); k > 0; k--) at += lines.child(k - 1).nodeSize;
@@ -457,6 +457,7 @@ async function run(seed: number, mode: Mode, steps: number): Promise<{ problems:
               trace.push(`chat-op ${op} -> ${cur}`);
               view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, at)));
               controller.chatCommand(op);
+              if (rnd() < 0.3) rig.stamp(pick([null, '2026-12-05T18:30:00', '2026-12-05T21:00:00']));
               typeText(controller, `〔${n++}〕`);
             } else {
               const op = pick(TABLE_OPS);

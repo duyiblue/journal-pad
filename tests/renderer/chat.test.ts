@@ -1,7 +1,7 @@
 /**
  * 聊天记录的规则：插入（几条消息、各是谁说的）；写起来像在聊天软件里打字（回车、Tab、退格、删除键）；菜单上的操作；
- * 里外粘贴各成什么样子；和主进程的同步、字数，空白草稿，只读。所有物体共同的规则见 figures.test.ts。
- * 气泡的样子、鼠标、输入法、真实的剪贴板见 tests/e2e/chat.e2e.ts。
+ * 标在消息上面的日期和时间；里外粘贴各成什么样子；和主进程的同步、字数，空白草稿，只读。所有物体共同的规则见 figures.test.ts。
+ * 气泡的样子、鼠标、填日期和时间的输入框、输入法、真实的剪贴板见 tests/e2e/chat.e2e.ts。
  */
 
 import { Fragment, Slice } from '@tiptap/pm/model';
@@ -19,14 +19,17 @@ afterEach(async () => {
 /** 一段文字，换行写成 ⏎。 */
 const inline = (node: DocJson | undefined): string => (node?.content ?? []).map((c) => (c.type === 'hardBreak' ? '⏎' : (c.text ?? ''))).join('');
 
-/** 正文最外层的大样。聊天记录是一个数组：名字，一条条消息（“<”对方说的，“>”我说的），有题注的话最后是“#题注”。 */
+/** 标着的时间，只写几点几分（下面都是同一天）。 */
+const clock = (m: DocJson): string => (m.attrs!.time ? (m.attrs!.time as string).slice(11, 16) : '');
+
+/** 正文最外层的大样。聊天记录是一个数组：名字，一条条消息（“<”对方说的，“>”我说的，标着时间的写在前面），有题注的话最后是“#题注”。 */
 function outline(doc: DocJson): (string | string[])[] {
   return (doc.content ?? []).map((n) => {
     if (n.type !== 'figure') return n.type === 'paragraph' ? `p:${inline(n)}` : n.type;
     const [body, caption] = n.content!;
     if (body!.type !== 'chat') return body!.type;
     const [name, ...messages] = body!.content!;
-    return [inline(name), ...messages.map((m) => (m.attrs!.side === 'me' ? '>' : '<') + inline(m)), ...(caption!.content ? [`#${inline(caption)}`] : [])];
+    return [inline(name), ...messages.map((m) => clock(m) + (m.attrs!.side === 'me' ? '>' : '<') + inline(m)), ...(caption!.content ? [`#${inline(caption)}`] : [])];
   });
 }
 
@@ -205,7 +208,7 @@ it('菜单：上、下插入各是谁说的，换人说，删掉一条或选中�
   // 在名字里：只能在它下面插
   caretIn(r, '小林', 1);
   expect(await state()).toEqual({ message: false, deletable: false });
-  for (const op of ['themAbove', 'switchSide', 'deleteMessage'] as const) expect(r.controller.chatCommand(op)).toBe(false);
+  for (const op of ['themAbove', 'switchSide', 'editTime', 'deleteMessage'] as const) expect(r.controller.chatCommand(op)).toBe(false);
   r.controller.chatCommand('themBelow');
   expect(chat()).toEqual(['小林', '<', '>零', '<一', '>二']);
   r.controller.chatCommand('deleteMessage');
@@ -231,6 +234,129 @@ it('对齐：光标在一条消息里，动的是整段聊天记录；列表按�
   r.controller.toggle('orderedList');
   expect(chat()).toEqual(['小林', '<一', '>二']);
   expect(screen()).toHaveLength(3);
+});
+
+// ---------------------------------------------------------------------------
+// 日期和时间
+// ---------------------------------------------------------------------------
+
+const at = (time: string): string => `2026-12-05T${time}:00`;
+
+it('标日期和时间：一格一格地填，合起来是一步撤销，和前后打的字分开；不算字数，存进主进程', async () => {
+  const { r, id, chat, stored } = await chatEntry('小林', '<到了吗', '>还有两站');
+  await r.main.settle();
+  const { words } = r.main.vault.getMeta(id);
+  r.controller.toggle('bold');
+  r.stamp(null, at('18:03'), at('18:30'));
+  expect(chat()).toEqual(['小林', '<到了吗', '18:30>还有两站']);
+  typeText(r.controller, '路');
+  expect(r.controller.editor.state.selection.$from.marks()).toHaveLength(1); // 标之前刚点的加粗还算数
+  r.controller.undo();
+  expect(chat()).toEqual(['小林', '<到了吗', '18:30>还有两站']);
+  await r.main.settle();
+  expect(stored()[1]).toEqual(chat());
+  expect(r.main.vault.getMeta(id).words).toBe(words);
+  r.controller.undo();
+  expect(chat()).toEqual(['小林', '<到了吗', '>还有两站']);
+  r.controller.redo();
+
+  // 选着几条来标：标的是头一条，光标收到它的末尾，接着打的字不会把选中的换掉
+  selectFrom(r, '到了吗', 0, '还有两站', 2);
+  r.stamp(at('18:20'));
+  typeText(r.controller, '？');
+  expect(chat()).toEqual(['小林', '18:20<到了吗？', '18:30>还有两站']);
+  r.controller.undo();
+  r.controller.undo();
+  caretIn(r, '还有两站', 0);
+
+  // 标着的再改、再去掉。改成一样的，不留下撤销的一步
+  r.stamp(at('18:30'));
+  r.stamp(null, at('19:00'));
+  r.stamp(null);
+  expect(chat()!.at(-1)).toBe('>还有两站');
+  r.controller.undo();
+  expect(chat()!.at(-1)).toBe('19:00>还有两站');
+  r.controller.undo();
+  expect(chat()!.at(-1)).toBe('18:30>还有两站');
+  r.controller.undo();
+  expect(chat()!.at(-1)).toBe('>还有两站');
+});
+
+it('时间跟着那一条走：换人、在上方插入都不动它；回车分成两条，留给前半截，在开头按的跟着字走；退格、删除键先去掉挨着的时间', async () => {
+  const { r, chat } = await chatEntry('小林', '<一二', '<三四', '>五六');
+  for (const [text, time] of [['一二', '18:10'], ['三四', '18:20'], ['五六', '18:30']] as const) {
+    caretIn(r, text, 0);
+    r.stamp(at(time));
+  }
+  const all = ['小林', '18:10<一二', '18:20<三四', '18:30>五六'];
+  expect(chat()).toEqual(all);
+  /** 光标放到 text 的第 offset 个字后面做一件事，看成了什么样，再撤销回去。 */
+  const then = (text: string, offset: number, act: () => unknown, want: string[]): void => {
+    caretIn(r, text, offset);
+    act();
+    expect(chat()).toEqual(['小林', ...want]);
+    r.controller.undo();
+    expect(chat()).toEqual(all);
+  };
+  then('三四', 1, () => press(r, 'Tab'), ['18:10<一二', '18:20>三四', '18:30>五六']);
+  then('三四', 1, () => r.controller.chatCommand('meAbove'), ['18:10<一二', '>', '18:20<三四', '18:30>五六']);
+  then('三四', 1, () => press(r, 'Enter'), ['18:10<一二', '18:20<三', '<四', '18:30>五六']);
+  then('三四', 2, () => press(r, 'Enter'), ['18:10<一二', '18:20<三四', '<', '18:30>五六']);
+  then('三四', 0, () => press(r, 'Enter'), ['18:10<一二', '<', '18:20<三四', '18:30>五六']);
+  then('三四', 0, () => press(r, 'Backspace'), ['18:10<一二', '<三四', '18:30>五六']);
+  then('一二', 2, () => press(r, 'Delete'), ['18:10<一二', '<三四', '18:30>五六']);
+  then('五六', 0, () => press(r, 'Backspace'), ['18:10<一二', '18:20<三四', '>五六']);
+  selectFrom(r, '一二', 1, '五六', 1);
+  press(r, 'Enter');
+  expect(chat()).toEqual(['小林', '18:10<一', '18:30>六']);
+
+  // 空着的那条：先去掉时间，再去掉它自己；按删除键，去掉的是它自己
+  r.controller.chatCommand('meBelow');
+  r.stamp(at('18:40'));
+  press(r, 'Backspace');
+  expect(chat()).toEqual(['小林', '18:10<一', '18:30>六', '>']);
+  press(r, 'Backspace');
+  expect(chat()).toEqual(['小林', '18:10<一', '18:30>六']);
+  caretIn(r, '一', 1);
+  r.controller.chatCommand('themBelow');
+  press(r, 'Delete');
+  expect(chat()).toEqual(['小林', '18:10<一', '18:30>六']);
+});
+
+it('复制几条消息，时间一起带过去；只复制一条里的几个字，就只是字', async () => {
+  const { r, screen, chat } = await chatEntry('小林', '<到了吗', '>还有两站');
+  caretIn(r, '到了吗', 0);
+  r.stamp(at('18:30'));
+  selectFrom(r, '到了吗', 1, '还有两站', 2);
+  copyPaste(r, () => caretIn(r, '上面', 2));
+  expect(screen()[1]).toEqual(['', '18:30<了吗', '>还有']);
+  r.controller.undo();
+  select(r, '到了吗');
+  copyPaste(r, () => caretIn(r, '还有两站', 4));
+  expect(chat()).toEqual(['小林', '18:30<到了吗', '>还有两站到了吗']);
+});
+
+it('输入框开着的时候：别处的改动把那一条挪走，标的还是它；那一条删掉了，就不再标；换一篇文章再回来，没有还开着的', async () => {
+  const { r, id, chat } = await chatEntry('小林', '<到了吗', '>还有两站');
+  const { setTime } = await import('../../src/renderer/src/editor/chat');
+  const { view } = r.controller.editor;
+  const fill = (time: string): void => {
+    const tr = setTime(view.state, at(time));
+    if (tr) view.dispatch(tr);
+  };
+  r.controller.chatCommand('editTime');
+  view.dispatch(view.state.tr.insertText('最前面', 1));
+  fill('18:30');
+  expect(chat()).toEqual(['小林', '<到了吗', '18:30>还有两站']);
+  r.controller.chatCommand('deleteMessage');
+  fill('18:40');
+  expect(chat()).toEqual(['小林', '<到了吗']);
+
+  r.controller.chatCommand('editTime');
+  await r.actions.newArticle();
+  await r.actions.selectArticle(id);
+  fill('18:50');
+  expect(chat()).toEqual(['小林', '<到了吗']);
 });
 
 // ---------------------------------------------------------------------------
@@ -327,6 +453,6 @@ it('回收站里的文章：插不进聊天记录，里面的消息也改不了'
   const before = screen();
   r.controller.insertChat(['me']);
   caretIn(r, '到了吗', 3);
-  for (const op of ['meBelow', 'switchSide', 'deleteChat'] as const) expect(r.controller.chatCommand(op)).toBe(false);
+  for (const op of ['meBelow', 'switchSide', 'editTime', 'deleteChat'] as const) expect(r.controller.chatCommand(op)).toBe(false);
   expect(screen()).toEqual(before);
 });

@@ -1,6 +1,6 @@
 # Known limitations and things not yet verified
 
-Updated 2026-12-25.
+Updated 2026-12-26.
 
 The 16 issues recorded here from the 2026-12-08 code review (“editor ↔ main-process syncing, switching entries, the close flow”) **have all been fixed**.
 Two more independent reviews followed (2026-12-09, archived locally in `.review-repros/round3` and `round4`, not in the repository), and the issues they found were fixed as well; each one is guarded by automated tests.
@@ -146,9 +146,10 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
 22. **Backups share their data with the original.** On APFS a backup is a clone and takes almost no space, but the two also share the same blocks on disk: if one of those goes bad, the image it belongs to is damaged in every copy.
     Backups protect against mistakes and against a file that was overwritten, not against a failing disk; for that, a copy on another disk is needed. (An image that is damaged is noticed when it is displayed or exported, not when the file is opened.)
     A backup of a file on another disk is a full copy, and then fewer than 7 may be kept (10 GiB in total, the latest one always).
-23. **A chat is two people and their words.** No group chats, pictures, voice messages, avatars or times. Messages copied from a chat application are pasted as ordinary text,
-    all into the message the cursor is in; they aren’t sorted into bubbles. Deleting a selection that runs from one person’s message into the other’s
-    leaves what remains of the last message in the first one’s bubble, as deleting across two paragraphs does.
+23. **A chat is two people and their words.** No group chats, pictures, voice messages or avatars. Messages copied from a chat application are pasted as ordinary text,
+    all into the message the cursor is in; they aren’t sorted into bubbles, and the times that come with them stay text. Deleting a selection that runs from one person’s message into the other’s
+    leaves what remains of the last message in the first one’s bubble, under the first one’s time, as deleting across two paragraphs does.
+    The date and time of a message are always both shown, in full, and are only a note of the user’s: nothing checks that they are in order. They can’t be searched for.
 24. **Notes are plain text, and have no history.** No formatting, images or citations in a note, and at most 20,000 characters. Undo in the text doesn’t touch notes, and ⌘Z while writing one undoes only the typing in that input.
     Once deleting a note has been confirmed, the only way back is to close without saving. Notes on an entry in the Trash can be read but not written, like the rest of the entry.
     While notes are hidden, Find in the entry doesn’t see them; the search across all entries does, and opening such a result shows them again.
