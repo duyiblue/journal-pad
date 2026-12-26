@@ -442,11 +442,12 @@ test('磁盘上没有明文；没保存就被强行杀掉，重新打开时恢�
   await stamp(r, 0, '2026-12-05', '1830');
   const marked = Date.now();
   const recovery = join(r.userData, 'recovery');
-  // 只有一份恢复日志，里面有刚标上的时间：它 350 毫秒后交给主进程，再过 800 毫秒才写进日志，更早写的那几次不算
+  // 只有一份恢复日志，里面有刚标上的时间：它 350 毫秒后交给主进程，再过 800 毫秒写进日志，前面的改动攒久了会早一点写。
+  // 早晚说不准，所以等日志安静下来：两秒没有再写，就是都写进去了
   await expect
     .poll(async () => {
       const journals = (await readdir(recovery).catch(() => [] as string[])).filter((n) => n.endsWith('.jpj'));
-      return Promise.all(journals.map(async (n) => (await stat(join(recovery, n))).mtimeMs > marked + 600));
+      return Promise.all(journals.map(async (n) => Date.now() - Math.max(marked, (await stat(join(recovery, n))).mtimeMs) > 2000));
     })
     .toEqual([true]);
   const secret = Buffer.from('独一无二的一句话');
