@@ -143,6 +143,22 @@ it('选中了两个人各说的一截，按回车：删掉选中的字，后半�
   expect(caret(r)).toBe('chatMessage“六”0');
 });
 
+it('选中的一头在聊天记录外面，按回车：里面剩下的还是那个人说的，外面剩下的还在外面', async () => {
+  const { r, screen } = await chatEntry('小林', '<一二三', '>四五六');
+  r.controller.editor.commands.setTextSelection(r.controller.editor.state.doc.content.size - 1);
+  typeText(r.controller, '下面');
+  r.controller.closeUndoGroup();
+  selectFrom(r, '一二三', 1, '下面', 1);
+  press(r, 'Enter');
+  expect(screen()).toEqual(['p:上面', ['小林', '<一'], 'p:面']);
+  expect(caret(r)).toBe('paragraph“面”0');
+  r.controller.undo();
+  selectFrom(r, '上面', 1, '四五六', 2);
+  press(r, 'Enter');
+  expect(screen()).toEqual(['p:上', ['', '>六'], 'p:下面']); // 名字也选中了
+  expect(caret(r)).toBe('chatMessage“六”0');
+});
+
 it('Tab：换成另一个人说的，光标不动；选中几条就换这几条；在名字里是到第一条。⇧Tab 一样', async () => {
   const { r, chat } = await chatEntry('小林', '<一', '>二', '<三');
   caretIn(r, '一', 1);

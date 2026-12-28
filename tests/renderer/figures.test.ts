@@ -15,7 +15,7 @@ import { JournalPadError } from '../../src/shared/errors';
 import { zh } from '../../src/shared/i18n/zh';
 import { countText, DEFAULT_ALIGN, docToText } from '../../src/shared/text';
 import type { DocJson } from '../../src/shared/types';
-import { blockAt, bootRenderer, caretIn, copyPaste, fromWeb, levels, paste, pasteRich, pickFigure, rangeOf, select, selectFrom, typeText, type Rig } from './harness';
+import { blockAt, bootRenderer, caretIn, copyPaste, fromWeb, levels, paste, pasteRich, pickFigure, press, rangeOf, select, selectFrom, typeText, type Rig } from './harness';
 
 let rig: Rig | undefined;
 const fake = globalThis as { __jpImageSize?: unknown; __jpImageDecode?: unknown };
@@ -287,6 +287,41 @@ it('从上面的文字一直删到（粘贴到）物体里面：只剩下题注�
   selectFrom(r, '前面这段', 2, '海边', 1);
   r.controller.editor.commands.deleteSelection();
   expect(bare.screen()).toEqual(['p:前面边', 'p:后面这段']);
+});
+
+it('选中的一头在物体里面，一头在外面，按回车：选中的去掉，前后剩下的各在原处（格子里的还在那一格，题注里的还在题注里）；只剩下题注的，题注成为一段文字；撤销一步就回去', async () => {
+  const { r, screen } = await trip();
+  const { doc } = r.controller.editor.state;
+  const both = ['日期', '地点', '周六', '海边'];
+  for (const [a, i, b, j, after, left, at] of [
+    ['前面这段', 2, '日期', 1, ['p:前面', 'table2x2[行程表]', 'p:后面这段'], ['期', '地点', '周六', '海边'], '期'],
+    ['前面这段', 2, '海边', 1, ['p:前面', 'table1x1[行程表]', 'p:后面这段'], ['边'], '边'],
+    ['海边', 1, '后面这段', 2, ['p:前面这段', 'table2x2[]', 'p:这段'], ['日期', '地点', '周六', '海'], '这段'],
+    ['海边', 1, '行程表', 1, ['p:前面这段', 'table2x2[程表]', 'p:后面这段'], ['日期', '地点', '周六', '海'], '程表'],
+    ['行程表', 1, '后面这段', 2, ['p:前面这段', 'table2x2[行]', 'p:这段'], both, '这段'],
+    ['行程表', 1, '后面这段', 4, ['p:前面这段', 'table2x2[行]', 'p:'], both, ''],
+    ['前面这段', 2, '行程表', 1, ['p:前面', 'p:程表', 'p:后面这段'], null, '程表'],
+    ['前面这段', 2, '行程表', 3, ['p:前面', 'p:', 'p:后面这段'], null, ''],
+    ['前面这段', 0, '后面这段', 4, ['p:'], null, ''], // 全部选中了
+  ] as const) {
+    selectFrom(r, a, i, b, j);
+    press(r, 'Enter');
+    expect(screen()).toEqual(after);
+    if (left) expect(cells(r)).toEqual(left);
+    const { $from, empty } = r.controller.editor.state.selection;
+    expect([empty, $from.parent.textContent, $from.parentOffset]).toEqual([true, at, 0]);
+    r.controller.undo();
+    expect(r.controller.editor.state.doc.eq(doc)).toBe(true);
+  }
+  // 正文开头就是图片，从它的题注一直选到文末：图片没有选中，要留着；⌘A 才连它一起
+  const top = await article(figure({ type: 'image', attrs: { src: '图片的编号' } }, '晚霞'), para('后面这段'));
+  selectFrom(r, '晚霞', 0, '后面这段', 4);
+  press(r, 'Enter');
+  expect(top.screen()).toEqual(['image[]', 'p:']);
+  r.controller.undo();
+  r.controller.editor.commands.selectAll();
+  press(r, 'Enter');
+  expect(top.screen()).toEqual(['p:']);
 });
 
 it('不管光标在哪儿、粘贴什么、带不带格式：物体不会断开，没有空图片，原来的字和粘贴的字一个不丢，撤销就回去', async () => {

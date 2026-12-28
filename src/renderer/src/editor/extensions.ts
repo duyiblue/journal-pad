@@ -15,14 +15,14 @@ import { TextStyle } from '@tiptap/extension-text-style';
 import { Placeholder } from '@tiptap/extensions';
 import { isHistoryTransaction } from '@tiptap/pm/history';
 import { Fragment, Slice, type Mark, type Node as PMNode, type TagParseRule } from '@tiptap/pm/model';
-import { Plugin, PluginKey, type Transaction } from '@tiptap/pm/state';
+import { Plugin, PluginKey, Selection, TextSelection, type Transaction } from '@tiptap/pm/state';
 import { Mapping } from '@tiptap/pm/transform';
 import StarterKit from '@tiptap/starter-kit';
 import { t } from '../../../shared/i18n';
 import { ALIGNS, DEFAULT_ALIGN, isAlign, type Align } from '../../../shared/text';
 import { Chat, ChatMessage, ChatName } from './chat';
 import { Citation, type CiteHost } from './citation';
-import { alignedFigure, Caption, Doc, Figure, fitPasted, touchesFigure } from './figure';
+import { alignedFigure, Caption, Doc, Figure, figureOf, fitPasted, touchesFigure } from './figure';
 import { findPlugin } from './find';
 import { ImageNode, type ImageHost } from './image';
 import { Notes, type NotesHost } from './notes';
@@ -189,6 +189,62 @@ const ClearOnDelete = Extension.create({
         },
       }),
     ];
+  },
+});
+
+/**
+ * 选中的字跨了几段时按回车：选中的去掉，前后剩下的各归各的，还是原来那一段、那一项（第几级、怎么对齐都不变），光标在后一段的开头。
+ * 聊天记录里选中两个人各说的一截，也是这样（见 chat.ts）。
+ *   - 后面没有剩下的（一直选到了一段的末尾；列表里是连同下级都选完了）：在前面剩下的字后面另起一段（一项）。
+ *     列表里前面也没有剩下的，就是整项整项选中的：只留空着的一项。
+ *   - 只选到后一段开头的（⇧↓ 选中一行就是这样）：那一段整个都是剩下的。
+ *   - 上一级去掉了，下级还有剩下的：用空着的一项顶着，和往列表中间放物体时一样（见 figure.ts 的 insertFigures）。
+ * 全部选中了再按回车：和删除一样，剩一个空行。
+ *
+ * TipTap 的 splitBlock 是先删除，再从选区开头的地方分成两段。在列表里，这样分开的只是那一项里的段落，后半截没有自己的圆点；
+ * 整项选中的，删除时连段落、列表项一起拿掉了，那个地方已经不在文字里，分不开，或者抛错；⌘A 选中的是整个文档，也分不开。
+ */
+const EnterOverBlocks = Extension.create({
+  name: 'jpEnterOverBlocks',
+  addKeyboardShortcuts() {
+    return {
+      Enter: () => {
+        // ⌘A 选中的是整个文档；菜单上的“全选”、从头拖到尾，选中的是从第一个字到最后一个字。
+        // 第一个字在物体里的不算：比如正文开头是图片，从题注选起，图片并没有选中
+        const { doc, selection } = this.editor.state;
+        const { $from, from, to, empty } = selection;
+        const all = !empty && !figureOf($from) && from <= Selection.atStart(doc).from && to >= Selection.atEnd(doc).to;
+        return all && this.editor.chain().selectAll().deleteSelection().run();
+      },
+    };
+  },
+  addCommands() {
+    return {
+      splitBlock: (options) => (props) => {
+        const { tr, dispatch } = props;
+        const { selection } = tr;
+        const { $from, $to } = selection;
+        if (!(selection instanceof TextSelection) || $from.sameParent($to)) return builtin.splitBlock(options)(props);
+        if (!dispatch) return true;
+        const inList = $from.node(-1).type.name === 'listItem';
+        const depth = $from.sharedDepth($to.pos) + 1; // 两头从第几层起不在一起
+        if (!figureOf($from) && $to.parentOffset > 0 && $to.end(depth) - $to.pos === $to.depth - depth) {
+          // 后面没有剩下的（前面在物体里的不走这里：题注、名字里另起不了一段）
+          tr.delete($from.pos, $to.pos);
+          if ($from.parentOffset > 0 || !inList) tr.split($from.pos, inList ? 2 : 1);
+        } else {
+          const start = $to.start();
+          const end = $to.index(-1) ? $to.before() : $to.before(-1); // 一项的第一段，连同它的圆点一起留下
+          tr.delete(start, $to.pos).setSelection(TextSelection.create(tr.doc, start));
+          // 同一种列表的，后面的接到前面；别的两头各删各的，一起删会并成一个：编号的列表成了圆点的，两段聊天成了一段
+          if (inList && $from.node(1).type === $to.node(1).type) tr.delete($from.pos, end);
+          else tr.delete($from.after(depth), end).delete($from.pos, $from.end(depth));
+        }
+        if ($to.parentOffset > 0) tr.ensureMarks($from.marks()); // 接着打的字，格式跟选区开头那里的一样
+        tr.scrollIntoView();
+        return true;
+      },
+    };
   },
 });
 
@@ -404,6 +460,7 @@ export function createExtensions(host: { cite: CiteHost; painter?: PainterHost; 
     CursorMarks,
     ListsBesideFigures,
     ClearOnDelete,
+    EnterOverBlocks,
     AlignExtension.configure({
       types: ['paragraph'],
       alignments: [...ALIGNS],

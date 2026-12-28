@@ -277,6 +277,15 @@ These were all learned the hard way; please keep them when changing the interfac
   `ClearOnDelete` (`editor/extensions.ts`) leaves the plugin only real deletions: changes after which just a cursor is left, and which aren’t an undo or redo.
   `undo.test.ts` checks at random that undo and redo lead back to exactly what was there, and in the interface tests a hundred follow-ups in a row are an error (`headless-tiptap.ts`).
 
+- **Enter over a selection that spans several blocks leaves what remains on either side where it was.** The selected text goes; what is left of the first block and of the last one keep their own level and alignment (and a bulleted and a numbered list stay two lists),
+  with the cursor at the start of the latter. Chats already treated a selection across two people’s messages this way. If nothing is left after the selection, a new line, in a list a new item, starts after what is left before it;
+  if nothing is left before it either and these are list items, one empty item stays in their place, at its level. An item whose parent was selected away keeps its level under an empty item, as when an object is put into a list.
+  With everything selected, Enter leaves one empty line, like deleting. That has two forms: ⌘A selects the document; *Select All* in a menu, or dragging over it all, selects its text from first to last. Text that begins inside an object doesn’t count: selecting from the caption of an image at the very top doesn’t select the image, so it must stay.
+  TipTap’s `splitBlock` deletes the selection, which joins the two ends into one paragraph, and then splits that paragraph. In a list it doesn’t split the item, so the second half had no bullet of its own;
+  when whole items were selected, the deletion took the paragraph and the item away with the text, and Enter did nothing, threw an error, or split the list around it in two (a numbered one started again from 1); with ⌘A there is nowhere to split.
+  `EnterOverBlocks` (`editor/extensions.ts`) therefore never joins what is left of the two: it deletes up to the last block and, separately, the selected start of that block. Enter at a cursor, or with a selection inside one paragraph, is still TipTap’s, or that of the object it is in.
+  Lifting such an orphaned item instead of giving it an empty parent isn’t an option there: `liftListItem` maps a position through every step already in the transaction, so after another edit in the same one it can join the wrong items.
+
 - **Seven fonts come with the app; every other font is whatever the computer has.** A document stores a `font-family` value (a list of font names, tried in order), never a font,
   so text set in a font the computer lacks is drawn in the next name on the list, and the same entry looks different from one computer to the next.
   The app can’t fetch a font when one is needed (no network), so the only way to make an entry look the same everywhere is to carry the fonts.

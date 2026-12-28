@@ -1,9 +1,10 @@
 import { Fragment, Slice, type Mark, type Node as PMNode } from '@tiptap/pm/model';
+import { TextSelection } from '@tiptap/pm/state';
 import { afterEach, expect, it } from 'vitest';
 import { BUNDLED_FONTS } from '../../src/renderer/src/editor/fonts';
-import { DEFAULT_ALIGN } from '../../src/shared/text';
+import { ALIGNS, DEFAULT_ALIGN } from '../../src/shared/text';
 import type { DocJson } from '../../src/shared/types';
-import { bootRenderer, caretIn, pasteRich, press, select, selectAllText, typeText, type Rig } from './harness';
+import { bootRenderer, caretIn, levels, pasteRich, press, rangeOf, select, selectAllText, typeText, type Rig } from './harness';
 
 let rig: Rig | undefined;
 afterEach(async () => {
@@ -217,6 +218,181 @@ it('选中全部文字再撤销、重做：回到的就是当时的样子，空�
     selectAllText(r);
     controller.redo();
     expect(look()).toBe(after);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 选中了文字再按回车
+// ---------------------------------------------------------------------------
+
+interface Row {
+  /** 在正文的第几块里（一块是普通的一段，或者一个列表）。 */
+  block: number;
+  /** 字前面是什么：• 是圆点，# 是编号，¶ 是列表的一项里没有自己的圆点的一段；普通的一段没有。 */
+  dot: string;
+  /** 在列表的第几级；不在列表里是 0。 */
+  level: number;
+  text: string;
+  align: string;
+  /** 从文档的哪个位置开始。 */
+  start: number;
+}
+
+/** 正文是一行一行的什么。 */
+function rowsOf(doc: PMNode): Row[] {
+  const rows: Row[] = [];
+  doc.descendants((node, pos) => {
+    if (!node.isTextblock) return true;
+    const $pos = doc.resolve(pos + 1);
+    const level = $pos.depth >> 1;
+    const dot = !level ? '' : $pos.index(-1) ? '¶' : $pos.node(-2).type.name === 'bulletList' ? '•' : '#';
+    rows.push({ block: $pos.index(0), dot, level, text: node.textContent, align: node.attrs.textAlign as string, start: pos + 1 });
+    return false;
+  });
+  return rows;
+}
+
+/**
+ * 写进正文，一块一个字符串：普通的一段，或者一个多级列表（写法见 levels，编号的列表用“#”）。
+ * [ 和 ] 之间是选中的；没有标出来，就是 ⌘A 全选。
+ */
+function write(r: Rig, blocks: readonly string[]): void {
+  const { editor } = r.controller;
+  const content = blocks.map((text): DocJson => {
+    if (text.startsWith('•')) return levels(text);
+    if (text.startsWith('#')) return JSON.parse(JSON.stringify(levels(text.replaceAll('#', '•'))).replaceAll('bulletList', 'orderedList')) as DocJson;
+    return { type: 'paragraph', content: [{ type: 'text', text }] };
+  });
+  editor.commands.setContent({ type: 'doc', content });
+  if (blocks.join('').includes('[')) {
+    const to = rangeOf(r, ']').from;
+    const { from } = rangeOf(r, '[');
+    const tr = editor.state.tr.delete(to, to + 1).delete(from, from + 1);
+    editor.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, from, to - 1)));
+  } else editor.commands.selectAll();
+  r.controller.closeUndoGroup();
+}
+
+/** 正文现在的样子，写法和 write 一样；| 是光标。 */
+function read(r: Rig): string[] {
+  const { doc, selection } = r.controller.editor.state;
+  const blocks: string[][] = doc.children.map(() => []);
+  for (const { block, dot, level, text, start } of rowsOf(doc)) {
+    const at = selection.from - start;
+    blocks[block]!.push(dot.repeat(level) + (at >= 0 && at <= text.length ? `${text.slice(0, at)}|${text.slice(at)}` : text));
+  }
+  return blocks.map((lines) => lines.join(' '));
+}
+
+it('选中的跨了几段再按回车：选中的去掉，前后剩下的各归各的；整项整项选中的（连同下级）留下空着的一项；全部选中了的，剩一个空行。撤销一步就回去', async () => {
+  const { r } = await blank();
+  const { controller } = r;
+  const { editor } = controller;
+  const cases: [before: string[], after: string[]][] = [
+    // 前后都有剩下的
+    [['•苹果[香蕉 •橘子]西瓜'], ['•苹果 •|西瓜']],
+    [['•早饭[很好 ••米饭]很香 ••青菜'], ['•早饭 ••|很香 ••青菜']],
+    [['•早饭 ••米饭[很香 •午饭]很好 ••面条'], ['•早饭 ••米饭 •|很好 ••面条']],
+    [['•早饭 ••米饭[很香 •午饭 ••面条]很好'], ['•早饭 ••米饭 ••|很好']],
+    [['•早饭[很好 ••米饭 •••东北]大米'], ['•早饭 •• •••|大米']], // 上一级去掉了，用空着的一项顶着
+    // 后面没有剩下的：在前面剩下的字后面另起一项
+    [['•苹果[香蕉 •橘子西瓜] •葡萄'], ['•苹果 •| •葡萄']],
+    [['•早饭[很好 ••米饭 ••青菜] •午饭'], ['•早饭 •| •午饭']],
+    // 整项整项选中的：留下空着的一项，还是第几级
+    [['•一级 ••甲级 ••[二级 •••三级]'], ['•一级 ••甲级 ••|']],
+    [['•一级 ••[二级 •••三级 ••••四级]'], ['•一级 ••|']], // 前面没有同级的
+    [['•一级 •[二级 ••三级] •四级'], ['•一级 •| •四级']],
+    [['•一级 ••[甲级 ••乙级] •二级'], ['•一级 ••| •二级']],
+    // 只选到下一项开头的：下一项不动
+    [['•一级 •[二级 •]三级'], ['•一级 • •|三级']],
+    [['•一级 ••[二级 •••三级 •]四级'], ['•一级 •• •|四级']],
+    [['•[一级 ••]二级'], ['• ••|二级']],
+    // 列表和普通的一段，两种列表
+    [['•苹果[香蕉 •葡萄', '橘子]西瓜'], ['•苹果', '|西瓜']],
+    [['苹果[香蕉', '•葡萄 •橘子]西瓜 •桃子'], ['苹果', '•|西瓜 •桃子']],
+    [['苹果[香蕉', '•橘子 ••西瓜]', '桃子'], ['苹果', '|', '桃子']],
+    [['•苹果[香蕉', '中间', '•橘子]西瓜 •桃子'], ['•苹果 •|西瓜 •桃子']],
+    [['•苹果[香蕉', '#葡萄 #橘子]西瓜 #桃子'], ['•苹果', '#|西瓜 #桃子']],
+    // 全部选中了：⌘A，或者从头选到尾
+    [['•苹果香蕉 ••橘子西瓜', '桃子'], ['|']],
+    [['•[苹果香蕉 ••橘子西瓜', '桃子]'], ['|']],
+    [['•[苹果 •]'], ['|']],
+    [['•[苹果]'], ['|']],
+    [['[苹果', '桃子]'], ['|']],
+    [['[苹果', '•香蕉 ••橘子 ••]'], ['|']],
+  ];
+  for (const [before, after] of cases) {
+    // 圆点换成编号，编号换成圆点，也一样
+    for (const swap of [(text: string) => text, (text: string) => text.replace(/[•#]/g, (dot) => (dot === '•' ? '#' : '•'))]) {
+      write(r, before.map(swap));
+      const { doc } = editor.state;
+      press(r, 'Enter');
+      expect(read(r)).toEqual(after.map(swap));
+      controller.closeUndoGroup();
+      typeText(controller, '新');
+      expect(read(r)).toEqual(after.map((text) => swap(text).replace('|', '新|')));
+      controller.undo();
+      controller.undo();
+      expect(editor.state.doc.eq(doc)).toBe(true);
+    }
+  }
+  // 接着打的字，格式跟选区开头那里的一样
+  for (const [text, bold] of [['•一级 •[二级 ••三级]', '二级'], ['•苹果[香蕉 •橘子]西瓜', '苹果']] as const) {
+    write(r, [text]);
+    const { selection } = editor.state;
+    select(r, bold);
+    controller.toggle('bold');
+    editor.commands.setTextSelection(selection);
+    press(r, 'Enter');
+    expect(pendingMarks(r)).toEqual(['bold']);
+  }
+});
+
+it('不管从哪儿选到哪儿，按回车：选中的字没了，剩下的每一行都还是原来的级别、圆点、对齐，光标在后面剩下的那一行开头；列表不会断成两个；撤销一步就回去', async () => {
+  const { r, look } = await blank();
+  const { controller } = r;
+  const { editor } = controller;
+  for (const list of ['•一级 ••甲级 ••乙级 •••丙级 ••丁级 •二级', '#一级 ##甲级 ##乙级 ###丙级 ##丁级 #二级']) {
+    for (const blocks of [[list], ['开头', '再写', list, '末尾']]) {
+      write(r, blocks);
+      const { tr } = editor.state;
+      rowsOf(tr.doc).forEach(({ start }, i) => tr.setNodeAttribute(start - 1, 'textAlign', ALIGNS[i % ALIGNS.length]));
+      editor.view.dispatch(tr);
+      const { doc } = editor.state;
+      const rows = rowsOf(doc);
+      /** 从第 i 行的第 a 个字后面，选到第 j 行的第 b 个字后面，按回车之后该是什么样。 */
+      const expected = (i: number, a: number, j: number, b: number): Row[] => {
+        const [first, last, next] = [rows[i]!, rows[j]!, rows[j + 1]];
+        const rest = last.text.slice(b);
+        const top = Math.min(...rows.slice(i, j + 1).map((row) => row.level));
+        const blankRow = (level: number): Row => ({ ...first, dot: last.dot || first.dot, level, text: '' });
+        // 后面没有剩下的：选到了一行的末尾；在列表里，下级也都选完了
+        const gone = b > 0 && !rest && (!last.level || !next || next.level <= top);
+        const whole = i < j && a === 0 && first.level > 0;
+        if (i === 0 && a === 0 && gone && !next) return [{ ...first, dot: '', level: 0, text: '', align: J }]; // 全部选中了
+        const below = gone ? (whole ? [] : [{ ...first, text: '' }]) : [{ ...last, text: rest }];
+        const missing = gone ? [] : Array.from({ length: Math.max(0, last.level - first.level - 1) }, (_, k) => blankRow(first.level + 1 + k));
+        return [...rows.slice(0, i), { ...first, text: first.text.slice(0, a) }, ...missing, ...below, ...rows.slice(j + 1)];
+      };
+      const show = (all: Row[]): string[] => all.map(({ dot, level, text, align }) => `${dot.repeat(level)}${text} ${align}`);
+      const spots = rows.flatMap(({ text }, i) => Array.from({ length: text.length + 1 }, (_, a) => [i, a] as const));
+      spots.forEach(([i, a], n) => {
+        for (const [j, b] of spots.slice(n + 1)) {
+          editor.commands.setTextSelection({ from: rows[i]!.start + a, to: rows[j]!.start + b });
+          controller.closeUndoGroup();
+          press(r, 'Enter');
+          const { doc: now, selection } = editor.state;
+          const where = `从第 ${i} 行第 ${a} 个字后面，选到第 ${j} 行第 ${b} 个字后面：${look()}`;
+          now.check();
+          const after = rowsOf(now);
+          expect(show(after), where).toEqual(show(expected(i, a, j, b)));
+          expect([selection.empty, selection.from], where).toEqual([true, after.at(j - rows.length)!.start]);
+          expect(look(), where).not.toMatch(/\] .l\[/);
+          if (!now.eq(doc)) controller.undo();
+          expect(editor.state.doc.eq(doc), where).toBe(true);
+        }
+      });
+    }
   }
 });
 

@@ -403,6 +403,86 @@ test('项目符号列表与编号列表', async () => {
   await expect(doc(r).locator('em')).toHaveCount(0);
 });
 
+test('多级列表里选中一项连同它的下级，按回车：原处空出一项，接着打的字就在里面；⇧↓ 选中中间一行按回车，编号列表不会断成两个；撤销一步就回去', async () => {
+  const { page } = r;
+  const { keyboard } = page;
+  await writeArticle(r, '多级列表', '- 一级');
+  await keyboard.press('Enter');
+  await keyboard.type('甲级');
+  await keyboard.press('Tab');
+  await keyboard.press('Enter');
+  await keyboard.type('二级');
+  await keyboard.press('Enter');
+  await keyboard.type('三级');
+  await keyboard.press('Tab');
+  const lines = doc(r).locator('p');
+  await expect(lines).toHaveText(['一级', '甲级', '二级', '三级']);
+  for (let i = 0; i < 5; i++) await keyboard.press('Shift+ArrowLeft'); // 从“三级”末尾往回，选到“二级”开头
+  await expect(page.getByTestId('word-count')).toHaveText('已选 4 / 8 字');
+  await page.waitForTimeout(700); // 回车另算一步，不和前面打的字并在一起
+  await keyboard.press('Enter');
+  await expect(lines).toHaveText(['一级', '甲级', '']);
+  await page.waitForTimeout(700);
+  await keyboard.type('另写的');
+  await expect(doc(r).locator('ul > li > ul > li')).toHaveText(['甲级', '另写的']);
+  await keyboard.press(`${MOD}+z`);
+  await keyboard.press(`${MOD}+z`);
+  await expect(lines).toHaveText(['一级', '甲级', '二级', '三级']);
+
+  await writeArticle(r, '编号列表', '1. 甲');
+  await keyboard.press('Enter');
+  await keyboard.type('乙');
+  await keyboard.press('Enter');
+  await keyboard.type('丙');
+  await keyboard.press('ArrowUp');
+  await keyboard.press('ArrowLeft');
+  await keyboard.press('Shift+ArrowDown');
+  await expect(page.getByTestId('word-count')).toHaveText('已选 1 / 3 字');
+  await page.waitForTimeout(700);
+  await keyboard.press('Enter');
+  await expect(doc(r).locator('ol > li')).toHaveText(['甲', '', '丙']);
+  await expect(doc(r).locator('ol')).toHaveCount(1);
+  await keyboard.press(`${MOD}+z`);
+  await expect(lines).toHaveText(['甲', '乙', '丙']);
+});
+
+test('列表里从一项的中间选到下一项的中间，按回车：后半截还是单独的一项，有自己的圆点；全选（⌘A、菜单）再按回车，剩一个空行；撤销一步就回去', async () => {
+  const { page } = r;
+  const { keyboard } = page;
+  await writeArticle(r, '跨着两项', '- 苹果香蕉');
+  await keyboard.press('Enter');
+  await keyboard.type('橘子西瓜');
+  const lines = doc(r).locator('p');
+  for (let i = 0; i < 2; i++) await keyboard.press('ArrowLeft');
+  for (let i = 0; i < 5; i++) await keyboard.press('Shift+ArrowLeft'); // 从“橘子”后面往回，选到“香蕉”前面
+  await expect(page.getByTestId('word-count')).toHaveText('已选 4 / 8 字');
+  await page.waitForTimeout(700); // 回车另算一步，不和前面打的字并在一起
+  await keyboard.press('Enter');
+  await expect(doc(r).locator('ul > li')).toHaveText(['苹果', '西瓜']);
+  await page.waitForTimeout(700);
+  await keyboard.type('大');
+  await expect(doc(r).locator('ul > li')).toHaveText(['苹果', '大西瓜']);
+  await keyboard.press(`${MOD}+z`);
+  await keyboard.press(`${MOD}+z`);
+  await expect(doc(r).locator('ul > li')).toHaveText(['苹果香蕉', '橘子西瓜']);
+
+  // 菜单上的“全选”是页面自己选的，编辑器看到的选区和按 ⌘A 的不一样
+  const fromMenu = () => r.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.selectAll());
+  for (const pickAll of [() => keyboard.press(`${MOD}+a`), fromMenu]) {
+    await pickAll();
+    await expect(page.getByTestId('word-count')).toHaveText('已选 8 / 8 字');
+    await keyboard.press('Enter');
+    await expect(lines).toHaveText(['']);
+    await expect(doc(r).locator('ul')).toHaveCount(0);
+    await page.waitForTimeout(700);
+    await keyboard.type('重新写');
+    await expect(lines).toHaveText(['重新写']);
+    await keyboard.press(`${MOD}+z`);
+    await keyboard.press(`${MOD}+z`);
+    await expect(doc(r).locator('ul > li')).toHaveText(['苹果香蕉', '橘子西瓜']);
+  }
+});
+
 test('两个空段落都选上（⇧↑）：点居中就居中，点项目符号就成列表，页面不会卡死；选中列表里的字再撤销，列表还在；全选删除才不留下空列表', async () => {
   const { page } = r;
   await writeArticle(r, '空着的两段', '');
