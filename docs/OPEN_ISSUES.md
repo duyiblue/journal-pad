@@ -162,9 +162,14 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
     some applications put Markdown there (`**bold**`), and an image on a web page can leave its alternative text behind. “With Formatting” uses the other version.
     That choice is there until the next edit or cursor movement; afterwards, undo and paste again. The two buttons can only be clicked: there is no shortcut for them.
     A paste while an input method is composing is always plain text. If it has several lines and lands in the middle of a sentence, the composition ends there, because the browser has to split the paragraph; nothing is lost.
+28. **Apart from entry dates and chat times, times are shown in the computer’s current time zone, not the one they happened in.** The file stores them as instants, without the time zone.
+    After moving to another one, an entry’s creation time may show a different day than its entry date: the date field then looks changed, “Reset to Creation Time” would set that other day,
+    a note written the same day no longer says so, and “By day written” and the month headings (when sorted by creation or modification) shift.
+    Versions older than 30 days are thinned to one per day by the days of the current time zone, so the first save after moving may drop a few more of them for good.
 
 ## 3. Not yet verified
 
+- **A change of time zone while the app is open** was tested on macOS with a simulated change, not by changing the system’s setting, and not on Windows or Linux.
 - **Images and tables** were tested with images the tests generate (PNG, and HEIC files made with `sips`, one of them with an orientation flag), not with photos straight from an iPhone.
   Dragging files in from Finder and pasting are tested with synthetic events in the page; moving an object by dragging it (the editor’s own drag and drop) isn’t automated.
   The native right-click menu is recorded instead of shown in test mode, so the menu itself has only been seen in the packaged app.

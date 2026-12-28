@@ -213,6 +213,47 @@ test('固有时间：默认等于创建时间，可单独修改；据此排序�
   await expect(page.getByTestId('open-history')).not.toContainText('共');
 });
 
+test('不退出程序就换了时区：新文章的固有时间是当地现在的时间，原有文章的不变', async () => {
+  const { app, page } = r;
+  const cdp = await page.context().newCDPSession(page);
+  /**
+   * 假装系统换了时区：界面马上跟上，主进程的 Date 还停在原来的时区（真换的时候就是这样，见 src/main/timeZone.ts）。
+   * TZ 由主进程里的另一个线程来改：整个进程的都变了，可只有那个线程的 Date 知道。
+   */
+  const travelTo = async (zone: string): Promise<void> => {
+    await app.evaluate(async (_electron, tz) => {
+      const threads = process.getBuiltinModule('node:worker_threads');
+      const worker = new threads.Worker(`process.env.TZ = ${JSON.stringify(tz)}`, { eval: true, env: threads.SHARE_ENV });
+      await new Promise((resolve, reject) => worker.once('exit', resolve).once('error', reject));
+    }, zone);
+    await cdp.send('Emulation.setTimezoneOverride', { timezoneId: zone });
+  };
+  const inherent = page.getByTestId('meta-inherent');
+  /** 界面按现在的时区显示的创建时间，写成固有时间那一栏的样子。 */
+  const created = async (): Promise<RegExp> => {
+    const [, y, m, d, time] = /创建 (\d+)-(\d+)-(\d+) (\d+:\d+)/.exec((await page.getByTestId('statusbar').textContent())!)!;
+    return new RegExp(`^${y}年${Number(m)}月${Number(d)}日 周. ${time}$`);
+  };
+
+  await writeArticle(r, '出发之前', '还在家里');
+  const atHome = (await inherent.textContent())!;
+
+  // 这两个地方差 25 个小时，任何时候都不在同一天
+  const seen: string[] = [];
+  for (const zone of ['Pacific/Kiritimati', 'Pacific/Pago_Pago']) {
+    await travelTo(zone);
+    await writeArticle(r, `到了 ${zone}`, '刚到');
+    await expect(inherent).toHaveText(await created());
+    await expect(inherent).not.toHaveClass(/changed/);
+    seen.push((await inherent.textContent())!.split(' ')[0]!);
+  }
+  expect(seen[0]).not.toBe(seen[1]);
+
+  await page.getByTestId('article-row').filter({ hasText: '出发之前' }).click();
+  await expect(page.getByTestId('title-input')).toHaveValue('出发之前');
+  await expect(inherent).toHaveText(atHome);
+});
+
 test('筛选条件可以叠加：类别 + 标签 + 时间', async () => {
   const { page } = r;
   await writeArticle(r, '日记·学校', 'a');

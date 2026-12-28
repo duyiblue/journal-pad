@@ -60,6 +60,7 @@ import {
 } from './storage/container';
 import { cloneFile, OpenFile } from './storage/disk';
 import { readHeader, readSealed, writeVersion } from './storage/jpFile';
+import { refreshTimeZone } from './timeZone';
 import { assetId, parseJournal, Vault, type BuiltPayload, type JournalData, type SaveContent } from './vault';
 
 export const MIN_PASSWORD_LENGTH = 6;
@@ -648,6 +649,7 @@ export class FileSession {
 
   /** 覆盖 target 之前，把它现在的样子留一份（每个位置每天一份）。 */
   private async backupBeforeOverwrite(target: string, now: number): Promise<void> {
+    refreshTimeZone();
     const day = toLocalStamp(now).slice(0, 10);
     const key = `${target}|${day}`;
     if (this.lastBackupKey === key) return;

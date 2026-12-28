@@ -13,7 +13,7 @@ function pad(n: number, width = 2): string {
   return String(n).padStart(width, '0');
 }
 
-/** 物理时间（epoch 毫秒）→ 当前时区下的墙上时间戳。 */
+/** 物理时间（epoch 毫秒）→ 当前时区下的墙上时间戳。主进程里用它之前要先 refreshTimeZone()（见 main/timeZone.ts）。 */
 export function toLocalStamp(ms: number): string {
   const d = new Date(ms);
   return (

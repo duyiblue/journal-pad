@@ -67,6 +67,11 @@ Entry records are immutable objects, and the two states share the records that h
 
 The history (modification times, restorable earlier versions) belongs only to the saved side and grows only when saving; the retention policy is in `storage/retention.ts`.
 
+**The main process has to be told to look at the time zone again.** An entry date and the time of a chat message are wall-clock times without a time zone; everything else is an instant, turned into a local date when one is needed (`src/shared/time.ts`).
+When the computer’s time zone changes while the app is open, Chromium passes that on to the interface, but `Date` in the main process stays in the zone the app was started in (electron/electron#33723; still so in 45.4.1).
+A new entry gets its date from the main process, so after a flight it could be dated a day off. Hence everything in the main process that works out a local date calls `refreshTimeZone()` (`src/main/timeZone.ts`) first:
+creating an entry, “By day written”, thinning old versions, and naming the daily backup.
+
 **Notes belong to the entry, not to its text.** The notes on an entry (section 6) are a field of its record like the title and the tags, so everything above holds for them: a new note is an unsaved change, it goes into the recovery journal, and discarding takes it back.
 But writing one is not modifying the entry. Only the title and the text decide about that (`sameText`): `editedAt` moves when they change and goes back to the saved time when they are what was last saved again
 (a stray character, typed and undone), whatever else is different; and a save that finds only other differences records no modification time and keeps no version.
@@ -588,6 +593,7 @@ src/main/
   sessionView.ts shapes session state the way the interface wants it (no Electron dependency;
                  the test harness uses it too)
   search.ts      cross-entry search
+  timeZone.ts    makes the main process follow a change of the computer’s time zone
   app/           windows.ts · ipc.ts · menu.ts · dialogs.ts · config.ts · language.ts · log.ts ·
                  images.ts (adding images, HEIC conversion)
   index.ts       entry point: offline hardening, single instance, lifecycle
@@ -616,6 +622,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   Run more with `IMAGES_SEEDS=200 npx vitest run tests/unit/images-model.test.ts`, and replay one with `IMAGES_ONLY=<seed>`.
   `notes.test.ts` covers notes in the main process: they change neither the modification time nor the versions nor the word count, but are unsaved until saved and come back after a crash; blank drafts, the Trash, invalid input, files of payload versions 3 and 4, search, and the words written each day.
   `writing-log.test.ts` checks “how much was written each day” against a plain ledger kept alongside a hundred days of random writing, with versions being thinned along the way.
+  `time-zone.test.ts` changes the time zone while the app is running: new entries, “By day written”, thinning and backups go by the new one, and existing entry dates stay. (Another thread sets `TZ`, which leaves the `Date` of the main one behind, just as a real change does.)
   `naming.test.ts` checks that the names in `package.json`, `electron-builder.yml` and `index.html` match `src/shared/brand.ts`.
   `i18n.test.ts` checks the two sets of interface strings, and that no Chinese text has slipped outside the string catalogs in the source (see section 7).
   `layout.test.ts` checks the sizing rules of the three columns (section 6): the limits are consistent with each other and with the window’s minimum width,

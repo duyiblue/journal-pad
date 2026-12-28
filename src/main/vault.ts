@@ -49,6 +49,7 @@ import {
   type IndexJson,
 } from './storage/codec';
 import { thinVersions } from './storage/retention';
+import { refreshTimeZone } from './timeZone';
 
 // ---------------------------------------------------------------------------
 // 正文内容
@@ -695,6 +696,7 @@ export class Vault {
    * 批注也是那天写下的字：每一条算在写它的那天（后来改过也不挪）。
    */
   writingLog(ids: readonly string[]): DayWords[] {
+    refreshTimeZone();
     const days = new Map<string, DayWords>();
     for (const id of ids) {
       const cur = this.w.articles.get(id);
@@ -831,6 +833,7 @@ export class Vault {
   ): ArticleMeta {
     const categoryId = this.requireCategory(input.categoryId);
     const tagIds = input.tagIds ? this.cleanTagIds(input.tagIds) : [];
+    refreshTimeZone();
     const inherent = input.inherent ?? toLocalStamp(now);
     if (!isValidStamp(inherent)) throw new JournalPadError('INVALID', t().errors.inherentInvalid);
     const { json, text, assets, ink } = serializeDoc(input.doc ?? EMPTY_DOC);
@@ -1094,6 +1097,7 @@ export class Vault {
    * without：这些图片当作没有（字节找不到了，见 FileSession.writeFile）。
    */
   prepareSave(now: number, appVersion: string, without: ReadonlySet<string> = NO_IMAGES): PreparedSave {
+    refreshTimeZone(); // 精简旧版本要看它们各是哪一天的
     // 兜底：万一内存里出现了悬空引用（所有修改入口都会校验，按理不会发生），
     // 先就地修好再保存。“任何时候都能把当前内容存下来”比“发现不一致就拒绝保存”重要。
     if (this.repairReferences(now)) this.mutationCount++;
