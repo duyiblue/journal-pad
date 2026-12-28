@@ -86,37 +86,6 @@ function PasswordField(props: {
 
 const MIN_PASSWORD = 6;
 
-/** 0：还不够长；1 较弱；2 一般；3 较强。 */
-function strengthOf(pw: string): 0 | 1 | 2 | 3 {
-  const len = [...pw].length;
-  let classes = 0;
-  if (/[a-z]/.test(pw)) classes++;
-  if (/[A-Z]/.test(pw)) classes++;
-  if (/[0-9]/.test(pw)) classes++;
-  if (/[^A-Za-z0-9]/.test(pw)) classes++;
-  if (len < MIN_PASSWORD) return 0;
-  if (len < 8 || (len < 10 && classes <= 1)) return 1;
-  if (len < 12 && classes < 3) return 2;
-  return 3;
-}
-
-function StrengthBar({ password }: { password: string }): React.JSX.Element | null {
-  const t = useT();
-  if (!password) return null;
-  const level = strengthOf(password);
-  const label = [t.password.atLeast(MIN_PASSWORD), t.password.weak, t.password.fair, t.password.strong][level];
-  return (
-    <div className={`pw-strength level-${level}`}>
-      <div className="pw-strength-bar">
-        <i />
-        <i />
-        <i />
-      </div>
-      <span>{label}</span>
-    </div>
-  );
-}
-
 function baseName(path: string): string {
   const name = path.split(/[\\/]/).pop() ?? path;
   const ext = `.${FILE_EXTENSION}`;
@@ -215,8 +184,8 @@ function PasswordCreateDialog({ path }: { path: string }): React.JSX.Element {
   const [error, setError] = useState('');
 
   const tooShort = [...pw].length < MIN_PASSWORD;
-  const mismatch = again.length > 0 && pw !== again;
-  const ready = !tooShort && pw === again && ack && !busy;
+  const mismatch = pw !== again;
+  const ready = !tooShort && !mismatch && ack && !busy;
 
   const submit = async (): Promise<void> => {
     if (!ready) return;
@@ -259,11 +228,12 @@ function PasswordCreateDialog({ path }: { path: string }): React.JSX.Element {
           {path}
         </p>
         <label className="field-label">{t.password.password}</label>
-        <PasswordField value={pw} onChange={setPw} placeholder={t.password.createPlaceholder(MIN_PASSWORD)} autoFocus testId="pw-input" disabled={busy} />
-        <StrengthBar password={pw} />
+        <PasswordField value={pw} onChange={setPw} placeholder={t.password.atLeast(MIN_PASSWORD)} autoFocus testId="pw-input" disabled={busy} />
         <label className="field-label">{t.password.again}</label>
         <PasswordField value={again} onChange={setAgain} placeholder={t.password.confirmPlaceholder} testId="pw-again" disabled={busy} />
-        {mismatch && <div className="form-error">{t.password.mismatch}</div>}
+        {again && (tooShort || mismatch) && (
+          <div className="form-error">{tooShort ? t.errors.passwordTooShort(MIN_PASSWORD) : t.password.mismatch}</div>
+        )}
         <div className="callout warn">
           <Rich text={t.password.noRecovery} />
         </div>
@@ -287,8 +257,8 @@ function PasswordChangeDialog(): React.JSX.Element {
   const [error, setError] = useState('');
 
   const tooShort = [...pw].length < MIN_PASSWORD;
-  const mismatch = again.length > 0 && pw !== again;
-  const ready = oldPw.length > 0 && !tooShort && pw === again && !busy;
+  const mismatch = pw !== again;
+  const ready = oldPw.length > 0 && !tooShort && !mismatch && !busy;
 
   const submit = async (): Promise<void> => {
     if (!ready) return;
@@ -328,10 +298,11 @@ function PasswordChangeDialog(): React.JSX.Element {
         <PasswordField value={oldPw} onChange={setOldPw} autoFocus testId="pw-old" disabled={busy} />
         <label className="field-label">{t.password.newPassword}</label>
         <PasswordField value={pw} onChange={setPw} placeholder={t.password.atLeast(MIN_PASSWORD)} testId="pw-input" disabled={busy} />
-        <StrengthBar password={pw} />
         <label className="field-label">{t.password.newAgain}</label>
         <PasswordField value={again} onChange={setAgain} testId="pw-again" disabled={busy} />
-        {mismatch && <div className="form-error">{t.password.newMismatch}</div>}
+        {again && (tooShort || mismatch) && (
+          <div className="form-error">{tooShort ? t.errors.passwordTooShort(MIN_PASSWORD) : t.password.newMismatch}</div>
+        )}
         <div className="callout">{t.password.changeNote(dirty)}</div>
         {error && (
           <div className="form-error" data-testid="pw-error">

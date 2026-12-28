@@ -157,7 +157,6 @@ const SAMPLES: Record<string, unknown[][]> = {
   ],
   'status.modifiedTimes': [[3]],
   'password.atLeast': [[6]],
-  'password.createPlaceholder': [[6]],
   'password.changeNote': [[true], [false]],
   'recovery.summary': [
     [1, false, A],

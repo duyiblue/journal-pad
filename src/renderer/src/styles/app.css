@@ -321,6 +321,9 @@ mark {
   gap: 8px;
   margin-top: 12px;
 }
+.check input {
+  margin: 0; /* 和上面的输入框左边对齐 */
+}
 
 .callout {
   margin-top: 14px;
@@ -636,36 +639,6 @@ mark {
   margin-top: 4px;
   font-size: 12px;
   color: var(--warn-text);
-}
-.pw-strength {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 6px;
-  font-size: 12px;
-  color: var(--text-2);
-}
-.pw-strength-bar {
-  display: flex;
-  gap: 3px;
-}
-.pw-strength-bar i {
-  width: 26px;
-  height: 4px;
-  border-radius: 2px;
-  background: var(--border);
-}
-.pw-strength.level-1 i:nth-child(-n + 1) {
-  background: var(--danger);
-}
-.pw-strength.level-2 i:nth-child(-n + 2) {
-  background: var(--dirty);
-}
-.pw-strength.level-3 i {
-  background: var(--ok);
-}
-.pw-strength.level-0 {
-  color: var(--danger);
 }
 
 .tabs {

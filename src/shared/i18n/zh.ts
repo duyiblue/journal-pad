@@ -793,9 +793,6 @@ export const zh = {
     show: '显示密码',
     capsLock: '大写锁定已打开',
     atLeast: (n: number) => `至少 ${n} 个字符`,
-    weak: '强度：较弱，容易被暴力破解',
-    fair: '强度：一般',
-    strong: '强度：较强',
     openTitle: '输入密码',
     /** “打开 <文件名>” */
     openLead: '打开',
@@ -809,7 +806,6 @@ export const zh = {
     /** “新文件 <文件名>” */
     createLead: '新文件',
     password: '密码',
-    createPlaceholder: (n: number) => `至少 ${n} 个字符，越长越安全`,
     again: '再输入一次',
     confirmPlaceholder: '确认密码',
     mismatch: '两次输入的密码不一样。',

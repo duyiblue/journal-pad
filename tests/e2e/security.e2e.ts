@@ -24,6 +24,7 @@ test('新建文件时的密码要求', async () => {
   await page.getByTestId('pw-again').fill('12345');
   await page.getByTestId('pw-ack').check();
   await expect(submit).toBeDisabled(); // 太短
+  await expect(page.getByTestId('dlg-create')).toContainText('密码至少需要 6 个字符');
   await page.getByTestId('pw-input').fill('long-enough-password');
   await expect(submit).toBeDisabled(); // 两次不一致
   await expect(page.getByTestId('dlg-create')).toContainText('两次输入的密码不一样');
