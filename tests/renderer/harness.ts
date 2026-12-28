@@ -517,28 +517,40 @@ export function pickFigure(r: Rig, index: number): void {
   view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, blockAt(r, index).pos)));
 }
 
+/** 剪贴板上的两份：带格式的（html，内容另外给，这里只看是哪儿来的）和纯文字的（text）。没有的那份不写。 */
+export interface Clip {
+  html?: string;
+  text?: string;
+}
+/** 这个软件里复制的。 */
+const OURS: Clip = { html: '<p data-pm-slice="1 1 []">' };
+/** 网页、Word 这样的地方复制的；text 是它自己给的纯文字。 */
+export const fromWeb = (text: string): Clip => ({ html: '<p>', text });
+
 /**
  * 在选区处粘贴（slice 是剪贴板上的内容解析出来的样子），步骤和 ProseMirror 处理粘贴时一样，走的是编辑器自己的那些插件。
- * text：剪贴板上只有纯文字时，这段文字本身。
+ * 不写明 clip 的，是这个软件里复制的。
  */
-export function paste(r: Rig, slice: Slice, text = ''): void {
+export function paste(r: Rig, slice: Slice, clip: Clip = OURS): void {
   const { view } = r.controller.editor;
-  const { plugins, tr } = view.state;
+  const { plugins } = view.state;
   for (const p of plugins) slice = p.props.transformPasted?.call(p, slice, view, false) ?? slice;
-  const clipboardData = { files: [], getData: (type: string) => (type === 'text/plain' ? text : '') };
-  const event = { clipboardData } as unknown as ClipboardEvent;
-  if (plugins.some((p) => p.props.handlePaste?.call(p, view, event, slice))) return;
-  const { firstChild, childCount } = slice.content;
-  if (childCount === 1 && !slice.openStart && !slice.openEnd) tr.replaceSelectionWith(firstChild!, false);
-  else tr.replaceSelection(slice);
-  view.dispatch(tr.setMeta('paste', true).setMeta('uiEvent', 'paste'));
+  const clipboardData = { files: [], getData: (type: string) => (type === 'text/html' ? clip.html : type === 'text/plain' ? clip.text : '') ?? '' };
+  if (plugins.some((p) => p.props.handlePaste?.call(p, view, { clipboardData } as unknown as ClipboardEvent, slice))) return;
+  view.dispatch(view.state.tr.replaceSelection(slice)); // 没有谁接手，编辑器自己放
 }
 
-/** 复制选中的内容（和放上剪贴板的一样，套着外面的层次），粘贴到 at() 挪到的地方。 */
-export function copyPaste(r: Rig, at: () => void): void {
+/** 粘贴，再改成带着原来的格式。 */
+export function pasteRich(r: Rig, slice: Slice, clip?: Clip): void {
+  paste(r, slice, clip);
+  r.controller.setPasteStyle('rich');
+}
+
+/** 复制选中的内容（和放上剪贴板的一样，套着外面的层次），粘贴到 at() 挪到的地方。rich：再改成带着原来的格式。 */
+export function copyPaste(r: Rig, at: () => void, rich = false): void {
   const { doc, selection } = r.controller.editor.state;
   at();
-  paste(r, doc.slice(selection.from, selection.to, true));
+  (rich ? pasteRich : paste)(r, doc.slice(selection.from, selection.to, true));
 }
 
 /** 一个多级列表：空格隔开一项一项，前面有几个“•”就是第几级，例如 '•一 ••二 •三'。没有写明对齐方式，像网页来的那样。 */

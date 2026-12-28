@@ -11,6 +11,7 @@ The Chinese name 日本 is taken from 日记本 (“diary”), the English name 
 ![Main window: categories, tags and entry dates on the left, the entry list in the middle, the editor on the right](docs/images/main.png)
 
 - **Write like in Word**: fonts, font sizes, bold, italic, underline, strikethrough, bulleted and numbered lists, alignment, a format painter; undo / redo covers every change, formatting included, and each entry keeps its own complete undo history.
+- **Pasting that fits in**: pasted text takes on the look of the place it lands in; one click brings back its original formatting.
 - **Images and tables**: paste a screenshot, drop in a photo (iPhone HEIC photos included) or insert a table; align it left, center or right, drag a corner to resize it, and give it a caption that stays with it.
 - **Chats**: write a conversation down as speech bubbles, instead of pasting one chat screenshot after another. It can be any length, messages can carry their date and time, and it can be edited, searched and counted.
 - **Fonts that come with the app**: Songti, Heiti, Kaiti and Fangsong (four open-source Chinese fonts) and a monospaced font are built in, so an entry looks the same on every computer. Fonts installed on the computer can be used too.
@@ -133,6 +134,16 @@ Times New Roman and Arial are commercial fonts and can’t be shipped with the a
 
 All built-in fonts are open source; see [License](#license).
 
+### Pasting
+
+Pasting brings in the words only, just as if you had typed them there: font, size and bold follow the cursor, alignment follows the paragraph, and in a list every line becomes an item. If what you copied has formatting of its own, two buttons appear below the cursor:
+
+- **With Formatting** brings back the original look on the spot: fonts, sizes, bold, alignment, lists and tables. **Plain Text** switches back. Each switch is one step of Undo.
+- Keep writing, move the cursor or press Esc, and the buttons go away.
+- Images, tables, chats and citations copied in this app aren’t formatting: they come along either way.
+- A table from a web page or a spreadsheet comes in as lines of text with tabs; With Formatting makes it a table. Pasted into a table, it fills the cells one by one.
+- Dragging text to another place keeps its formatting.
+
 ### Format painter
 
 The brush in the toolbar copies the look of one piece of text onto another. Put the cursor in the text to copy from (or select it), click the brush, then drag over the text you want to change; the brush is put down again after one use. **Double-click** the brush to keep it in hand and paint several places in a row; press Esc or click the brush again to put it down. While the brush is in hand, the pointer over the text shows a small brush. A format can be carried from one entry to another: pick it up in one, open the other, paint.
@@ -151,7 +162,7 @@ An image, a table or a chat always stands on a line of its own, with text above 
 ![An entry with a photo and a table, each with its caption](docs/images/figures.png)
 
 - **Inserting an image.** Click the image button in the toolbar (or Insert › Image…) and pick one or more images, paste a screenshot or a copied image, or drag image files into the text. The image goes where the cursor is: in the middle of a paragraph, the paragraph is split there. JPEG, PNG, GIF, WebP, AVIF and HEIC (iPhone photos) all work, and the file always keeps the originals, byte for byte: nothing is compressed or converted. Images are stored inside the `.jp` file, encrypted like everything else; the same image used twice is stored once.
-- **Inserting a table.** Click the table button in the toolbar and choose a size on the grid (Insert › Table gives 3 × 3). **Tab** moves to the next cell, **⇧Tab** to the previous one; Tab in the last cell adds a row. While the cursor is in a table, the same button (or a right-click) offers inserting and deleting rows and columns, merging and splitting cells, the header row, and deleting the table. New rows and columns take the alignment of the ones next to them. Drag the line between two columns to change their widths; the table keeps its overall width. Tables pasted from web pages or other applications become tables too.
+- **Inserting a table.** Click the table button in the toolbar and choose a size on the grid (Insert › Table gives 3 × 3). **Tab** moves to the next cell, **⇧Tab** to the previous one; Tab in the last cell adds a row. While the cursor is in a table, the same button (or a right-click) offers inserting and deleting rows and columns, merging and splitting cells, the header row, and deleting the table. New rows and columns take the alignment of the ones next to them. Drag the line between two columns to change their widths; the table keeps its overall width. A table from a web page or another application becomes a table too, if you choose **With Formatting** after pasting it.
 - **Inserting a chat.** Click the speech-bubble button in the toolbar and lay out how many messages there are and who said each one: click a bubble to switch its speaker, and add messages with the two buttons below (Insert › Chat gives one message each). Then type the other person’s name and press **Return** to go to the first message, and again after each message to go to the next; after the last one, Return adds another by the same speaker, and **Tab** switches the speaker. **⇧Return** starts a new line within a message. When you are done, press Return once more in the empty message to continue writing below. While the cursor is in a chat, the same button (or a right-click) offers inserting messages above and below, switching the speaker, deleting messages, and deleting the chat. Several messages copied together become a new chat when pasted into the text, and lines that start with who said them when pasted into another application.
 - **The date and time of a message.** Any message can say when it was sent, centered above it as in a chat app. Put the cursor in the message and choose **Add Date and Time…** from the same button (or a right-click). The date is already filled in: the same day as the last one above it, or else the entry’s date. So usually you only type the time and press Return. Click a date and time to change it, or to remove it with the ×; Backspace at the start of the message removes it too.
 
@@ -309,7 +320,7 @@ To change the code, start with [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - Audio, video and other kinds of objects (the existing kinds share one design, so more can join them); text flowing around an image; images inside table cells; cropping and rotating images; numbered captions.
 - Group chats, and pictures or avatars in a chat; turning text copied from a chat application into separate messages.
 - Text color, heading styles, headers and footers, pagination, printing.
-- Bulk import from Word documents; export to Word / PDF (for now you can copy and paste from Word directly, and common formatting is kept; you can also export plain text with `tools/decrypt.py`).
+- Bulk import from Word documents; export to Word / PDF (for now you can copy and paste from Word directly, and With Formatting keeps the common formatting; you can also export plain text with `tools/decrypt.py`).
 - Editing the same file on several computers at the same time.
 - Formatting and images in notes; a page that lists the notes of all entries by the day they were written.
 - A list of the entries that cite a given entry; picking the entry to cite from within the entry you’re writing (for now you copy the citation from the cited entry).

@@ -312,6 +312,20 @@ These were all learned the hard way; please keep them when changing the interfac
   ProseMirror prevents the default of every Esc typed in the body.
   The toolbar button stays enabled while the brush is in hand, even over a read-only entry, so that it can always be put down;
   there the pointer isn’t a brush and a press isn’t a stroke, so a one-shot brush isn’t used up on text it can’t paint.
+- **Pasting puts in the words, as if they had been typed there; the original formatting is one click away.** The rules are at the top of `editor/paste.ts`.
+  Font, size, bold and so on are what typing at the cursor would use (including a format that was just switched on and hasn’t been typed with yet), and every line becomes a paragraph aligned like the one it lands in, or an item when it lands in a list.
+  Images, tables, chats and citations copied in the app are content, not formatting: they come along, and an object keeps what is inside it.
+  *Which text.* From another application it is the clipboard’s own plain text, not the HTML with its formatting stripped. The two can differ (a copied link may be a title in one and the address in the other), and this way both can be had.
+  Only the empty lines are taken from the HTML (`linesOf`): browsers write an empty line between any two paragraphs of the plain text, and three where the page really has one.
+  What was copied in this app is recognized (`isOurs`) and just loses its formatting, since its plain text has neither the objects nor the citations.
+  *Both results are worked out at the moment of pasting*, from the state before it. The plain one is carried out; the other is kept in `EditorController` (`pasted`) as the editor state it would have led to.
+  The two buttons below the cursor (`components/PasteOptions.tsx`) switch between them by replacing the part of the document that differs (`turnInto`), each time as an undo step of its own. The clipboard isn’t read again: it may hold something else by then.
+  The buttons appear only when the two results differ, and go away with the next edit, cursor movement or switch of entries, because the kept state wouldn’t fit any more.
+  *Working out a paste without carrying it out* (`put`): the plugins that handle special pastes (cells into a table, messages into a chat, objects) are asked in their usual order, but with a stand-in for the view that has only `state` and `dispatch`.
+  The clipboard they see is empty, or TipTap would look there itself and turn lines like “1. …”, “2. …” into a numbered list wherever the cursor is, which would also split an object in two.
+  *The buttons float over the page* instead of being part of the text: an extra element next to the cursor gets in the way of input methods. They are placed by the cursor’s position on screen, and again whenever the text or the editor changes size.
+  *While an input method is composing*, the editor must not touch the text, or the composition breaks; ProseMirror therefore leaves such a paste to the browser. The browser still does it, but it is handed the plain text only, and there are no buttons.
+  Dropping isn’t pasting: dragging moves something to another place, so it keeps its formatting.
 - **A citation is a character that knows who it points at, and citing never touches the cited entry.** A citation (`editor/citation.ts`) is an inline atom node
   in the citing entry’s text: it travels with the text, takes its font and size, and is copied, deleted and undone like a character. It stores who is cited
   (the entry’s id and, for a passage, the passage’s text plus a few characters of context) and how to display it (date, title or both; in parentheses or not),
@@ -413,7 +427,6 @@ These were all learned the hard way; please keep them when changing the interfac
   the caption becomes a paragraph instead.
   *Lists and objects don’t mix*, so the list commands do nothing when the selection touches an object (`ListsBesideFigures`). TipTap’s own command, finding that no list can be made,
   first turns everything selected into its plainest form and tries again: still no list, but the paragraphs’ alignment and every message’s speaker would be gone.
-  The same extension puts in what is pasted inside an object, ahead of TipTap’s own handler, which turns plain text like “1. …”, “2. …” into a numbered list wherever the cursor is and so splits the object.
   *Keys* (`figureKeys`): an arrow key that would move into an object selects it first; from a selected object, down or right goes in (a table’s first cell, the name in a chat, an image’s caption), up or left goes out;
   going back out of the first text in an object selects the object again. Enter on a selected object, or in a caption, starts a paragraph below it.
   Backspace at the start of a caption or a cell, and Delete at the end, do nothing: left to the browser, they would delete through the object’s structure.
@@ -572,7 +585,7 @@ src/main/
 src/preload/     the narrow bridge to the interface
 src/renderer/    the interface; src/editor/ holds the editor: the document model (extensions.ts),
                  objects (figure.ts, image.ts, table.ts, chat.ts, images.ts), citations, notes, describing
-                 a passage and finding it again (passage.ts), find, the format painter
+                 a passage and finding it again (passage.ts), find, the format painter, pasting (paste.ts)
 tests/unit/      storage, model, search and more (vitest; includes interoperability tests with the
                  Python decryption tool)
 tests/renderer/  interface-logic tests against a “fake main process”: timing of switching, syncing and
@@ -606,19 +619,21 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   which can hold back a particular reply (`gateReply`) and release it later. Race conditions can only be reproduced reliably at this level: typing while switching, A → B → A round trips,
   editing during a save, sync failures, read-only protection, find and replace, and so on. `painter.test.ts` covers the format painter’s rules
   (what is picked up, where it is painted, when the alignment comes along) and its state (one-shot and kept in hand, across entries, read-only entries, undo).
+  `paste.test.ts` covers pasting: what counts as formatting and what comes along, empty lines, lists, table cells, switching to the original formatting and back, until when that is possible, notes, undo, and switching entries meanwhile.
+  For many places and kinds of content it also checks that no character is lost, and that switching to the original formatting gives exactly what pasting with formatting would have given.
   `citation.test.ts` covers citations: what is copied and pasted, every display style in both languages, undo, read-only entries, a citation as the only content of a new entry,
   finding the passage again (duplicates, edited text), the trail back, and following a citation while replies are held back or the user goes elsewhere.
   `notes.test.ts` covers notes: what a note is on for each kind of selection, writing, editing, emptying and deleting one, every way an edit can affect a passage (typing around and inside it, splitting, partial and complete deletion, replacement, cut and paste, dragging, merging cells, restoring a version, moving or exchanging an image), the same words or another image elsewhere not being taken for it,
   undo back to exactly the state in the file (also after random edits; another run with `NOTES_SEED=<seed>`), switching entries in the middle of writing, rejected syncs, saving and discarding meanwhile, a recovery journal whose positions don’t match, and Find.
   `figures.test.ts` covers objects: where an insertion goes (nested lists included) and where the cursor ends up, one undo step, what each kind of paste turns into inside an object or when copied out of one
-  (and, for every cursor position, that no paste splits an object, makes up an empty image or loses a character), inserting while the image is still on its way (typing meanwhile, switching entries or going away and back, the image arriving while a switch waits for its content, discarding all changes, the entry becoming read-only, the main process refusing it),
+  (and, for every cursor position, with and without formatting, that no paste splits an object, makes up an empty image or loses a character), inserting while the image is still on its way (typing meanwhile, switching entries or going away and back, the image arriving while a switch waits for its content, discarding all changes, the entry becoming read-only, the main process refusing it),
   the dialog with a file that isn’t an image, alignment, the table operations with their widths and the alignment of new cells, plain text and word counts, blank drafts and read-only entries.
   `chat.test.ts` covers chats: Enter, Tab, Backspace and Delete at every kind of place, the menu operations, the date and time of a message (one undo step, where it goes when messages are split, joined and copied, edits elsewhere while it is being filled in), what each kind of paste turns into, plain text and word counts, blank drafts and read-only entries.
-  `undo.test.ts` is a random test of undo: typing, keys, formatting, lists, objects, copying and pasting in random order, checking after every step that the document is valid and that undo and redo lead back to exactly what was there.
+  `undo.test.ts` is a random test of undo: typing, keys, formatting, lists, objects, copying and pasting (as plain text and with formatting) in random order, checking after every step that the document is valid and that undo and redo lead back to exactly what was there.
   100 seeds by default; run more with `UNDO_SEEDS=3000 npm run test:renderer -- undo`, and replay one with `UNDO_ONLY=<seed>`.
   `stats.test.ts` covers the word count: the details, the status bar and the main process agree for any selection, looking at statistics syncs nothing and changes nothing, and the sums behind the charts are right.
   `save-race.test.ts` holds back (or fails) the “write the .jp file” step
-  to test what happens when other operations arrive while a save is still being written (there’s also a unit test of the same name that tests the session layer). `fuzz.test.ts` is a randomized interleaving test: it mixes typing, formatting, the format painter, citations (copy, paste, restyle, follow, back), notes (on passages and entries, more on the same passage, editing, deleting, hiding), objects (images that arrive asynchronously, tables and chats and their operations, alignment, captions), title changes, switching, creating, deleting,
+  to test what happens when other operations arrive while a save is still being written (there’s also a unit test of the same name that tests the session layer). `fuzz.test.ts` is a randomized interleaving test: it mixes typing, pasting (and switching to the original formatting a moment later), formatting, the format painter, citations (copy, paste, restyle, follow, back), notes (on passages and entries, more on the same passage, editing, deleting, hiding), objects (images that arrive asynchronously, tables and chats and their operations, alignment, captions), title changes, switching, creating, deleting,
   undo and saving in random order and at random intervals (with varying wire latency and write times), checks invariants that should always hold, such as “the content of each entry in the main process is exactly how it last looked on screen”,
   and finally saves and reads everything back from disk to compare (including that every image the texts use is in the file). Three rhythms: `any` (typing may happen at any moment), `human` (at the pace of human hands),
   and `chaos` (adding rejected syncs, failed saves, discards, permanent deletion, emptying the Trash, restoring versions, and find and replace).
@@ -630,6 +645,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   and that the find bar and every popover stay inside the narrowest editor, at any zoom, without the page reporting an error.
   `painter.e2e.ts` uses the format painter with the real mouse: click the brush and drag over text, click a word, double-click to keep it in hand, Esc,
   the menu’s Copy / Paste Formatting, painting from one entry into another, and a read-only entry that can’t be painted.
+  `paste.e2e.ts` pastes with ⌘V from the real clipboard: the two buttons, where they stand (a long paste, scrolling, the narrowest window at 300 %) and when they go away, lists, a paste in the middle of an input method’s composition, and the English interface.
   `citation.e2e.ts` does the same for citations: citing a passage through the toolbar menu, the display styles, a real click that jumps to the passage far down a long entry
   (marked, scrolled into view, with nothing but the text column scrolling), the way back by button, shortcut and menu, labels that follow a renamed or re-dated entry on the spot,
   typing next to a citation with an input method, saving and reopening, the Trash and permanent deletion, the clipboard (the cited passage stays out of it),

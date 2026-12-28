@@ -15,7 +15,7 @@ import { JournalPadError } from '../../src/shared/errors';
 import { zh } from '../../src/shared/i18n/zh';
 import { countText, DEFAULT_ALIGN, docToText } from '../../src/shared/text';
 import type { DocJson } from '../../src/shared/types';
-import { blockAt, bootRenderer, caretIn, copyPaste, levels, paste, pickFigure, rangeOf, select, selectFrom, typeText, type Rig } from './harness';
+import { blockAt, bootRenderer, caretIn, copyPaste, fromWeb, levels, paste, pasteRich, pickFigure, rangeOf, select, selectFrom, typeText, type Rig } from './harness';
 
 let rig: Rig | undefined;
 const fake = globalThis as { __jpImageSize?: unknown; __jpImageDecode?: unknown };
@@ -216,20 +216,20 @@ function cells(r: Rig): string[] {
 }
 
 it('网页的列表、几段文字、带编号的纯文字：粘贴到格子中间，一项（一段）是这一格里的一段；粘贴到题注中间，都写在题注里，换行隔开；表格都不会断开', async () => {
-  for (const [blocks, text, inCell, inCaption] of [
-    [[list('一', '二')], '', '海一/二边', '行一⏎二程表'],
-    [[para('一'), para('二'), para('三')], '', '海一/二/三边', '行一⏎二⏎三程表'],
+  for (const [blocks, clip, inCell, inCaption] of [
+    [[list('一', '二')], fromWeb('一\n二'), '海一/二边', '行一⏎二程表'],
+    [[para('一'), para('二'), para('三')], fromWeb('一\n\n二\n\n三'), '海一/二/三边', '行一⏎二⏎三程表'],
     // 剪贴板上只有这样的纯文字时，TipTap 自己的处理是不管光标在哪儿，都放进一个编号列表
-    [[para('1. 一'), para('2. 二')], '1. 一\n2. 二', '海1. 一/2. 二边', '行1. 一⏎2. 二程表'],
+    [[para('1. 一'), para('2. 二')], { text: '1. 一\n2. 二' }, '海1. 一/2. 二边', '行1. 一⏎2. 二程表'],
   ] as const) {
     const { r, screen } = await trip();
     caretIn(r, '海边', 1);
     r.controller.setAlign('center');
-    paste(r, web(r, ...blocks), text);
+    pasteRich(r, web(r, ...blocks), clip);
     expect(cells(r)).toEqual(['日期', '地点', '周六', inCell]);
     expect(new Set(tableAt(r).node.lastChild!.lastChild!.children.map((p) => p.attrs.textAlign))).toEqual(new Set(['center'])); // 对齐跟着这一格
     caretIn(r, '行程表', 1);
-    paste(r, web(r, ...blocks), text);
+    pasteRich(r, web(r, ...blocks), clip);
     expect(screen()).toEqual(['p:前面这段', `table2x2[${inCaption}]`, 'p:后面这段']);
   }
 });
@@ -237,16 +237,16 @@ it('网页的列表、几段文字、带编号的纯文字：粘贴到格子中�
 it('网页的表格：粘贴到题注中间，题注不动，表格放在物体后面，光标到它下面；粘贴到格子里，一格对一格地放', async () => {
   const { r, screen } = await trip();
   caretIn(r, '行程表', 1);
-  paste(r, web(r, table(row('子', '丑'))));
+  pasteRich(r, web(r, table(row('子', '丑'))), fromWeb('子\t丑'));
   typeText(r.controller, '接着写，');
   expect(screen()).toEqual(['p:前面这段', 'table2x2[行程表]', 'table1x2[]', 'p:接着写，后面这段']);
   // 从格子里一直选到题注：光标不在格子里，也放在物体后面
   selectFrom(r, '海边', 1, '行程表', 1);
-  paste(r, web(r, table(row('寅', '卯'))));
+  pasteRich(r, web(r, table(row('寅', '卯'))), fromWeb('寅\t卯'));
   expect(cells(r)).toEqual(['日期', '地点', '周六', '海程表']);
   expect(screen()).toEqual(['p:前面这段', 'table2x2[]', 'table1x2[]', 'table1x2[]', 'p:接着写，后面这段']);
   intoCell(r, 1, 0);
-  paste(r, web(r, table(row('子', '丑'))));
+  paste(r, web(r, table(row('子', '丑'))), fromWeb('子\t丑')); // 这一样不用改成带格式
   expect(cells(r)).toEqual(['日期', '地点', '子', '丑']);
 });
 
@@ -289,7 +289,7 @@ it('从上面的文字一直删到（粘贴到）物体里面：只剩下题注�
   expect(bare.screen()).toEqual(['p:前面边', 'p:后面这段']);
 });
 
-it('不管光标在哪儿、粘贴什么：物体不会断开，没有空图片，原来的字和粘贴的字一个不丢，撤销一步就回去', async () => {
+it('不管光标在哪儿、粘贴什么、带不带格式：物体不会断开，没有空图片，原来的字和粘贴的字一个不丢，撤销就回去', async () => {
   const chat = { type: 'chat', content: [block('chatName', '小林'), block('chatMessage', '到了'), block('chatMessage', '还有')] };
   const { r } = await article(
     para('前面'),
@@ -324,10 +324,10 @@ it('不管光标在哪儿、粘贴什么：物体不会断开，没有空图片�
     for (let at = pos + 1; at <= pos + 1 + node.content.size; at++) {
       const index = doc.resolve(at).index(0);
       const host = doc.child(index);
-      for (const clip of clips) {
-        const where = `${clip.content} → ${node}（${at - pos - 1}）`;
+      for (const [clip, how] of clips.flatMap((c) => [[c, paste], [c, pasteRich]] as const)) {
+        const where = `${clip.content} → ${node}（${at - pos - 1}）${how.name}`;
         editor.commands.setTextSelection(at);
-        paste(r, clip);
+        how(r, clip);
         const now = editor.state.doc;
         now.check();
         now.descendants((n) => void (n.type.name === 'image' && expect(n.attrs.src, where).toBe('图片的编号')));
@@ -337,6 +337,7 @@ it('不管光标在哪儿、粘贴什么：物体不会断开，没有空图片�
         const grid = host.firstChild?.type.name === 'table' && node.type.name === 'paragraph' && now.childCount === doc.childCount;
         if (!grid) expect(letters(now), where).toBe(letters({ textContent: doc.textContent + clip.content.textBetween(0, clip.content.size) }));
         r.controller.undo();
+        if (!editor.state.doc.eq(doc)) r.controller.undo(); // 改成带格式的，还有粘贴那一步
         expect(editor.state.doc.eq(doc), where).toBe(true);
       }
     }

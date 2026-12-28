@@ -366,7 +366,7 @@ test('粘贴截图：放在光标处；拖进来的图片文件：放在松开�
         data.items.add(new File([new Uint8Array(hex.match(/../g)!.map((h) => parseInt(h, 16)))], 'shot.png', { type: 'image/png' }));
         if (html) {
           data.setData('text/html', html);
-          data.setData('text/plain', 'x');
+          data.setData('text/plain', '网页上的一句话');
         }
         el.dispatchEvent(
           event === 'paste'
@@ -398,13 +398,14 @@ test('粘贴截图：放在光标处；拖进来的图片文件：放在松开�
   await send('paste', undefined, '<p>网页上的一句话<img src="https://example.com/a.png"></p>');
   await expect.poll(() => blocks(r)).toEqual(['p:第一段', 'image[]', 'p:', 'image[]', 'p:第二段网页上的一句话']);
 
-  // 别处来的表格（网页、电子表格）：成为一个表格物体，标题行还是标题行；格子里的图片不要
+  // 别处来的表格（网页、电子表格）：改成带格式，是一个表格物体，标题行还是标题行；格子里的图片不要
   await doc(r).evaluate((el) => {
     const data = new DataTransfer();
     data.setData('text/html', '<table><tr><th>日期</th><th>地点</th></tr><tr><td>周六<img src="x.png"></td><td colspan="1">海边</td></tr></table>');
     data.setData('text/plain', '日期\t地点\n周六\t海边');
     el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
   });
+  await page.getByTestId('paste-rich').click();
   await expect.poll(() => blocks(r)).toContain('table2x2[]');
   expect(await doc(r).locator('th').allTextContents()).toEqual(['日期', '地点']);
   expect(await doc(r).locator('td').allTextContents()).toEqual(['周六', '海边']);

@@ -55,6 +55,8 @@ End-to-end tests run the build in `out/`: after changing `src/`, run `npm run bu
   and is not an edit: neither entry may become “unsaved” because of it.
 - **Writing a note never counts as modifying the entry, and editing the text never loses a note.** Notes are not in the document: `Vault` keeps them next to the text (no new modification time, no version, no words),
   and `editor/notes.ts` lets each one follow its passage. A passage that can’t be found any more moves its notes to the end of the entry; it never drops them, and never guesses.
+- **Pasting never brings in formatting by itself.** It puts in the words as if they had been typed there (objects and citations copied in the app come along); the formatted version is an offer, taken by clicking.
+  Both are worked out at the moment of pasting without being carried out (`editor/paste.ts`), so a plugin that handles pastes may use only the `state` of the view it is given, and must do everything in one dispatched transaction.
 - **Only the user pressing Save writes the `.jp` file**. Unsaved changes go only into the recovery journal (application data folder, encrypted). Closing without saving = the file stays as it was when last saved.
 - **Files are always replaced atomically** (`writeFileAtomic`; for the `.jp` file `replaceFile` with `writeVersion`), calling `prepareSave()` first and `commit()` only after the write succeeds.
   The old file must stay intact until the rename: never write into it.

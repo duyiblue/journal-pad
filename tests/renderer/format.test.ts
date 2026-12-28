@@ -3,7 +3,7 @@ import { afterEach, expect, it } from 'vitest';
 import { BUNDLED_FONTS } from '../../src/renderer/src/editor/fonts';
 import { DEFAULT_ALIGN } from '../../src/shared/text';
 import type { DocJson } from '../../src/shared/types';
-import { bootRenderer, caretIn, press, select, selectAllText, typeText, type Rig } from './harness';
+import { bootRenderer, caretIn, pasteRich, press, select, selectAllText, typeText, type Rig } from './harness';
 
 let rig: Rig | undefined;
 afterEach(async () => {
@@ -64,7 +64,7 @@ it('对齐方式：每一段都明确是四种之一，新建的第一段是默�
   expect(main.reported).toEqual([]);
 });
 
-it('粘贴进来的段落：写明了对齐方式的保持原样；没写的跟粘贴处那一段一样（列表里的也是）；撤销一次就回去', async () => {
+it('带着格式粘贴进来的段落：写明了对齐方式的保持原样；没写的跟粘贴处那一段一样（列表里的也是）；撤销一次就回去', async () => {
   rig = await bootRenderer();
   const { main, actions, controller } = rig;
   await actions.newArticle();
@@ -77,14 +77,8 @@ it('粘贴进来的段落：写明了对齐方式的保持原样；没写的跟�
   /** 一段文字；不给对齐方式就是“没写”（像纯文本、大多数网页那样）。 */
   const para = (text: string, textAlign?: string): PMNode =>
     schema.nodes.paragraph!.create(textAlign ? { textAlign } : null, text ? schema.text(text) : null);
-  /** 像 ProseMirror 处理粘贴那样：先经过各插件的 transformPasted，再放到选区上。 */
   const paste = async (slice: Slice) => {
-    const view = controller.editor.view;
-    for (const plugin of view.state.plugins) {
-      const transform = plugin.props.transformPasted;
-      if (transform) slice = transform.call(plugin, slice, view, false);
-    }
-    view.dispatch(view.state.tr.replaceSelection(slice).setMeta('paste', true).setMeta('uiEvent', 'paste'));
+    pasteRich(rig!, slice);
     await main.settle();
   };
   const lines = (...paras: PMNode[]) => new Slice(Fragment.from(paras), 1, 1);

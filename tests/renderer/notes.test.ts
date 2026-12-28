@@ -725,6 +725,7 @@ describe('正文以后改了，批注跟着那段话走', () => {
           controller.editor.commands.deleteSelection();
           view.dispatch(view.state.tr.setSelection(span()));
           paste(r, slice);
+          if (rnd(2)) controller.setPasteStyle('rich');
         } else if (k < 9) controller.undo();
         else controller.setAlign('center');
         controller.closeUndoGroup();

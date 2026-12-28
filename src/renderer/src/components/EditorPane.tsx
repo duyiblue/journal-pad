@@ -11,6 +11,7 @@ import { useStore } from '../store';
 import { FindBar } from './FindBar';
 import { MetaBar } from './MetaBar';
 import { NotesAtEnd, NotesInText } from './Notes';
+import { PasteOptions } from './PasteOptions';
 import { StatusBar } from './StatusBar';
 import { Toolbar } from './Toolbar';
 
@@ -171,6 +172,7 @@ export function EditorPane(): React.JSX.Element {
                 }}
               />
             </div>
+            <PasteOptions />
           </div>
         )}
       </div>

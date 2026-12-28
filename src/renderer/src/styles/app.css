@@ -1980,6 +1980,7 @@ body.resizing * {
   flex-direction: column;
 }
 .editor-scroll {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -2184,6 +2185,36 @@ body.resizing * {
   flex: 1;
   min-height: 120px;
   cursor: text;
+}
+
+/* 刚粘贴完，光标下面的两个按钮（位置由 PasteOptions 量出来）。 */
+.paste-options {
+  position: absolute;
+  z-index: 10;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elev);
+  box-shadow: var(--shadow-pop);
+  font-size: 12px;
+}
+.paste-options > button {
+  height: 22px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 5px;
+  background: none;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.paste-options > button:hover {
+  background: var(--bg-hover);
+}
+.paste-options > button.on {
+  background: var(--accent-weak);
+  color: var(--accent);
 }
 
 /* 查找条 */

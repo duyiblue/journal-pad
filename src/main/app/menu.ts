@@ -120,7 +120,6 @@ export function buildMenu(config: AppConfig): void {
       { label: m.cut, role: 'cut' },
       { label: m.copy, role: 'copy' },
       { label: m.paste, role: 'paste' },
-      { label: m.pastePlain, role: 'pasteAndMatchStyle' },
       { label: m.selectAll, role: 'selectAll' },
       { type: 'separator' },
       // 引用另一篇文章（或其中选中的一段话）：在那一篇里“复制为引用”，回到正在写的这一篇“粘贴引用”。
@@ -246,7 +245,6 @@ export function popupEditorMenu(ctx: WindowCtx, spec: ContextMenuSpec): void {
     { label: m.cut, role: 'cut', enabled: spec.cut },
     { label: m.copy, role: 'copy', enabled: spec.copy },
     { label: m.paste, role: 'paste', enabled: spec.paste },
-    { label: m.pastePlain, role: 'pasteAndMatchStyle', enabled: spec.paste },
     { type: 'separator' },
     { label: m.selectAll, role: 'selectAll' },
   ];

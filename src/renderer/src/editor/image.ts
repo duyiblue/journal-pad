@@ -9,7 +9,7 @@
  */
 
 import { Node } from '@tiptap/core';
-import type { Node as PMNode } from '@tiptap/pm/model';
+import type { Node as PMNode, Slice } from '@tiptap/pm/model';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import type { EditorView, NodeView, ViewMutationRecord } from '@tiptap/pm/view';
 import { isAssetId } from '../../../shared/assets';
@@ -125,20 +125,24 @@ class ImageView implements NodeView {
   }
 }
 
-/** 粘贴、拖进来的图片文件：剪贴板里只有它们（截图、复制的一张图片）时才这样放进来；还有文字的，照常粘贴文字。 */
+/** 剪贴板里只有图片文件（截图、复制的一张图片）时，是这些文件；还有文字的，粘贴的是文字，就是空的。 */
+export function onlyFiles({ clipboardData }: ClipboardEvent, slice: Slice): File[] {
+  const files = [...(clipboardData?.files ?? [])];
+  return files.length && !hasContent({ type: 'doc', content: (slice.content.toJSON() as DocJson[] | null) ?? [] }) ? files : [];
+}
+
+/** 粘贴、拖进来的图片文件。 */
 function filePlugin(host: ImageHost): Plugin {
-  const files = (data: DataTransfer | null): File[] => (data ? [...data.files] : []);
   return new Plugin({
     key: new PluginKey('jpImageFiles'),
     props: {
       handlePaste(_view, event, slice) {
-        const list = files(event.clipboardData);
-        if (!list.length || hasContent({ type: 'doc', content: (slice.content.toJSON() as DocJson[] | null) ?? [] })) return false;
-        host.insertFiles(list);
-        return true;
+        const list = onlyFiles(event, slice);
+        if (list.length) host.insertFiles(list);
+        return list.length > 0;
       },
       handleDrop(view, event, _slice, moved) {
-        const list = files(event.dataTransfer);
+        const list = [...(event.dataTransfer?.files ?? [])];
         if (moved || !list.length) return false;
         host.insertFiles(list, view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos);
         return true;

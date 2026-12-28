@@ -22,11 +22,12 @@ import { t } from '../../../shared/i18n';
 import { ALIGNS, DEFAULT_ALIGN, isAlign, type Align } from '../../../shared/text';
 import { Chat, ChatMessage, ChatName } from './chat';
 import { Citation, type CiteHost } from './citation';
-import { alignedFigure, Caption, dispatchPaste, Doc, Figure, figureOf, fitPasted, touchesFigure } from './figure';
+import { alignedFigure, Caption, Doc, Figure, fitPasted, touchesFigure } from './figure';
 import { findPlugin } from './find';
 import { ImageNode, type ImageHost } from './image';
 import { Notes, type NotesHost } from './notes';
 import { painterPlugin, type PainterHost } from './painter';
+import { alignAt, Paste, type PasteHost } from './paste';
 import { Table, TableCell, TableHeader, TableRoles, TableRow } from './table';
 
 /** 撤销历史的深度：尽可能多地保留每一步。 */
@@ -155,12 +156,9 @@ const CursorMarks = Extension.create({
 });
 
 /**
- * 物体放不进列表，列表也放不进物体。TipTap 不知道这一点，有两处要拦下来：
- *   - 选区碰到物体时，列表的开关什么都不做。不拦的话，toggleList 发现包不成列表，会先把选中的每一块还原成最普通的样子再试一次——
- *     列表照样没有，段落的对齐、聊天记录里每一句是谁说的，却都被它还原掉了。
- *   - 光标在物体里时，粘贴的内容由这里放进去（做法和编辑器自己的一样）。不拦的话，“1. …”“2. …”这样的纯文字，
- *     它不看光标在哪儿就换成一个编号列表，把物体拆成两个。这个扩展写在 StarterKit 后面，才比它先处理粘贴；
- *     写在表格、聊天记录、图片前面，该它们处理的还是它们先处理。
+ * 物体放不进列表，列表也放不进物体：选区碰到物体时，列表的开关什么都不做。TipTap 不知道这一点，不拦的话，
+ * toggleList 发现包不成列表，会先把选中的每一块还原成最普通的样子再试一次——列表照样没有，段落的对齐、
+ * 聊天记录里每一句是谁说的，却都被它还原掉了。
  */
 const ListsBesideFigures = Extension.create({
   name: 'jpListsBesideFigures',
@@ -168,19 +166,6 @@ const ListsBesideFigures = Extension.create({
     return {
       toggleList: (...args) => (props) => !touchesFigure(props.tr.selection) && builtin.toggleList(...args)(props),
     };
-  },
-  addProseMirrorPlugins() {
-    return [
-      new Plugin({
-        key: new PluginKey('jpListsBesideFigures'),
-        props: {
-          handlePaste(view, _event, slice) {
-            const { selection, tr } = view.state;
-            return dispatchPaste(view, slice.size && figureOf(selection.$from) ? tr.replaceSelection(slice).scrollIntoView() : null);
-          },
-        },
-      }),
-    ];
   },
 });
 
@@ -218,18 +203,6 @@ const ClearOnDelete = Extension.create({
  */
 const FOLLOW = 'follow';
 
-/** pos 所在的那一段（pos 落在两段之间时，紧挨在它前面的那一段）的对齐方式；没有就是 null。 */
-function alignAt(doc: PMNode, pos: number): Align | null {
-  const $pos = doc.resolve(pos);
-  let node: PMNode | null = $pos.parent;
-  if (node.type.name !== 'paragraph') {
-    node = $pos.nodeBefore;
-    while (node && node.type.name !== 'paragraph') node = node.lastChild;
-  }
-  const value: unknown = node?.attrs.textAlign;
-  return isAlign(value) ? value : null;
-}
-
 /** 把还没定下对齐方式的段落（列表里的也算）都设成 align。 */
 function settleAlign(content: Fragment, align: Align): Fragment {
   const out: PMNode[] = [];
@@ -252,7 +225,7 @@ function firstParagraph(content: Fragment): PMNode | null {
 
 /**
  * 让每一段都落定为四种对齐方式之一。
- * - 粘贴、拖放进来的段落：自己写了对齐方式的（比如从这个软件里复制的、网页上居中的）保持原样；
+ * - 带着格式粘贴、拖放进来的段落（粘贴成纯文本的，见 paste.ts）：自己写了对齐方式的（比如从这个软件里复制的、网页上居中的）保持原样；
  *   没写的（纯文本、大多数网页和别的程序的内容）跟粘贴处那一段一样。不这样的话，往左对齐的段落中间粘贴几行文字，
  *   新出来的几段会变成别的对齐方式，原来那段光标后面的半截也跟着变（它并进了粘贴内容的最后一段）。
  *   在内容放进文档之前就改好（transformPasted），粘贴多少段都还是一步，撤销一次就回去。
@@ -284,7 +257,7 @@ function alignPlugin(): Plugin {
         const pos = dropAt ?? selection.from;
         const $pos = doc.resolve(pos);
         const slice = fitPasted(pasted, $pos); // 物体里外能放的东西不一样
-        const content = settleAlign(slice.content, alignAt(doc, pos) ?? DEFAULT_ALIGN);
+        const content = settleAlign(slice.content, alignAt(doc, pos));
         const first = slice.openStart > 0 ? firstParagraph(content) : null;
         const empty = $pos.parent.type.name === 'paragraph' && $pos.parent.content.size === 0 && (dropAt !== null || selection.empty);
         intoEmpty = first && empty && isAlign(first.attrs.textAlign) ? { at: $pos.before(), align: first.attrs.textAlign } : null;
@@ -405,11 +378,11 @@ function Painter(host: PainterHost): Extension {
 
 /**
  * cite：引用要显示被引文章的标题、日期，由这里提供；点一处引用之后怎么办（follow）只有正文编辑器才给。
- * painter：正文编辑器把格式刷接在这里。images：粘贴、拖进正文的图片文件交给谁。notes：批注画在哪些元素里。
- * 只用来显示内容的编辑器（历史版本的预览）不传这几样：文档模型完全一样，只是没有刷子，放不进图片，也没有批注。
+ * painter：正文编辑器把格式刷接在这里。paste：粘贴交给谁。images：粘贴、拖进正文的图片文件交给谁。notes：批注画在哪些元素里。
+ * 只用来显示内容的编辑器（历史版本的预览）不传这几样：文档模型完全一样，只是没有刷子，粘贴不了，放不进图片，也没有批注。
  */
-export function createExtensions(host: { cite: CiteHost; painter?: PainterHost; images?: ImageHost; notes?: NotesHost }): Extensions {
-  const { cite, painter, images, notes } = host;
+export function createExtensions(host: { cite: CiteHost; painter?: PainterHost; paste?: PasteHost; images?: ImageHost; notes?: NotesHost }): Extensions {
+  const { cite, painter, paste, images, notes } = host;
   return [
     Doc,
     StarterKit.configure({
@@ -454,5 +427,6 @@ export function createExtensions(host: { cite: CiteHost; painter?: PainterHost; 
     Find,
     ...(notes ? [Notes(notes)] : []),
     ...(painter ? [Painter(painter)] : []),
+    ...(paste ? [Paste(paste)] : []),
   ];
 }

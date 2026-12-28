@@ -1,5 +1,5 @@
 /**
- * 随机交错测试：把打字、改格式、用格式刷、引用（复制、粘贴、点过去、返回）、图片、表格和聊天记录（放图片要等主进程存好，期间别的操作照常）、
+ * 随机交错测试：把打字、粘贴（有时过一会儿改成带格式）、改格式、用格式刷、引用（复制、粘贴、点过去、返回）、图片、表格和聊天记录（放图片要等主进程存好，期间别的操作照常）、
  * 批注（写、再批一条、改、删、收起）、改标题、切换、新建、删除、还原、撤销、保存……按随机的顺序和间隔混在一起，
  * 线路延迟和写盘耗时（保存要多久才写完）也各不相同，然后检查“无论怎么交错都必须成立”的几条：
  *
@@ -22,7 +22,7 @@
  * FUZZ_STEPS（每个种子多少步，默认 50）、FUZZ_ONLY（只跑这一个种子，并打印全过程）。
  */
 
-import type { Node as PMNode } from '@tiptap/pm/model';
+import { Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model';
 import { NodeSelection, Selection, TextSelection } from '@tiptap/pm/state';
 import { expect, it, vi } from 'vitest';
 
@@ -47,7 +47,7 @@ import { JournalPadError } from '../../src/shared/errors';
 import { docAssets } from '../../src/shared/assets';
 import { docToText } from '../../src/shared/text';
 import type { ArticleInput, ChatOp, DocJson, TableOp } from '../../src/shared/types';
-import { bootRenderer, mulberry32, sleep, typeText } from './harness';
+import { bootRenderer, fromWeb, mulberry32, paste, sleep, typeText } from './harness';
 
 type Mode = 'any' | 'human' | 'chaos';
 
@@ -237,8 +237,21 @@ async function run(seed: number, mode: Mode, steps: number): Promise<{ problems:
       if (r < 0.3) {
         if (cur && controller.editor.isEditable && mayType) {
           const tok = `〈${n++}〉`;
-          typeText(controller, tok);
-          trace.push(`type ${tok} -> ${cur}`);
+          if (rnd() < 0.85) {
+            typeText(controller, tok);
+            trace.push(`type ${tok} -> ${cur}`);
+          } else {
+            // 粘贴网页上居中、加粗的一段和一个列表；过一小会儿改成带格式，这期间别的事（切换文章的内容到了）可能正好发生
+            trace.push(`paste ${tok} -> ${cur}`);
+            const line = { type: 'paragraph', attrs: { textAlign: 'center' }, content: [{ type: 'text', text: tok, marks: [{ type: 'bold' }] }] };
+            const list = { type: 'bulletList', content: [{ type: 'listItem', content: [line] }] };
+            paste(rig, Slice.maxOpen(Fragment.fromJSON(controller.editor.schema, [line, list])), fromWeb(`${tok}\n${tok}`));
+            observe(); // 等的时候屏幕可能就换走了：先看一眼
+            const wait = pick([-1, -1, 0, 2]);
+            if (wait >= 0) await sleep(wait);
+            if (rnd() < 0.7) controller.setPasteStyle('rich');
+            if (rnd() < 0.3) controller.setPasteStyle('plain');
+          }
         }
       } else if (r < 0.38) {
         if (cur && mayType) {

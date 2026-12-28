@@ -101,7 +101,7 @@ test('没有选区时设置格式，对接下来输入的文字生效', async ()
   await expect(first.locator('strong')).toHaveText(['粗', '体']);
 });
 
-test('段落格式：新建文章两端对齐、单倍行距、无缩进、段前段后为 0；对齐按什么就是什么，复制、粘贴都带着', async () => {
+test('段落格式：新建文章两端对齐、单倍行距、无缩进、段前段后为 0；对齐按什么就是什么，复制带着它，粘贴改成带格式的也是', async () => {
   const { page } = r;
   await writeArticle(r, '段落格式', '第一段');
   await page.keyboard.press('Enter');
@@ -150,7 +150,7 @@ test('段落格式：新建文章两端对齐、单倍行距、无缩进、段�
   expect(html).toMatch(/<p[^>]*text-align: justify[^>]*>第一段</);
   expect(html).toMatch(/<p[^>]*text-align: left[^>]*>第二段</);
 
-  // 粘到一个左对齐的空行上：各段还是各自的对齐方式
+  // 粘到一个左对齐的空行上：都跟着这一行；改成带格式，各段是各自的对齐方式
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End');
   await page.waitForTimeout(300); // 等光标位置同步过去
   await page.keyboard.press('Enter');
@@ -163,7 +163,10 @@ test('段落格式：新建文章两端对齐、单倍行距、无缩进、段�
     el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
   }, html);
   await expect(paras).toHaveText(['第一段', '第二段', '第一段', '第二段']);
-  expect(await paras.evaluateAll((ps) => ps.map((p) => getComputedStyle(p).textAlign))).toEqual(['justify', 'left', 'justify', 'left']);
+  const aligns = () => paras.evaluateAll((ps) => ps.map((p) => getComputedStyle(p).textAlign));
+  expect(await aligns()).toEqual(['justify', 'left', 'left', 'left']);
+  await page.getByTestId('paste-rich').click();
+  expect(await aligns()).toEqual(['justify', 'left', 'justify', 'left']);
 
   // 按什么就是什么：再按一次两端对齐，还是两端对齐
   await paras.nth(1).click();

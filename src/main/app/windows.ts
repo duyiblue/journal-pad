@@ -326,7 +326,6 @@ export function createWindow(init: { openPath?: string; createPath?: string; inf
         { label: m.cut, role: 'cut', enabled: params.editFlags.canCut },
         { label: m.copy, role: 'copy', enabled: params.editFlags.canCopy },
         { label: m.paste, role: 'paste', enabled: params.editFlags.canPaste },
-        { label: m.pastePlain, role: 'pasteAndMatchStyle', enabled: params.editFlags.canPaste },
         { type: 'separator' },
         { label: m.selectAll, role: 'selectAll' },
       );

@@ -66,6 +66,7 @@ import { resetImages } from './images';
 import { changeNotes, notesIn, placeNew, placeNotes, writtenNote, writtenNotes, type NoteGroup, type PlacedNote, type WritingNote } from './notes';
 import { paintTransaction, pickFormat, type PaintFormat } from './painter';
 import { locate, passageAt } from './passage';
+import { turnInto, type PasteStyle } from './paste';
 import { tableFigure, tableState, tableTransaction, type TableState } from './table';
 
 export type { Align };
@@ -117,6 +118,8 @@ export interface EditorSnapshot {
   fontSize: number | null | 'mixed';
   /** 格式刷是不是正拿在手里（以及怎么拿着）；没拿着是 null。 */
   painter: PainterMode | null;
+  /** 刚粘贴完，还可以改成另一种样子：现在是哪一种。没有可改的是 null。每粘贴一次、改一次，都是另一个对象。 */
+  paste: { readonly style: PasteStyle } | null;
   canUndo: boolean;
   canRedo: boolean;
   /** 这篇文章有修改没能交给主进程（同步失败）：内容目前只在这个窗口里。 */
@@ -354,6 +357,9 @@ export class EditorController {
   /** 还没放完的图片插入（号码见 beginInsert）。 */
   private readonly inserts = new Map<number, PendingInsert>();
   private insertSeq = 0;
+  /** 刚粘贴的内容：现在是哪一种样子，换成另一种会是什么样。正文一改、光标一动，就没有可换的了。 */
+  private pasted: { style: PasteStyle; other: EditorState } | null = null;
+
   /** 粘贴、拖进正文的图片文件交给谁；正文里点了右键之后怎么办（由应用层注入，见 connectFigures）。 */
   private onFiles: (files: File[], at?: number) => void = () => undefined;
   private onContextMenu: (spec: ContextMenuSpec) => void = () => undefined;
@@ -375,6 +381,7 @@ export class EditorController {
       extensions: createExtensions({
         cite: { lookup: (id) => this.citeLookup(id), follow: (cite, after) => this.citeClicked(cite, after) },
         painter: { press: () => this.painterPress(), release: () => this.painterRelease() },
+        paste: { paste: (tr, rich) => this.paste(tr, rich) },
         images: { insertFiles: (files, at) => this.onFiles(files, at) },
         notes: { element: (key) => this.noteElement(key) },
       }),
@@ -389,7 +396,11 @@ export class EditorController {
         handleDOMEvents: { contextmenu: (view, event) => this.contextMenu(view, event) },
       },
     });
-    this.editor.on('update', () => this.markDocPending());
+    this.editor.on('update', () => {
+      this.pasted = null;
+      this.markDocPending();
+    });
+    this.editor.on('selectionUpdate', () => (this.pasted = null));
     this.editor.on('transaction', ({ transaction }) => {
       this.followTitle(transaction);
       this.noticeNotes();
@@ -555,6 +566,7 @@ export class EditorController {
       fontFamily,
       fontSize,
       painter: this.brush,
+      paste: this.pasted,
       canUndo: undoDepth(state) > 0,
       canRedo: redoDepth(state) > 0,
       syncFailed: this.currentId !== null && this.unsynced.has(this.currentId),
@@ -754,6 +766,7 @@ export class EditorController {
 
   private swap(state: EditorState, editable: boolean): void {
     this.writing = null;
+    this.pasted = null;
     this.notesSeen = notesIn(state).placed;
     this.notesSynced = JSON.stringify(writtenNotes(state, null));
     this.editor.view.updateState(state);
@@ -998,6 +1011,40 @@ export class EditorController {
         return true;
       })
       .run();
+  }
+
+  // ---- 粘贴（规则见 paste.ts） ----------------------------------------------
+
+  /** 粘贴：先放纯文本的（tr），独立成一步撤销。rich：带着原来的格式会是什么样；剪贴板上没有格式的是 null。 */
+  private paste(tr: Transaction, rich: EditorState | null): void {
+    if (!this.canEdit) return;
+    const { view } = this.editor;
+    dispatchStep(view, tr);
+    this.pasted = rich && !rich.doc.eq(view.state.doc) ? { style: 'plain', other: rich } : null;
+  }
+
+  /** 把刚粘贴的内容换成另一种样子，也独立成一步撤销。还可以再换回来。 */
+  setPasteStyle(style: PasteStyle): void {
+    const { pasted } = this;
+    if (!this.canEdit || !pasted || pasted.style === style) return;
+    const { view } = this.editor;
+    const now = view.state;
+    dispatchStep(view, turnInto(now, pasted.other));
+    this.pasted = { style, other: now };
+  }
+
+  /** 光标在窗口里的位置。 */
+  caretBox(): { left: number; bottom: number } {
+    const { view } = this.editor;
+    return view.coordsAtPos(view.state.selection.head);
+  }
+
+  /** 就要现在这样，不换了。返回原来是不是还可以换。 */
+  keepPaste(): boolean {
+    if (!this.pasted) return false;
+    this.pasted = null;
+    this.emitNow();
+    return true;
   }
 
   // ---- 格式刷 --------------------------------------------------------------

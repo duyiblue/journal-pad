@@ -401,7 +401,7 @@ it('别的文字粘贴到一条消息里：不管几段都在这一条里，段�
   const { schema } = r.controller.editor;
   const lines = ['1. 一', '2. 二'].map((text) => schema.nodes.paragraph!.create(null, schema.text(text)));
   caretIn(r, '还有两站', 2);
-  paste(r, new Slice(Fragment.from(lines), 1, 1), '1. 一\n2. 二');
+  paste(r, new Slice(Fragment.from(lines), 1, 1), { text: '1. 一\n2. 二' });
   expect(chat()).toEqual(['小林上面 第二段', '<到了吗上面⏎第二段', '>还有1. 一⏎2. 二两站']);
 });
 

@@ -1,6 +1,6 @@
 # Known limitations and things not yet verified
 
-Updated 2026-12-26.
+Updated 2026-12-28.
 
 The 16 issues recorded here from the 2026-12-08 code review (“editor ↔ main-process syncing, switching entries, the close flow”) **have all been fixed**.
 Two more independent reviews followed (2026-12-09, archived locally in `.review-repros/round3` and `round4`, not in the repository), and the issues they found were fixed as well; each one is guarded by automated tests.
@@ -158,6 +158,10 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
     The same goes for a passage that was cut and is pasted back only after the file was closed, unless it is long or lands in its old surroundings. In all these cases the note goes to the end and quotes its passage; undoing the edit puts it back, but it can’t be attached to another passage by hand.
     Text cut from one entry and pasted into another leaves its notes behind.
 26. **“By day written” counts the notes that exist now, each on the day it was first written.** A note that was deleted is gone from the chart, and one that was made longer later counts in full for its first day.
+27. **Pasted text is whatever the source calls its plain text.** Browsers leave out the numbers of a numbered list; Word and TextEdit write numbers and bullets as characters, which then stand in the text even inside a list of this app;
+    some applications put Markdown there (`**bold**`), and an image on a web page can leave its alternative text behind. “With Formatting” uses the other version.
+    That choice is there until the next edit or cursor movement; afterwards, undo and paste again. The two buttons can only be clicked: there is no shortcut for them.
+    A paste while an input method is composing is always plain text. If it has several lines and lands in the middle of a sentence, the composition ends there, because the browser has to split the paragraph; nothing is lost.
 
 ## 3. Not yet verified
 
@@ -165,6 +169,8 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
   Dragging files in from Finder and pasting are tested with synthetic events in the page; moving an object by dragging it (the editor’s own drag and drop) isn’t automated.
   The native right-click menu is recorded instead of shown in test mode, so the menu itself has only been seen in the packaged app.
   Pasting tables is tested with plain HTML tables, not with what Word, Excel or Numbers actually put on the clipboard.
+- **Pasting from other applications** was checked with what Chromium itself puts on the clipboard for a web page, with an RTF document made by `textutil`, and with HTML written by hand in the manner of Word and Excel;
+  nothing was copied in Word, Excel, Notes or a chat application themselves.
 - **Chats** were typed with keystrokes and input-method composition sent through the debugging interface, not with a real Chinese input method,
   and pasted into with plain text and the app’s own copies, not with what a chat application actually puts on the clipboard.
 

@@ -27,7 +27,7 @@ test.afterEach(async () => {
   await r?.cleanup();
 });
 
-test('从 Word / 网页粘贴：常见格式保留，表格成为表格，不支持的内容只留文字，不执行脚本、不加载外部资源', async () => {
+test('从 Word / 网页粘贴，改成带格式：常见格式保留，表格成为表格，不支持的内容只留文字，不执行脚本、不加载外部资源', async () => {
   r = await launch();
   await createFile(r);
   const { page } = r;
@@ -45,9 +45,11 @@ test('从 Word / 网页粘贴：常见格式保留，表格成为表格，不支
   await doc(r).evaluate((el, markup) => {
     const data = new DataTransfer();
     data.setData('text/html', markup);
-    data.setData('text/plain', '纯文本备用');
+    data.setData('text/plain', '网页自己给的纯文字');
     el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
   }, html);
+  await expect(doc(r)).toHaveText('网页自己给的纯文字');
+  await page.getByTestId('paste-rich').click();
 
   await expect(doc(r).locator('strong')).toHaveText('粘贴来的标题');
   await expect(doc(r).locator('span[style*="font-size: 16pt"]')).toHaveText('粘贴来的标题');
@@ -71,7 +73,7 @@ test('从 Word / 网页粘贴：常见格式保留，表格成为表格，不支
   await expect(doc(r).locator('span[style*="font-family: KaiTi"][style*="font-size: 14pt"]')).toHaveText('套了三层');
   expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined();
 
-  // 粘贴是一步可撤销的操作；保存后重新打开仍然一致
+  // 保存后重新打开仍然一致
   await save(r);
   const before = await doc(r).innerHTML();
   await r.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.reload());

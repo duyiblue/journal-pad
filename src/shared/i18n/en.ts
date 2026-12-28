@@ -91,7 +91,6 @@ export const en: Messages = {
     cut: 'Cut',
     copy: 'Copy',
     paste: 'Paste',
-    pastePlain: 'Paste and Match Style',
     selectAll: 'Select All',
     copyCitation: 'Copy as Citation',
     pasteCitation: 'Paste Citation',
@@ -500,6 +499,14 @@ export const en: Messages = {
     purge: 'Delete Permanently',
     degraded: 'This entry contains content this version doesn’t recognize. To avoid damaging it, it was opened read-only.',
     forceEdit: 'Edit Anyway (unrecognized content will be dropped)',
+  },
+
+  paste: {
+    label: 'Paste as',
+    plain: 'Plain Text',
+    plainTip: 'Only the text, formatted like the text around it',
+    rich: 'With Formatting',
+    richTip: 'Keep the original fonts, bold, alignment, lists and tables',
   },
 
   toolbar: {
@@ -963,6 +970,13 @@ export const en: Messages = {
         items: [
           'Copies the look of one piece of text onto another: put the cursor in the text to copy from (or select it), click the brush in the toolbar, then drag over the text you want to change. **Double-click** the brush to paint several places in a row; press [[Esc]] or click the brush again to stop.',
           'If you select only part of a paragraph, just the text formatting is copied (font, size, bold and so on). With the cursor simply resting in a paragraph, or a whole paragraph selected, the paragraph’s alignment is copied as well.',
+        ],
+      },
+      {
+        heading: 'Pasting',
+        items: [
+          'Pasting brings in the text only, just as if you had typed it there: font, size and bold follow the cursor, alignment follows the paragraph, and in a list every line becomes an item. Images, tables, chats and citations copied in this app aren’t formatting, so they come along.',
+          'To get the original formatting, click “**With Formatting**” below the cursor after pasting; “**Plain Text**” switches back. Keep writing, or press [[Esc]], and the two buttons go away. They don’t appear when what you copied has no formatting of its own.',
         ],
       },
       {

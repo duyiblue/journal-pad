@@ -305,7 +305,7 @@ function paragraphsIn(content: Fragment): PMNode[] {
 }
 
 /** slice 里的内容换成了 nodes：两头还照原来那样和粘贴处的字接上，只是物体接不上，它总是单独的一个。 */
-function reopen(slice: Slice, nodes: readonly PMNode[]): Slice {
+export function reopen(slice: Slice, nodes: readonly PMNode[]): Slice {
   const content = Fragment.from(nodes);
   const most = Slice.maxOpen(content, false);
   return new Slice(content, Math.min(slice.openStart, most.openStart), Math.min(slice.openEnd, most.openEnd));
