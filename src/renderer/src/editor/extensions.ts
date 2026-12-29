@@ -3,7 +3,7 @@
  *
  * 节点：段落、项目符号列表、编号列表、列表项、硬换行、文本、引用（指向另一篇文章的行内节点，见 citation.ts），
  * 以及物体（图片、表格、聊天记录，独占一行，自带题注，见 figure.ts）。
- * 标记：加粗、斜体、下划线、删除线、textStyle（字体、字号）。段落可设对齐方式，物体也可以（左、中、右）。
+ * 标记：加粗、斜体、下划线、删除线、textStyle（字体、字号），以及链接（它是内容，不是格式，见 link.ts）。段落可设对齐方式，物体也可以（左、中、右）。
  * 新加的格式要不要跟着格式刷走，见 painter.ts（标记自动跟着走；段落上的属性要在那里写明）。
  *
  * 选中了表格里的几个格子时，选区是一格一段（selection.ranges）：改格式、改对齐都要逐段做，不能只看 from、to。
@@ -25,6 +25,7 @@ import { Citation, type CiteHost } from './citation';
 import { alignedFigure, Caption, Doc, Figure, figureOf, fitPasted, touchesFigure } from './figure';
 import { findPlugin } from './find';
 import { ImageNode, type ImageHost } from './image';
+import { Link, type LinkHost } from './link';
 import { Notes, type NotesHost } from './notes';
 import { painterPlugin, type PainterHost } from './painter';
 import { alignAt, Paste, type PasteHost } from './paste';
@@ -463,12 +464,19 @@ function Painter(host: PainterHost): Extension {
 }
 
 /**
- * cite：引用要显示被引文章的标题、日期，由这里提供；点一处引用之后怎么办（follow）只有正文编辑器才给。
+ * cite：引用要显示被引文章的标题、日期，由这里提供；点一处引用之后怎么办（follow）只有正文编辑器才给。links：打开一处链接。
  * painter：正文编辑器把格式刷接在这里。paste：粘贴交给谁。images：粘贴、拖进正文的图片文件交给谁。notes：批注画在哪些元素里。
  * 只用来显示内容的编辑器（历史版本的预览）不传这几样：文档模型完全一样，只是没有刷子，粘贴不了，放不进图片，也没有批注。
  */
-export function createExtensions(host: { cite: CiteHost; painter?: PainterHost; paste?: PasteHost; images?: ImageHost; notes?: NotesHost }): Extensions {
-  const { cite, painter, paste, images, notes } = host;
+export function createExtensions(host: {
+  cite: CiteHost;
+  links: LinkHost;
+  painter?: PainterHost;
+  paste?: PasteHost;
+  images?: ImageHost;
+  notes?: NotesHost;
+}): Extensions {
+  const { cite, links, painter, paste, images, notes } = host;
   return [
     Doc,
     StarterKit.configure({
@@ -500,6 +508,7 @@ export function createExtensions(host: { cite: CiteHost; painter?: PainterHost; 
     // 占位提示每次重画时现取，跟着界面语言变（换语言时见 EditorController.relabel）。
     Placeholder.configure({ placeholder: () => t().editor.placeholder, showOnlyWhenEditable: true }),
     Citation(cite),
+    Link(links),
     Figure,
     Caption,
     ImageNode(images),

@@ -34,6 +34,8 @@ export type DialogState =
   /** 被引排名。at 见 CitedList。 */
   | { kind: 'ranking'; at?: string }
   | { kind: 'delete-category'; id: string }
+  /** 插入一处链接（edit：修改原有的一处）。url、name：两个框里先填着什么；name 是 null，显示的字不能在这里改（见 actions.ts 的 askLink）。 */
+  | { kind: 'link'; articleId: string; edit: boolean; url: string; name: string | null }
   | { kind: 'time-range' }
   | { kind: 'defaults' }
   | { kind: 'about' }
@@ -199,7 +201,7 @@ export function loadSession(session: SessionState, recovery: RecoveryInfo | null
  *（页面是 inert 的，菜单命令也被挡掉），只能关窗口。所以数据一变就核对：对象没了，对话框跟着关。
  */
 function pruneDialog(dialog: DialogState | null, articles: Map<string, ArticleMeta>, categories: Category[]): DialogState | null {
-  if (dialog?.kind === 'history' && !articles.has(dialog.articleId)) return null;
+  if ((dialog?.kind === 'history' || dialog?.kind === 'link') && !articles.has(dialog.articleId)) return null;
   if (dialog?.kind === 'cited' && !articles.has(dialog.list.articleId)) return null;
   if (dialog?.kind === 'delete-category' && !categories.some((c) => c.id === dialog.id)) return null;
   return dialog;

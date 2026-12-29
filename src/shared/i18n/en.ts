@@ -102,6 +102,7 @@ export const en: Messages = {
     insertImage: 'Image…',
     insertTable: 'Table',
     insertChat: 'Chat',
+    insertLink: 'Link…',
     annotate: 'Note',
     article: 'Entry',
     newArticle: 'New Entry',
@@ -267,6 +268,7 @@ export const en: Messages = {
     starsInvalid: 'Invalid number of stars',
     inherentInvalid: 'Invalid entry date',
     notesInvalid: 'Invalid notes',
+    linkUnsupported: 'Only web pages and email addresses can be opened',
     categoryNotEmpty: 'This category still has entries; first choose a category to move them to',
     orderInvalid: 'Invalid order',
     recoveryWrongFile: 'The recovery data doesn’t belong to this file',
@@ -373,6 +375,8 @@ export const en: Messages = {
       reorder: 'Couldn’t change the order',
       insertImage: 'Couldn’t insert the images',
       saveImage: 'Couldn’t save the image',
+      openLink: 'Couldn’t open the link',
+      copyLink: 'Couldn’t copy the address',
     },
     bootFailed: 'Something went wrong while starting up. Please reopen the app.',
     passwordChanged: 'Password changed. Automatic backups encrypted with the old password have been removed.',
@@ -649,6 +653,20 @@ export const en: Messages = {
     purgeWarning: (n) => `${entries(n)} still ${n === 1 ? 'cites' : 'cite'} it. Afterwards those citations will say “cited entry no longer exists”.`,
     emptyTrashWarning: (n) =>
       `${n === 1 ? '1 of them is' : `${n} of them are`} still cited by other entries. Afterwards those citations will say “cited entry no longer exists”.`,
+  },
+
+  link: {
+    ops: { insert: 'Insert Link…', open: 'Open Link', copy: 'Copy Address', edit: 'Edit Link…', remove: 'Remove Link' },
+    insertTitle: 'Insert Link',
+    editTitle: 'Edit Link',
+    url: 'Address',
+    invalid: 'This isn’t a web address. It has no spaces and looks like https://example.com; an email address works too.',
+    name: 'Text to display',
+    namePlaceholder: 'Leave empty to show the address',
+    nameStays: 'The text to display stays as it is.',
+    insert: 'Insert',
+    change: 'Change',
+    tip: (href, key) => `${href}\nHold ${key} and click to open`,
   },
 
   note: {
@@ -1008,8 +1026,16 @@ export const en: Messages = {
       {
         heading: 'Pasting',
         items: [
-          'Pasting brings in the text only, just as if you had typed it there: font, size and bold follow the cursor, alignment follows the paragraph, and in a list every line becomes an item. Images, tables, chats and citations copied in this app aren’t formatting, so they come along.',
+          'Pasting brings in the text only, just as if you had typed it there: font, size and bold follow the cursor, alignment follows the paragraph, and in a list every line becomes an item. Images, tables, chats, citations and links copied in this app aren’t formatting, so they come along.',
           'To get the original formatting, click “**With Formatting**” below the cursor after pasting; “**Plain Text**” switches back. Keep writing, or press [[Esc]], and the two buttons go away. They don’t appear when what you copied has no formatting of its own.',
+        ],
+      },
+      {
+        heading: 'Links',
+        items: [
+          'Right-click in the text, choose Insert Link… and type or paste the address: the link goes in at the cursor, and you just write on. You can give it a **text to display**; without one it shows the address. Select some words first, and they become the link.',
+          `Hold [[${mac ? '⌘' : 'Ctrl'}]] and click a link to open it in your browser; a plain click only puts the cursor there, as anywhere else. Right-click a link to open it, copy its address, edit it, or remove the link and keep the words.`,
+          'Addresses you type or paste are plain text; they don’t turn into links by themselves.',
         ],
       },
       {

@@ -4,6 +4,7 @@ import type { Command } from '../../shared/api';
 import { MAX_IMAGE_BYTES, type ImageInfo } from '../../shared/assets';
 import { JournalPadError } from '../../shared/errors';
 import { getLang, setLang, t, type Lang, type Messages } from '../../shared/i18n';
+import { isHref, toHref } from '../../shared/link';
 import type { SearchOptions } from '../../shared/search';
 import { formatStampDate, stampDay, stampMonth, stampYear, toLocalStamp } from '../../shared/time';
 import type { ArticlePatch, ChatOp, CiteStyle, DocJson, OpenResult, Prefs, SaveResult, SessionState, Stars, TableOp } from '../../shared/types';
@@ -79,6 +80,7 @@ export async function bootApp(): Promise<void> {
     },
   );
   controller.connectCitations(citeTarget, (cite, after) => void followCitation(cite, after));
+  controller.connectLinks((href) => void openLink(href));
   controller.connectFigures(
     (files, at) => insertImageFiles(files, at),
     (spec) => void api.contextMenu(spec).catch(() => undefined),
@@ -535,8 +537,8 @@ export async function selectArticle(id: string | null, opts: { focus?: 'title' |
         currentId: id,
         titleDraft: controller.title,
         findSeed: null,
-        // 某一篇文章的“历史版本”对话框不该留在另一篇文章上面。
-        dialog: st.dialog?.kind === 'history' && st.dialog.articleId !== id ? null : st.dialog,
+        // 某一篇文章的“历史版本”、要往里面写链接的对话框，不该留在另一篇文章上面。
+        dialog: (st.dialog?.kind === 'history' || st.dialog?.kind === 'link') && st.dialog.articleId !== id ? null : st.dialog,
         // 自己走回了“返回”要去的那篇文章：已经回来了，这一步不用再留着。（顺着引用跳、按“返回”时由它们自己记。）
         citeTrail: !opts.viaCitation && st.citeTrail.at(-1)?.articleId === id ? st.citeTrail.slice(0, -1) : st.citeTrail,
       });
@@ -837,6 +839,42 @@ export async function citeBack(): Promise<void> {
 /** 不用返回了：把记下的来路清掉（“返回”那一条随之消失）。 */
 export function dismissCiteTrail(): void {
   setState({ citeTrail: [] });
+}
+
+// ---------------------------------------------------------------------------
+// 链接
+// ---------------------------------------------------------------------------
+
+/** 插入一处链接（edit：修改右键菜单说的那处）：打开对话框，填好了由 submitLink 写进正文。 */
+export function askLink(edit: boolean): void {
+  const articleId = getState().currentId;
+  if (articleId === null || controller.articleId !== articleId) return;
+  const now = controller.startLink(edit);
+  if (!now) return;
+  const { href, text } = now;
+  // 那里的字本来就是网址的，不算名字：填进“网址”
+  const bare = text !== null && (href === null ? isHref(text) : toHref(text) === href);
+  openDialog({ kind: 'link', articleId, edit: href !== null, url: bare ? text.trim() : (href ?? ''), name: bare ? '' : text });
+}
+
+/** 对话框填好了。name 空着，显示的就是网址。返回 false：填的不是网址，什么都没做。 */
+export function submitLink(url: string, name: string | null): boolean {
+  const href = toHref(url);
+  if (href === null) return false;
+  controller.finishLink(href, name === null || name.trim() ? name : url.trim());
+  closeDialog();
+  // 接着写：对话框一收起，当场把焦点和光标放回正文。等到下一帧的话，紧接着用输入法打的字会落错地方
+  queueMicrotask(() => controller.focus());
+  return true;
+}
+
+/** 打开一处链接：软件自己不联网，交给系统的浏览器。 */
+export async function openLink(href: string): Promise<void> {
+  try {
+    await api.openLink(href);
+  } catch (err) {
+    fail('openLink', err);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1502,6 +1540,21 @@ export async function runCommand(cmd: Command): Promise<void> {
     case 'saveImage':
       if (s.currentId) await saveSelectedImage();
       break;
+    case 'insertLink':
+    case 'editLink':
+      askLink(cmd === 'editLink');
+      break;
+    case 'removeLink':
+      if (s.currentId) controller.removeLink();
+      break;
+    case 'openLink':
+    case 'copyLink': {
+      const href = s.currentId ? controller.linkHref() : null;
+      if (href === null) break;
+      if (cmd === 'openLink') await openLink(href);
+      else await api.copyLink(href).catch((err: unknown) => fail('copyLink', err));
+      break;
+    }
     case 'zoomIn':
       zoomBy(1);
       break;

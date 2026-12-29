@@ -30,6 +30,8 @@ export interface Running {
   queueImageSave: (...paths: (string | null)[]) => Promise<void>;
   /** 到目前为止界面要求弹出过的右键菜单（测试模式下并不真的弹出）：每一项的名字、能不能点、点了发什么命令。 */
   menus: () => Promise<{ label: string; enabled: boolean; checked?: boolean; command?: string }[][]>;
+  /** 到目前为止要系统打开过的网址（测试模式下并不真的打开）。 */
+  opened: () => Promise<string[]>;
   /** 之后弹出的消息框依次点这些按钮（下标）。 */
   queueAnswer: (...buttons: number[]) => Promise<void>;
   /** 到目前为止弹出过的消息框。 */
@@ -92,6 +94,7 @@ export async function launch(opts: { dir?: string; args?: string[]; language?: '
     queueImages: push('imagePaths') as Running['queueImages'],
     queueImageSave: push('imageSavePaths') as Running['queueImageSave'],
     menus: () => app.evaluate(() => (globalThis as unknown as { __journalPadTest: { menus: never } }).__journalPadTest.menus),
+    opened: () => app.evaluate(() => (globalThis as unknown as { __journalPadTest: { opened: string[] } }).__journalPadTest.opened),
     queueAnswer: push('messageResponses') as Running['queueAnswer'],
     shownMessages: () =>
       app.evaluate(() => (globalThis as unknown as { __journalPadTest: { shown: Running extends never ? never : { message: string; detail?: string; buttons: string[] }[] } }).__journalPadTest.shown),

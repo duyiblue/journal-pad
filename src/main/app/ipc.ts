@@ -1,12 +1,13 @@
 /** 渲染进程 → 主进程 的全部调用在这里落地。 */
 
-import { app, ipcMain, shell } from 'electron';
+import { app, clipboard, ipcMain, shell } from 'electron';
 import { mkdir } from 'node:fs/promises';
 import { IMAGE_EXTENSIONS, MAX_IMAGE_BYTES } from '../../shared/assets';
 import { resolve } from 'node:path';
 import { IPC_FLUSH_DONE, IPC_INVOKE, type InvokeApi, type InvokeMethod } from '../../shared/api';
 import { toErrorInfo, JournalPadError } from '../../shared/errors';
 import { isLang, t, type Lang } from '../../shared/i18n';
+import { openable } from '../../shared/link';
 import type { BootState, Change, IpcResult } from '../../shared/types';
 import { FileSession } from '../fileSession';
 import { searchVault } from '../search';
@@ -161,13 +162,13 @@ export function registerIpc(deps: Deps): void {
 
     contextMenu(ctx, spec) {
       const flag = (v: unknown): boolean => v === true;
-      const table = spec?.table;
-      const chat = spec?.chat;
+      const { link, table, chat } = spec ?? {};
       popupEditorMenu(ctx, {
         cut: flag(spec?.cut),
         copy: flag(spec?.copy),
         paste: flag(spec?.paste),
         note: spec?.note === 'passage' || spec?.note === 'entry' ? spec.note : null,
+        link: { one: flag(link?.one), remove: flag(link?.remove), insert: flag(link?.insert) },
         image: flag(spec?.image),
         table:
           table && typeof table === 'object'
@@ -175,6 +176,18 @@ export function registerIpc(deps: Deps): void {
             : null,
         chat: chat && typeof chat === 'object' ? { message: flag(chat.message), deletable: flag(chat.deletable) } : null,
       });
+    },
+
+    async openLink(_ctx, href) {
+      const url = openable(str(href));
+      if (!url) throw new JournalPadError('INVALID', t().errors.linkUnsupported);
+      const hooks = globalThis.__journalPadTest;
+      if (hooks) hooks.opened.push(url);
+      else await shell.openExternal(url);
+    },
+
+    async copyLink(_ctx, href) {
+      await clipboard.writeText(str(href));
     },
 
     // ---- 文件 ----------------------------------------------------------------

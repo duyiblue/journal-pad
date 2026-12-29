@@ -137,6 +137,44 @@ describe.skipIf(!python)('与独立的 Python 解密实现互通', () => {
     expect(body).toContain('想起〔引用：《周末去了海边》，2026-12-05：“浪很大”〕，还有〔引用：《周末去了海边》，2026-12-05〕和〔引用：已不存在的文章〕');
   });
 
+  it('链接：Python 读到的一模一样；导出纯文本时，显示的不是网址的，后面写上网址', async () => {
+    const password = 'links-only';
+    const file = t.file('links.jp');
+    const s = await FileSession.create(file, password, t.env);
+    const diary = s.vault.addCategory('日记', t.clock.now).id;
+    const link = (href: string) => ({ type: 'link', attrs: { href } });
+    const a = link('https://example.com/a');
+    const b = link('https://example.com/日记');
+    const linked: DocJson = {
+      type: 'doc',
+      content: [
+        {
+          type: 'paragraph',
+          attrs: { textAlign: DEFAULT_ALIGN },
+          content: [
+            { type: 'text', text: '看' },
+            { type: 'text', text: '这篇', marks: [a] },
+            { type: 'text', text: '报道', marks: [a, { type: 'bold' }] }, // 一处链接里有几个字加粗，还是一处
+            { type: 'text', text: '那篇', marks: [b] },
+            { type: 'text', text: '，和' },
+            { type: 'text', text: 'https://example.com/a', marks: [a] },
+          ],
+        },
+      ],
+    };
+    const id = s.vault.createArticle({ categoryId: diary, title: '读报', doc: linked }, t.clock.now).id;
+    await s.save();
+    await s.close('discard');
+
+    const env = { ...process.env, JOURNAL_PAD_PASSWORD: password };
+    const db = JSON.parse(execFileSync(python!, [TOOL, file, '--json', '-'], { env }).toString('utf8')) as { articles: { id: string; doc: DocJson }[] };
+    expect(db.articles.find((x) => x.id === id)!.doc).toEqual(linked);
+    const out = join(t.dir, 'exported-links');
+    execFileSync(python!, [TOOL, file, '--text', out], { env });
+    const body = readFileSync(join(out, readdirSync(out)[0]!), 'utf8');
+    expect(body).toContain('看这篇报道〔https://example.com/a〕那篇〔https://example.com/日记〕，和https://example.com/a\n');
+  });
+
   it('图片、表格和聊天记录：Python 读到的正文一模一样，导出的图片一字节不差；纯文本里图片写成一行说明，表格一行一行写出来，聊天记录写明每条是谁说的、标着的时间', async () => {
     const password = 'figures';
     const file = t.file('figures.jp');

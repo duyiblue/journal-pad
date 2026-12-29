@@ -3,7 +3,7 @@
  *
  * 取下来的有两样：
  *   - 字符格式：文字上的全部标记（加粗、斜体、下划线、删除线、字体、字号）。刷过的文字会变得和它一模一样——
- *     原来有、它没有的格式会被去掉，不是叠加上去。以后新加的标记（比如颜色）自动算在内。
+ *     原来有、它没有的格式会被去掉，不是叠加上去。以后新加的标记（比如颜色）自动算在内。只有链接不算：它是内容，刷过了还在。
  *   - 段落格式：段落的对齐方式。只在“涉及整段”时才取、才刷（见 wholeParagraphs），和 Word 的规矩一样：
  *     只选了一段话里的几个字，要的是这几个字的样子，不该连对齐方式一起带走；
  *     光标停在段落里（没有选区）、选中了整段、或者选区跨了段，才连段落格式一起。
@@ -18,6 +18,7 @@
 import { Mark, type Node as PMNode, type ResolvedPos } from '@tiptap/pm/model';
 import { Plugin, PluginKey, type EditorState, type Selection, type Transaction } from '@tiptap/pm/state';
 import { isAlign, type Align } from '../../../shared/text';
+import { formatOf, reformat } from './link';
 
 /** 取下来的一份格式。 */
 export interface PaintFormat {
@@ -69,7 +70,7 @@ export function pickFormat(state: EditorState): PaintFormat {
   const { selection, doc } = state;
   const { from, to, empty, $from } = selection;
   const marks = empty ? (state.storedMarks ?? $from.marks()) : (firstTextMarks(doc, from, to) ?? $from.marks());
-  return { marks, align: wholeParagraphs(selection) ? firstAlign(doc, from, to) : null };
+  return { marks: formatOf(marks), align: wholeParagraphs(selection) ? firstAlign(doc, from, to) : null };
 }
 
 /**
@@ -98,12 +99,12 @@ function wordAround($pos: ResolvedPos): { from: number; to: number } | null {
   return null;
 }
 
-/** 让 from 到 to 之间的文字的标记正好是 marks。本来就是这个格式的那些部分不去动（不留下多余的步骤）。 */
+/** 让 from 到 to 之间的文字的格式正好是 marks。本来就是这个格式的那些部分不去动（不留下多余的步骤）。 */
 function setMarks(tr: Transaction, from: number, to: number, marks: readonly Mark[]): void {
   const spans: { from: number; to: number }[] = [];
   tr.doc.nodesBetween(from, to, (node, pos) => {
     if (!node.isInline) return true;
-    if (!Mark.sameSet(node.marks, marks)) {
+    if (!Mark.sameSet(node.marks, reformat(node.marks, marks))) {
       const span = { from: Math.max(pos, from), to: Math.min(pos + node.nodeSize, to) };
       const last = spans.at(-1);
       if (last && last.to === span.from) last.to = span.to;
@@ -112,8 +113,9 @@ function setMarks(tr: Transaction, from: number, to: number, marks: readonly Mar
     return false;
   });
   // 改标记不会挪动位置，所以可以先找齐、再逐段改。
+  const { link, ...formats } = tr.doc.type.schema.marks;
   for (const span of spans) {
-    tr.removeMark(span.from, span.to);
+    for (const type of Object.values(formats)) tr.removeMark(span.from, span.to, type);
     for (const mark of marks) tr.addMark(span.from, span.to, mark);
   }
 }

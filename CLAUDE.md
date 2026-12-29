@@ -56,7 +56,10 @@ End-to-end tests run the build in `out/`: after changing `src/`, run `npm run bu
   and counted in one place (`cited.ts`): entries, not citations, and never those in the Trash.
 - **Writing a note never counts as modifying the entry, and editing the text never loses a note.** Notes are not in the document: `Vault` keeps them next to the text (no new modification time, no version, no words),
   and `editor/notes.ts` lets each one follow its passage. A passage that can’t be found any more moves its notes to the end of the entry; it never drops them, and never guesses.
-- **Pasting never brings in formatting by itself.** It puts in the words as if they had been typed there (objects and citations copied in the app come along); the formatted version is an offer, taken by clicking.
+- **A link is content, and only the user makes one.** It is a mark on the text that holds nothing but the address (`editor/link.ts`). Addresses that are typed or pasted, and links on web pages, stay plain text.
+  Nothing that deals with formatting may take a link away or carry it elsewhere (clearing, the painter, pasting as plain text): what replaces the marks of some text goes through `reformat`.
+  What is typed right before or after a link isn’t part of it, with an input method too.
+- **Pasting never brings in formatting by itself.** It puts in the words as if they had been typed there (objects, citations and links copied in the app come along); the formatted version is an offer, taken by clicking.
   Both are worked out at the moment of pasting without being carried out (`editor/paste.ts`), so a plugin that handles pastes may use only the `state` of the view it is given, and must do everything in one dispatched transaction.
 - **Only the user pressing Save writes the `.jp` file**. Unsaved changes go only into the recovery journal (application data folder, encrypted). Closing without saving = the file stays as it was when last saved.
 - **Files are always replaced atomically** (`writeFileAtomic`; for the `.jp` file `replaceFile` with `writeVersion`), calling `prepareSave()` first and `commit()` only after the write succeeds.
@@ -65,6 +68,7 @@ End-to-end tests run the build in `out/`: after changing `src/`, run `npm run bu
   Images are always the original bytes; nothing may compress or convert them (the JPEG next to a HEIC photo is only for display).
 - **No plaintext content on disk, ever**: files, recovery journals and backups are all encrypted; `config.json` and the logs must not contain titles, text, tag names or passwords. Logs record only the error type and call stack, never `error.message`.
 - **No network**: don’t add dependencies or features that make requests; the renderer stays sandboxed with its CSP.
+  The address of a link the user opens is handed to the system’s browser, and that is all: `openLink` in `ipc.ts`, for http, https and mailto only.
 - **Built-in fonts come only from version-locked npm packages** imported in `src/renderer/src/styles/fonts.ts`: licenses that allow redistribution, no install scripts, nothing fetched at run time, no font files committed to the repository.
   The font menu (`BUNDLED_FONTS` in `editor/fonts.ts`), those packages and `build/FONT-LICENSES.txt` must agree (`tests/renderer/fonts.test.ts`). Section 6 of `docs/ARCHITECTURE.md` has the rationale.
 - Changing the disk format means updating `docs/FILE_FORMAT.md` and `tools/decrypt.py` together (`tests/unit/interop.test.ts` cross-checks against it); a change that would make older versions lose information when reading a file must bump the version number.

@@ -10,7 +10,7 @@
 import { Editor } from '@tiptap/core';
 import { closeHistory, redoDepth, undoDepth } from '@tiptap/pm/history';
 import type { Node as PMNode, Schema } from '@tiptap/pm/model';
-import { EditorState, NodeSelection, Selection, TextSelection, type Transaction } from '@tiptap/pm/state';
+import { EditorState, NodeSelection, Selection, TextSelection, type SelectionBookmark, type Transaction } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 import { type Mappable, Step, StepMap, StepResult } from '@tiptap/pm/transform';
 import type { ContextMenuSpec } from '../../../shared/api';
@@ -63,6 +63,7 @@ import {
 import { clearFind, getFindState, replaceActive, replaceAll, selectActiveMatch, setFind, stepFind, stripFind } from './find';
 import { relabelImages } from './image';
 import { resetImages } from './images';
+import { linkAround, linksTouched, unlink, wordsIn, writeLink, type LinkRef } from './link';
 import { changeNotes, notesIn, placeNew, placeNotes, writtenNote, writtenNotes, type NoteGroup, type PlacedNote, type WritingNote } from './notes';
 import { paintTransaction, pickFormat, type PaintFormat } from './painter';
 import { locate, passageAt } from './passage';
@@ -342,6 +343,12 @@ export class EditorController {
   private citeLookup: (id: string) => CiteTarget | null = () => null;
   /** 用户点了正文里的一处引用。 */
   private onFollow: (cite: CiteSource, after: number) => void = () => undefined;
+  /** 用户要打开正文里的一处链接。 */
+  private onLink: (href: string) => void = () => undefined;
+  /**
+   * 右键菜单说的是哪处链接，或者对话框里填好了要写在哪儿。它们开着的时候正文也会变（早先放的图片这时才放进来），它跟着挪。
+   */
+  private linkSpot: SelectionBookmark | null = null;
   /** 最近一次“把正文滚到某个地方”是第几次：后来的取代先前的（见 scrollTo）。 */
   private scrollToken = 0;
 
@@ -380,6 +387,7 @@ export class EditorController {
       element: this.host,
       extensions: createExtensions({
         cite: { lookup: (id) => this.citeLookup(id), follow: (cite, after) => this.citeClicked(cite, after) },
+        links: { open: (href) => this.linkClicked(href) },
         painter: { press: () => this.painterPress(), release: () => this.painterRelease() },
         paste: { paste: (tr, rich) => this.paste(tr, rich) },
         images: { insertFiles: (files, at) => this.onFiles(files, at) },
@@ -401,7 +409,8 @@ export class EditorController {
       this.markDocPending();
     });
     this.editor.on('selectionUpdate', () => (this.pasted = null));
-    this.editor.on('transaction', ({ transaction }) => {
+    this.editor.on('transaction', ({ transaction, appendedTransactions }) => {
+      for (const { mapping } of [transaction, ...appendedTransactions]) this.linkSpot = this.linkSpot?.map(mapping) ?? null;
       this.followTitle(transaction);
       this.noticeNotes();
       this.scheduleEmit();
@@ -767,6 +776,7 @@ export class EditorController {
   private swap(state: EditorState, editable: boolean): void {
     this.writing = null;
     this.pasted = null;
+    this.linkSpot = null;
     this.notesSeen = notesIn(state).placed;
     this.notesSynced = JSON.stringify(writtenNotes(state, null));
     this.editor.view.updateState(state);
@@ -1259,6 +1269,80 @@ export class EditorController {
     });
   }
 
+  // ---- 链接（规则见 link.ts） ------------------------------------------------
+
+  /** 由应用层注入：用户要打开一处链接。 */
+  connectLinks(open: (href: string) => void): void {
+    this.onLink = open;
+  }
+
+  /**
+   * 在正文里点了右键：菜单上该有跟链接有关的哪几项。at：点着的那处链接的开头；没有点在链接上是 null。
+   * 说的是点着的那处，不管选中了多少字；没有点着的，是选中的字里唯一的一处。光标只是紧挨着的不算：点在一行末尾的空白处也会那样。
+   */
+  linkMenu(at: number | null): ContextMenuSpec['link'] {
+    const { doc, selection } = this.editor.state;
+    const touched = linksTouched(selection);
+    const one = at !== null ? linkAround(TextSelection.create(doc, at, at + 1)) : touched.length === 1 ? touched[0]! : null;
+    this.linkSpot = one && TextSelection.create(doc, one.from, one.to).getBookmark();
+    return {
+      one: one !== null,
+      remove: this.canEdit && (one !== null || touched.length > 0),
+      insert: this.canEdit && !(selection instanceof NodeSelection) && !(one && one.from <= selection.from && selection.to <= one.to),
+    };
+  }
+
+  /** 右键菜单说的那处链接；已经没有了是 null。 */
+  private get menuLink(): LinkRef | null {
+    const spot = this.linkSpot?.resolve(this.editor.state.doc);
+    return spot ? linkAround(spot) : null;
+  }
+
+  /** 右键菜单说的那处链接的网址。只是看，只读的文章里也可以。 */
+  linkHref(): string | null {
+    return this.menuLink?.href ?? null;
+  }
+
+  /** 去掉选中的字碰到的链接；没有选中字的，去掉右键菜单说的那处。独立成一步撤销。 */
+  removeLink(): void {
+    const { state } = this.editor;
+    const one = this.menuLink;
+    const touched = linksTouched(state.selection);
+    const tr = unlink(state, touched.length || !one ? touched : [one]);
+    if (this.canEdit && tr.docChanged) dispatchStep(this.editor.view, tr);
+  }
+
+  /**
+   * 要写一处链接了：选中的字，或者光标处；它们本来就在一处链接里面的，是改那一处。edit：改右键菜单说的那处。
+   * 返回对话框里先填的：现在的网址（新写一处的是 null），和现在显示的字（见 wordsIn）；这里不能写是 null。
+   */
+  startLink(edit: boolean): { href: string | null; text: string | null } | null {
+    const { doc, selection } = this.editor.state;
+    const link = edit ? this.menuLink : linkAround(selection);
+    if (!this.canEdit || (!link && (edit || selection instanceof NodeSelection))) return null;
+    // 选中了，里面却什么都没有（比如空文章里全选了）：就是在光标处写
+    const nothing = !selection.empty && doc.textBetween(selection.from, selection.to, '', LEAF_PLACEHOLDER) === '';
+    const target = link ? TextSelection.create(doc, link.from, link.to) : nothing ? Selection.near(selection.$from) : selection;
+    this.linkSpot = target.getBookmark();
+    return { href: link?.href ?? null, text: wordsIn(target) };
+  }
+
+  /** 填好了，写进去，独立成一步撤销。text：显示的字；null 是那里的字不变。返回写了没有：屏幕上已经换了一篇文章的，不写。 */
+  finishLink(href: string, text: string | null): boolean {
+    const spot = this.linkSpot;
+    this.linkSpot = null;
+    if (!this.canEdit || !spot) return false;
+    const { view } = this.editor;
+    const tr = writeLink(view.state, spot.resolve(view.state.doc), href, text);
+    if (tr.docChanged) dispatchStep(view, tr);
+    return true;
+  }
+
+  /** 用户按住 ⌘ 点了一处链接（由 link.ts 的插件调用）。拿着格式刷的时候，那一下是在刷格式。 */
+  linkClicked(href: string): void {
+    if (this.brush === null || !this.canEdit) this.onLink(href);
+  }
+
   // ---- 批注（规则见 notes.ts） ----------------------------------------------
   //
   // 批注记在编辑状态里（插件的状态），和正文一起暂存、一起交给主进程；写它、改它都不是修改正文。
@@ -1638,11 +1722,13 @@ export class EditorController {
     }
     event.preventDefault();
     const sel = view.state.selection;
+    const link = (event.target as Element).closest('.jp-link');
     this.onContextMenu({
       cut: this.canEdit && !sel.empty,
       copy: !sel.empty,
       paste: this.canEdit,
       note: this.canEdit ? (this.newNoteHere().range ? 'passage' : 'entry') : null,
+      link: this.linkMenu(link && view.posAtDOM(link, 0)),
       image: this.selectedImage() !== null,
       table: this.canEdit ? tableState(view.state) : null,
       chat: this.canEdit ? chatState(view.state) : null,

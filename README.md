@@ -17,6 +17,7 @@ The Chinese name 日本 is taken from 日记本 (“diary”), the English name 
 - **Fonts that come with the app**: Songti, Heiti, Kaiti and Fangsong (four open-source Chinese fonts) and a monospaced font are built in, so an entry looks the same on every computer. Fonts installed on the computer can be used too.
 - **Organized by entries**: each entry has a title, **exactly one category** and any number of **tags**. You create the categories and tags yourself. It can also have one to three **stars**.
 - **Three kinds of time**: when an entry was created, every time it was modified (recorded automatically), and an **entry date** you can change yourself, meaning “which day this entry is about”. When catching up on a diary for past days, just set the entry date to that day. The list is sorted by entry date by default.
+- **Links**: right-click to insert one, showing its address or words of your own; hold ⌘ and click it to open it in your browser. An address you type or paste stays plain text unless you make it a link.
 - **Citations**: cite another entry, or one passage in it, from the entry you’re writing. A citation shows the cited entry’s date or title, in parentheses or in the running text; click it to jump to the source, and jump back again. It works the other way round too: see which entries cite an entry, how many there are for each year, and which entries are cited most.
 - **Notes**: when you reread an old entry, write down what you think of it now, about a passage, a single word or the whole entry. Every note is dated, the same passage can be annotated again years later, and the original text is never touched.
 - **Search**: exact matching across the titles, text and notes of all entries; find and replace within an entry; filter by category, tag, stars and entry date, with filters that combine.
@@ -143,7 +144,7 @@ Pasting brings in the words only, just as if you had typed them there: font, siz
 
 - **With Formatting** brings back the original look on the spot: fonts, sizes, bold, alignment, lists and tables. **Plain Text** switches back. Each switch is one step of Undo.
 - Keep writing, move the cursor or press Esc, and the buttons go away.
-- Images, tables, chats and citations copied in this app aren’t formatting: they come along either way.
+- Images, tables, chats, citations and links copied in this app aren’t formatting: they come along either way.
 - A table from a web page or a spreadsheet comes in as lines of text with tabs; With Formatting makes it a table. Pasted into a table, it fills the cells one by one.
 - Dragging text to another place keeps its formatting.
 
@@ -176,6 +177,16 @@ An image, a table or a chat always stands on a line of its own, with text above 
 - **Captions.** While an object is selected, or the cursor is in a table or a chat, “Add a caption” appears under it: click it and type. The caption stays with its object and is ordinary text: it can be formatted, searched for and counted. An empty caption isn’t shown at all. Press Return in a caption to continue writing below.
 - **Saving an image out.** Right-click an image and choose **Save Image As…** to get the original back as a file.
 - **Size.** A file can hold as many images as you like; a single one can be at most 50 MB. However many there are, saving takes no longer, because only what changed is written. The exception is a disk that isn’t in Apple’s APFS format, such as most USB sticks: there every save has to copy the whole file, which takes a while once it holds several gigabytes of photos.
+
+### Links
+
+Right-click in the text and choose **Insert Link…** (it is in the Insert menu too), type or paste the address, and press Return. The link goes in at the cursor, as part of the sentence, and you just write on.
+
+- **What it shows.** Fill in “Text to display” to give the link a name, like `[name](address)` in Markdown. Leave it empty, and the link shows the address itself. Select some words before you right-click, and they become the link.
+- **Opening it.** Hold ⌘ (Ctrl on Windows and Linux) and click: the page opens in your browser, an email address in your mail app. A plain click only puts the cursor there, as anywhere else in the text. Rest the pointer on a link to see where it leads.
+- **Changing it.** Right-click a link to open it, copy its address, edit it, or remove the link and keep the words. With several links selected, Remove Link removes them all.
+- **Nothing turns into a link by itself.** An address you type or paste is plain text, and a link on a web page comes in as its words only. A link copied in this app stays a link.
+- **It is text like any other**: make it bold, change its font, copy it, undo it. What you type right before or after it isn’t part of it. Clearing the formatting and the format painter leave links alone.
 
 ### Citations
 
@@ -253,6 +264,7 @@ Word counts appear in other places as well:
 | Indent / Outdent in a list | Tab / ⇧Tab | Same |
 | Copy / Paste formatting | ⌥⌘C / ⌥⌘V | Ctrl+Alt+C / Ctrl+Alt+V |
 | Copy as citation / Paste citation / Back to citation | ⇧⌘K / ⌘K / ⌘[ | Ctrl+Shift+K / Ctrl+K / Ctrl+[ |
+| Open a link | ⌘-click | Ctrl+click |
 | Note on the selected passage, or on the whole entry | ⌥⌘M | Ctrl+Alt+M |
 | Next / previous table cell | Tab / ⇧Tab | Same |
 | In a chat: next message / switch speaker / new line | Return / Tab / ⇧Return | Enter / Tab / Shift+Enter |
@@ -303,7 +315,7 @@ Recovery data and automatic backups belong to “**a particular file at a partic
 - To use a backup, first **copy it to another folder**, then open the copy with the password from that time. The app won’t open files directly inside the backups folder, because they’re cleaned up regularly.
 - Deleting a `.jp` file doesn’t delete its automatic backups. To remove them completely, delete them by hand in the backups folder.
 
-**Offline.** The app never makes a network connection: all of Chromium’s background networking is turned off, host name resolution is blocked entirely, and the page’s Content Security Policy forbids any connection. The tests actually verify this.
+**Offline.** The app never makes a network connection: all of Chromium’s background networking is turned off, host name resolution is blocked entirely, and the page’s Content Security Policy forbids any connection. The tests actually verify this. When you open a link, its address is handed to your browser: it is the browser that goes online, not this app.
 
 One thing to be aware of: macOS automatically adds a few of **its own** features to every app’s Edit menu (Writing Tools, AutoFill, Dictation, Emoji & Symbols). They aren’t part of this app, and the app itself still never goes online; but if Apple Intelligence is turned on, using Writing Tools on selected text hands that text to the system (according to Apple, some requests go through its servers). If you don’t want diary content to leave this computer, don’t use that item, or turn it off in System Settings › Apple Intelligence & Siri. These items aren’t in the right-click menu.
 

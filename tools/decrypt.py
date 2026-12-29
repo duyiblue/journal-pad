@@ -207,8 +207,19 @@ def doc_to_text(node: dict, articles: dict = None, images: dict = None) -> str:
             return cite_text(c.get("attrs") or {}, known)
         return "\n"
 
+    def link_of(c):
+        return next((m["attrs"]["href"] for m in c.get("marks") or [] if m["type"] == "link"), None)
+
     def line(n):
-        return "".join(inline(c) for c in n.get("content") or [])
+        """一行字。一处链接显示的不是网址的，后面写上它的网址；里面有几个字加粗的，在文档里分成好几截，还是一处。"""
+        out, href, start = "", None, 0
+        for c in (n.get("content") or []) + [{"type": "text"}]:
+            if link_of(c) != href:
+                if href and out[start:] != href:
+                    out += f"〔{href}〕"
+                href, start = link_of(c), len(out)
+            out += inline(c)
+        return out
 
     def figure(n):
         """

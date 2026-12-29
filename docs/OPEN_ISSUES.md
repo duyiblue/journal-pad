@@ -1,6 +1,6 @@
 # Known limitations and things not yet verified
 
-Updated 2026-12-28.
+Updated 2026-12-29.
 
 The 16 issues recorded here from the 2026-12-08 code review (“editor ↔ main-process syncing, switching entries, the close flow”) **have all been fixed**.
 Two more independent reviews followed (2026-12-09, archived locally in `.review-repros/round3` and `round4`, not in the repository), and the issues they found were fixed as well; each one is guarded by automated tests.
@@ -170,6 +170,12 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
     Versions older than 30 days are thinned to one per day by the days of the current time zone, so the first save after moving may drop a few more of them for good.
 29. **“Cited by” goes by the texts as they are now.** It counts entries, not citations, and leaves out entries in the Trash, an entry’s citations of itself, and citations that are only in earlier versions.
     When a citation was put in isn’t recorded anywhere, so it counts for the year of the citing entry’s date: adding a citation today to an entry of 2023 raises the bar of 2023.
+30. **Links are only made by hand.** An address that is typed or pasted stays plain text (select it and choose Insert Link… to make it a link), and so do the links on a web page, even with With Formatting: the user decided against recognizing them.
+    There is no shortcut for inserting one, since ⌘K already pastes a citation. Only web pages and email addresses can be linked to.
+    Search finds the words a link shows, not an address behind them. Copied into an application that takes plain text only, a link is just its words.
+    Replacing the last few characters of a link’s words puts the new ones outside it, like typing after it: use Edit Link…, or type in the middle.
+31. **⌘↑ or ⌘← pressed right after typing can get lost.** Within about 0.16 s of the last character, the cursor jumps and is put back where it was. The browser carries out these keys itself; the arrow keys alone aren’t affected.
+    Found with automated typing on 2026-12-29 and not looked into yet. It has nothing to do with what is typed.
 
 ## 3. Not yet verified
 
@@ -183,6 +189,9 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
 - **Chats** were typed with keystrokes and input-method composition sent through the debugging interface, not with a real Chinese input method,
   and pasted into with plain text and the app’s own copies, not with what a chat application actually puts on the clipboard.
 
+- **Links** were typed around with input-method composition sent through the debugging interface, not with a real Chinese input method. In tests an address is recorded instead of handed to the browser.
+  In the packaged app a ⌘-click was checked on 2026-12-29 with a page served on the same computer: Chrome opened exactly the link’s address, Chinese characters and spaces included.
+  Other browsers and `mailto:` links haven’t been tried, nor what Word or Mail make of a copied link.
 - **Notes** were typed with keystrokes and input-method composition sent through the debugging interface, not with a real Chinese input method.
   Their shortcut (⌥⌘M) exists only as a menu accelerator, like the two of the format painter below: that the menu item carries it and that the command works is tested, pressing it on a real keyboard isn’t.
 
@@ -202,7 +211,7 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
   The built-in fonts have likewise been looked at only on a Mac with a high-resolution display: how they render on a low-resolution Windows screen,
   and Tinos / Arimo taking the place of Times New Roman / Arial on a computer without those two, haven’t been seen
   (the tests accept either the computer’s copy or the stand-in, and this Mac has the computer’s copy).
-- The project’s own randomized interleaving test (`tests/renderer/fuzz.test.ts`) covers: typing, changing formatting, the format painter, citations (copy, paste, restyle, follow, go to one from the list of what cites an entry, back), notes, objects (images, tables, chats), title changes, switching, creating, deleting, restoring, changing the entry date and the stars,
+- The project’s own randomized interleaving test (`tests/renderer/fuzz.test.ts`) covers: typing, changing formatting, the format painter, links, citations (copy, paste, restyle, follow, go to one from the list of what cites an entry, back), notes, objects (images, tables, chats), title changes, switching, creating, deleting, restoring, changing the entry date and the stars,
   undo / redo, saving (with fast and slow writes), and, in the chaos rhythm, rejected syncs, failed saves, discards, permanent deletion, emptying the Trash, restoring versions, and find and replace.
   Adding / deleting / renaming categories and tags, Save As, changing the password and closing the file aren’t included (each has dedicated tests).
   The extended versions written during the reviews add those too, plus reloading the interface, recovering from the journal after a crash, doing other things while a native confirmation is open, and failed writes;

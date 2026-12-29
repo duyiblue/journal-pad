@@ -31,6 +31,8 @@ export interface TestHooks {
   imageSavePaths: (string | null)[];
   /** 弹出过的右键菜单（测试模式下并不真的弹出）：每一项的名字、能不能点、点了发给界面的命令。 */
   menus: { label: string; enabled: boolean; checked?: boolean; command?: string }[][];
+  /** 要系统打开过的网址（测试模式下并不真的打开）。 */
+  opened: string[];
   /** 弹出过的所有消息框，供断言。 */
   shown: { message: string; detail?: string; buttons: string[] }[];
   /**
@@ -53,6 +55,7 @@ export function enableTestHooks(): void {
     imagePaths: [],
     imageSavePaths: [],
     menus: [],
+    opened: [],
     shown: [],
     holdWhenEmpty: false,
   };

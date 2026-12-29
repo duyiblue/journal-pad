@@ -4,7 +4,7 @@
  * 纯文本（默认）：
  *   - 字体、字号、加粗这些，接着打字会是什么样，粘贴的字就是什么样；选中了文字再粘贴，跟被换掉的那些字一样。
  *   - 一行是一段，对齐跟着粘贴处那一段；在列表里，一行是一项，空行不算；在题注、一条消息里，一行就是一行。
- *   - 图片、表格、聊天记录、引用不是格式，是内容：在这个软件里复制的，照样带过来，物体里面的字也不动。
+ *   - 图片、表格、聊天记录、引用、链接不是格式，是内容：在这个软件里复制的，照样带过来，物体里面的字也不动。
  *   - “1. ……”“2. ……”这样的几行还是文字，不会变成编号列表。
  * 带格式：字体、加粗、对齐、列表、表格都照原来的（见 extensions.ts 的 alignPlugin、figure.ts 的 fitPasted）。
  *
@@ -24,6 +24,7 @@ import { DEFAULT_ALIGN, docToLines, isAlign, type Align } from '../../../shared/
 import type { DocJson } from '../../../shared/types';
 import { fitPasted, reopen } from './figure';
 import { onlyFiles } from './image';
+import { linkOf } from './link';
 
 /** 粘贴成哪一种：纯文本，或者带着原来的格式。 */
 export type PasteStyle = 'plain' | 'rich';
@@ -100,7 +101,7 @@ function asTyped(state: EditorState, slice: Slice): Slice {
   const marks = typingMarks(state);
   const textAlign = alignAt(state.doc, $from.pos);
   const plain = (node: PMNode): PMNode | PMNode[] => {
-    if (node.isInline) return node.mark(marks);
+    if (node.isInline) return node.mark(linkOf(node.marks)?.addToSet(marks) ?? marks);
     if (node.type === figure || (node.type === table && !isInTable(state))) return node;
     const inside = node.children.flatMap(plain);
     if (node.type === paragraph) return paragraph.create({ textAlign }, inside);

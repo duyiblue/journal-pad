@@ -153,6 +153,19 @@ test('完全离线：页面发不出网络请求，进程没有对外连接', as
   expect(external).toEqual([]);
 });
 
+test('链接：只有网页和邮件地址才交给系统打开，绕过界面直接问主进程要也一样', async () => {
+  r = await launch();
+  const ask = (href: unknown) =>
+    r.page.evaluate(async (arg) => {
+      const bridge = (window as unknown as { journalPad: { invoke: (method: string, args: unknown[]) => Promise<{ ok: boolean }> } }).journalPad;
+      return (await bridge.invoke('openLink', [arg])).ok;
+    }, href);
+  for (const href of ['file:///etc/passwd', 'javascript:alert(1)', 'smb://nas/share', 'x-apple.systempreferences:', '日记', '', 42, null]) expect(await ask(href), String(href)).toBe(false);
+  expect(await r.opened()).toEqual([]);
+  for (const href of ['https://example.com/日记', 'mailto:me@example.com']) expect(await ask(href), href).toBe(true);
+  expect(await r.opened()).toEqual(['https://example.com/%E6%97%A5%E8%AE%B0', 'mailto:me@example.com']);
+});
+
 test('同一个文件不会被两个窗口同时打开', async () => {
   r = await launch();
   await createFile(r);

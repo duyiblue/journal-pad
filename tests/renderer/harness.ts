@@ -72,6 +72,9 @@ export class FakeMain {
   savedImages: string[] = [];
   /** 界面要求弹出的右键菜单。 */
   menus: ContextMenuSpec[] = [];
+  /** 要系统打开的网址、放进剪贴板的网址。 */
+  opened: string[] = [];
+  copied: string[] = [];
 
   private readonly listeners = new Map<string, Set<(payload: unknown) => void>>();
   private inTail: Promise<void> = Promise.resolve();
@@ -331,6 +334,12 @@ export class FakeMain {
     },
     contextMenu: (spec: ContextMenuSpec) => {
       this.menus.push(spec);
+    },
+    openLink: (href: string) => {
+      this.opened.push(href);
+    },
+    copyLink: (href: string) => {
+      this.copied.push(href);
     },
 
     addCategory: (name: string) => {

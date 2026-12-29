@@ -222,7 +222,7 @@ These were all learned the hard way; please keep them when changing the interfac
   After restoring, the cursor goes into the body: that step lives in the body’s undo history, so the next undo undoes it
   (if focus went back to the title field, undo would only undo the title field’s own typing, which looks like “undo doesn’t work”).
 - **When what a dialog points at is gone, the dialog closes too.** A version-history or “cited by” dialog for an entry, or a delete-category dialog for a category, can’t draw anything
-  once that entry / category no longer exists, yet would still block the whole page (`pruneDialog` in `store.ts`).
+  once that entry / category no longer exists, yet would still block the whole page (`pruneDialog` in `store.ts`). The dialog for a link has nowhere to write then, and closes too, as it does when another entry comes on screen.
 - **The three columns always fit in the window, and the two splitters never cross.** The sidebar and the entry list each have a *wanted* width
   (a preference: set by dragging the splitter on the column’s right edge; double-clicking the splitter restores the default), and the editor takes what is left.
   What is shown is the wanted widths passed through “it has to fit”: no column goes below its minimum width, and when space runs out the editor gives way first,
@@ -358,7 +358,7 @@ These were all learned the hard way; please keep them when changing the interfac
   there the pointer isn’t a brush and a press isn’t a stroke, so a one-shot brush isn’t used up on text it can’t paint.
 - **Pasting puts in the words, as if they had been typed there; the original formatting is one click away.** The rules are at the top of `editor/paste.ts`.
   Font, size, bold and so on are what typing at the cursor would use (including a format that was just switched on and hasn’t been typed with yet), and every line becomes a paragraph aligned like the one it lands in, or an item when it lands in a list.
-  Images, tables, chats and citations copied in the app are content, not formatting: they come along, and an object keeps what is inside it.
+  Images, tables, chats, citations and links copied in the app are content, not formatting: they come along, and an object keeps what is inside it.
   *Which text.* From another application it is the clipboard’s own plain text, not the HTML with its formatting stripped. The two can differ (a copied link may be a title in one and the address in the other), and this way both can be had.
   Only the empty lines are taken from the HTML (`linesOf`): browsers write an empty line between any two paragraphs of the plain text, and three where the page really has one.
   What was copied in this app is recognized (`isOurs`) and just loses its formatting, since its plain text has neither the objects nor the citations.
@@ -370,6 +370,22 @@ These were all learned the hard way; please keep them when changing the interfac
   *The buttons float over the page* instead of being part of the text: an extra element next to the cursor gets in the way of input methods. They are placed by the cursor’s position on screen, and again whenever the text or the editor changes size.
   *While an input method is composing*, the editor must not touch the text, or the composition breaks; ProseMirror therefore leaves such a paste to the browser. The browser still does it, but it is handed the plain text only, and there are no buttons.
   Dropping isn’t pasting: dragging moves something to another place, so it keeps its formatting.
+- **A link is a mark that holds an address, and only the user makes one.** Its rules are at the top of `editor/link.ts`. The words it shows are ordinary text of the entry, so writing, formatting, search, the word count
+  and notes work in them without special cases. They may be the address itself, or whatever the user calls it.
+  *Nothing is recognized.* An address that is typed or pasted stays text, and a link on a web page comes in as its words, even with the original formatting: that was the user’s decision.
+  So the parse rule accepts only what the app wrote itself (`data-jp-link`).
+  *Content, not formatting.* For TipTap every mark is formatting. Clearing (`clearable: false`), the painter and pasting as plain text are therefore each told to leave a link where it is (`reformat`), and words replaced inside one stay in it (`replaceText`).
+  Many commands take the format of what is typed next from the text beside the cursor: splitting a paragraph, going to the next message of a chat, painting an empty spot. Whether that will be in a link is decided in one place instead,
+  by where the cursor is (`appendTransaction` in `linkPlugin`).
+  *Typing next to one.* What is typed right before or after a link isn’t in it (the mark isn’t `inclusive`). Neither is what replaces its last few characters: keeping that in would take a hidden “still inside” state, without which the first character would be in the link and the second one not.
+  Two things here matter only with an input method. During a composition ProseMirror reads the paragraph back from the page, so the element on the page must be one the parse rule knows; otherwise typing in front of a link that begins a paragraph made the link disappear.
+  And when a selection that begins before a link and ends inside it is replaced, the browser puts the composition inside the link, dressed in the color of the text before it. Taking it out again breaks the composition and leaves its first letter behind,
+  so the plugin deletes such a selection itself before the composition starts, as `ComposeOverAll` does.
+  *On the page* a link is a `<span>`: around a real `<a>` the browser has editing and dragging rules of its own. The clipboard gets an `<a>`, which other applications understand.
+  *Opening one* takes ⌘ and a click, as in Word, because a plain click puts the cursor there. It works in read-only entries and in the version history as well. The interface only passes the address on; the main process checks it and hands it to the system (section 8).
+  *Writing one* (`LinkDialog`). Where it goes is kept as a bookmark that moves with the text while the dialog is open, since an image inserted earlier may arrive just then. Selected words become the link and keep their formatting.
+  Afterwards the cursor is behind the link, and the focus goes back into the text at once (`submitLink`): one frame later, the first thing typed with an input method would already have gone to the wrong place.
+  *The right-click menu* means the link under the pointer, however much is selected (`linkMenu`). Remove Link applies to every link in the selection.
 - **A citation is a character that knows who it points at, and citing never touches the cited entry.** A citation (`editor/citation.ts`) is an inline atom node
   in the citing entry’s text: it travels with the text, takes its font and size, and is copied, deleted and undone like a character. It stores who is cited
   (the entry’s id and, for a passage, the passage’s text plus a few characters of context) and how to display it (date, title or both; in parentheses or not),
@@ -578,7 +594,7 @@ These were all learned the hard way; please keep them when changing the interfac
   *It is in the browser’s top layer* (the `popover` attribute), so neither the editor nor a dialog clips it, and the style sheet places it with anchor positioning: below the field, else above it, else beside it. It stays at interface size when the page is zoomed.
 - **The right-click menu in the text is chosen by the interface.** Only the interface knows whether the click was on an image, in a table or in a chat, so the editor handles `contextmenu` itself:
   a right-click on an image selects it, one outside the selection moves the cursor there, and then `contextMenu` asks the main process to pop up a native menu with exactly those items
-  (cut, copy, paste and Select All always; a note, saying whether it will be on the selected passage or on the whole entry; “Save Image As…”; the operations of the table or chat, greyed where they can’t apply, none of them in a read-only entry). Its items come back as ordinary commands.
+  (cut, copy, paste and Select All always; on a link, opening it, copying its address, editing and removing it; a note, saying whether it will be on the selected passage or on the whole entry; inserting a link; “Save Image As…”; the operations of the table or chat, greyed where they can’t apply. In a read-only entry nothing that would change it). Its items come back as ordinary commands.
   In test mode the main process records the menu instead of showing it (`hooks.menus`), and tests send the commands.
 
 ## 7. Interface language
@@ -624,6 +640,8 @@ The interface has Chinese and English text, both compiled into the program (the 
 - Images that the user saves out (“Save Image As…”) are the only content the app writes unencrypted, and only where the user chose. HEIC photos are converted in memory, never through a temporary file.
 - The interface can’t choose paths to read or write on its own: it can only open / create the path the main process hands it (chosen by the user in a system dialog, double-clicked, or passed on the command line), or name a file from the recent-files list.
 - Network: startup switches turn off Chromium’s various kinds of background networking, all host name resolution fails immediately (`--host-resolver-rules`), and every non-local request is blocked at the session level. No auto-update, crash reporting or analytics.
+- Opening a link is the only thing that reaches outside, and it is the browser that goes online, not the app: the address is handed to the system (`openLink` in `ipc.ts`). Only `http:`, `https:` and `mailto:` are accepted there, whatever the interface asks for,
+  because a file, and with it a link, may come from someone else. Nothing is opened without the user’s ⌘-click or menu command, and no address goes into the logs.
 - Keys exist only in the main process’s memory and are zeroed when the file is closed. Changing the password changes the salt and the key, re-encrypts everything but the images (their keys are inside what is re-encrypted), and removes backups encrypted with the old password.
 
 Not protected against: malware that already controls your computer (key loggers, memory readers); the operating system’s swap file / hibernation image; passwords that are too weak.
@@ -633,6 +651,7 @@ Not protected against: malware that already controls your computer (key loggers,
 ```
 src/shared/      shared by the main process and the interface: types, text statistics, search matching,
                  entry dates, what a citation shows and where a text cites what (cite.ts),
+                 which addresses a link can have (link.ts),
                  IPC interface definitions, the app’s names (brand.ts),
                  the sizing rules of the three columns (layout.ts), image formats and limits (assets.ts)
   i18n/          the two sets of interface strings: zh.ts (master), en.ts; current language t() / setLang()
@@ -653,7 +672,7 @@ src/main/
 src/preload/     the narrow bridge to the interface
 src/renderer/    the interface, with the calendar of the date and time fields (datePicker.ts);
                  src/editor/ holds the editor: the document model (extensions.ts),
-                 objects (figure.ts, image.ts, table.ts, chat.ts, images.ts), citations, notes, describing
+                 objects (figure.ts, image.ts, table.ts, chat.ts, images.ts), citations, links, notes, describing
                  a passage and finding it again (passage.ts), find, the format painter, pasting (paste.ts)
 tests/unit/      storage, model, search and more (vitest; includes interoperability tests with the
                  Python decryption tool)
@@ -674,6 +693,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   `images-model.test.ts` does all of that at random against a real file (including failed writes, a file deleted or replaced behind the app’s back, a disk that can’t clone, and days going by)
   and checks after every step that every image is still there byte for byte, and at the end that nothing was left behind: temporary files, recovery files, open files.
   Run more with `IMAGES_SEEDS=200 npx vitest run tests/unit/images-model.test.ts`, and replay one with `IMAGES_ONLY=<seed>`.
+  `link.test.ts` covers what counts as an address, how it is completed, and which ones can be opened.
   `cite.test.ts` covers citations read backwards: which entries a text cites and where (in every kind of block), the metadata through edits, saving, a crash and a discard, and an entry whose text can’t be read.
   `notes.test.ts` covers notes in the main process: they change neither the modification time nor the versions nor the word count, but are unsaved until saved and come back after a crash; blank drafts, the Trash, invalid input, files of the earlier payload versions, search, and the words written each day.
   `stars.test.ts` covers stars there: what counts as a change and what doesn’t, invalid numbers, crashes, and the file.
@@ -691,6 +711,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   which can hold back a particular reply (`gateReply`) and release it later. Race conditions can only be reproduced reliably at this level: typing while switching, A → B → A round trips,
   editing during a save, sync failures, read-only protection, find and replace, and so on. `painter.test.ts` covers the format painter’s rules
   (what is picked up, where it is painted, when the alignment comes along) and its state (one-shot and kept in hand, across entries, read-only entries, undo).
+  `link.test.ts` covers links: inserting at the cursor, on selected words and on several paragraphs, editing and removing, what the right-click menu offers, typing around one, formatting commands, copying, replacing, an image arriving or the entry changing while the dialog is open, and read-only entries.
   `paste.test.ts` covers pasting: what counts as formatting and what comes along, empty lines, lists, table cells, switching to the original formatting and back, until when that is possible, notes, undo, and switching entries meanwhile.
   For many places and kinds of content it also checks that no character is lost, and that switching to the original formatting gives exactly what pasting with formatting would have given.
   `citation.test.ts` covers citations: what is copied and pasted, every display style in both languages, undo, read-only entries, a citation as the only content of a new entry,
@@ -702,12 +723,12 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   (and, for every cursor position, with and without formatting, that no paste splits an object, makes up an empty image or loses a character), inserting while the image is still on its way (typing meanwhile, switching entries or going away and back, the image arriving while a switch waits for its content, discarding all changes, the entry becoming read-only, the main process refusing it),
   the dialog with a file that isn’t an image, alignment, the table operations with their widths and the alignment of new cells, plain text and word counts, blank drafts and read-only entries.
   `chat.test.ts` covers chats: Enter, Tab, Backspace and Delete at every kind of place, the menu operations, the date and time of a message (one undo step, where it goes when messages are split, joined and copied, edits elsewhere while it is being filled in), what each kind of paste turns into, plain text and word counts, blank drafts and read-only entries.
-  `undo.test.ts` is a random test of undo: typing, keys, formatting, lists, objects, copying and pasting (as plain text and with formatting) in random order, checking after every step that the document is valid and that undo and redo lead back to exactly what was there.
+  `undo.test.ts` is a random test of undo: typing, keys, formatting, links, lists, objects, copying and pasting (as plain text and with formatting) in random order, checking after every step that the document is valid and that undo and redo lead back to exactly what was there.
   100 seeds by default; run more with `UNDO_SEEDS=3000 npm run test:renderer -- undo`, and replay one with `UNDO_ONLY=<seed>`.
   `stats.test.ts` covers the word count: the details, the status bar and the main process agree for any selection, looking at statistics syncs nothing and changes nothing, and the sums behind the charts are right.
   `stars.test.ts` covers filtering by stars: together with other conditions, how each filter is cleared, and creating an entry or going to one that the filter hides.
   `save-race.test.ts` holds back (or fails) the “write the .jp file” step
-  to test what happens when other operations arrive while a save is still being written (there’s also a unit test of the same name that tests the session layer). `fuzz.test.ts` is a randomized interleaving test: it mixes typing, pasting (and switching to the original formatting a moment later), formatting, the format painter, citations (copy, paste, restyle, follow, go to one from the list of what cites an entry, back), notes (on passages and entries, more on the same passage, editing, deleting, hiding), objects (images that arrive asynchronously, tables and chats and their operations, alignment, captions), title, date and star changes, switching, creating, deleting,
+  to test what happens when other operations arrive while a save is still being written (there’s also a unit test of the same name that tests the session layer). `fuzz.test.ts` is a randomized interleaving test: it mixes typing, pasting (and switching to the original formatting a moment later), formatting, the format painter, links (other things may happen while the address is typed), citations (copy, paste, restyle, follow, go to one from the list of what cites an entry, back), notes (on passages and entries, more on the same passage, editing, deleting, hiding), objects (images that arrive asynchronously, tables and chats and their operations, alignment, captions), title, date and star changes, switching, creating, deleting,
   undo and saving in random order and at random intervals (with varying wire latency and write times), checks invariants that should always hold, such as “the content of each entry in the main process is exactly how it last looked on screen”,
   and finally saves and reads everything back from disk to compare (including that every image the texts use is in the file). Three rhythms: `any` (typing may happen at any moment), `human` (at the pace of human hands),
   and `chaos` (adding rejected syncs, failed saves, discards, permanent deletion, emptying the Trash, restoring versions, and find and replace).
@@ -720,6 +741,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   `painter.e2e.ts` uses the format painter with the real mouse: click the brush and drag over text, click a word, double-click to keep it in hand, Esc,
   the menu’s Copy / Paste Formatting, painting from one entry into another, and a read-only entry that can’t be painted.
   `paste.e2e.ts` pastes with ⌘V from the real clipboard: the two buttons, where they stand (a long paste, scrolling, the narrowest window at 300 %) and when they go away, lists, a paste in the middle of an input method’s composition, and the English interface.
+  `link.e2e.ts` covers links in the real app: inserting one with the keyboard, a plain click and a ⌘-click, an input method right behind, before and inside one and over selections that touch one, the right-click menu, the clipboard, the Trash, the history preview, and the English interface. In test mode the address is recorded instead of opened (`hooks.opened`).
   `citation.e2e.ts` does the same for citations: citing a passage through the toolbar menu, the display styles, a real click that jumps to the passage far down a long entry
   (marked, scrolled into view, with nothing but the text column scrolling), the way back by button, shortcut and menu, labels that follow a renamed or re-dated entry on the spot,
   typing next to a citation with an input method, saving and reopening, the Trash and permanent deletion, the clipboard (the cited passage stays out of it),
@@ -757,8 +779,8 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
 - **New formats or nodes (color, headings)**: add the extension in `src/renderer/src/editor/extensions.ts`; the plain-text extraction in `src/shared/text.ts` must recognize the new node
   (an inline one must be listed in `INLINE_TYPES`, or the paragraph around it falls apart into several lines), and so must `doc_to_text` in `tools/decrypt.py`; update `docs/FILE_FORMAT.md`.
   The citation node (`editor/citation.ts`) is a worked example of an inline node with attributes.
-  The format painter carries every mark automatically; a new paragraph attribute (indentation, spacing) has to be added to it by hand (`PaintFormat` in `editor/painter.ts`). If older versions of the app would lose information when opening such a file, bump `PAYLOAD_VERSION`:
-  a node they don’t know makes them open the entry read-only, but a new attribute on a node they do know is dropped without a word (the `time` of a chat message is the example).
+  The format painter carries every mark automatically, unless it is content like a link (`formatOf` in `editor/link.ts`); a new paragraph attribute (indentation, spacing) has to be added to it by hand (`PaintFormat` in `editor/painter.ts`). If older versions of the app would lose information when opening such a file, bump `PAYLOAD_VERSION`:
+  a node or mark they don’t know makes them open the entry read-only, but a new attribute on a node they do know is dropped without a word (the `time` of a chat message is the example).
 - **Another built-in font**: add its npm package as a devDependency at an exact version (a license that allows redistribution with software; no install scripts, no dependencies; if it isn’t published by the font’s own project,
   compare its glyphs with the upstream release first), import its style sheets in `src/renderer/src/styles/fonts.ts`, add it to `BUNDLED_FONTS`, and add its copyright notice to `build/FONT-LICENSES.txt`.
   `tests/renderer/fonts.test.ts` fails until the three agree. The family name written into documents can’t be changed later without changing how existing entries look.

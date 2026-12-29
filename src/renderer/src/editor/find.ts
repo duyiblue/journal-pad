@@ -13,6 +13,7 @@ import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } 
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
 import { compileQuery, findAll, type Range, type SearchOptions } from '../../../shared/search';
 import { LEAF_PLACEHOLDER } from '../../../shared/text';
+import { replaceText } from './link';
 import { notesIn, type SearchableNote } from './notes';
 
 export interface FindMatch {
@@ -221,7 +222,7 @@ export function replaceActive(view: EditorView, replacement: string): boolean {
     return false;
   }
   const tr = view.state.tr;
-  if (replacement) tr.insertText(replacement, m.from, m.to);
+  if (replacement) replaceText(tr, m.from, m.to, replacement);
   else tr.delete(m.from, m.to);
   const meta: FindMeta = { type: 'replaced', resumeAt: m.from + replacement.length };
   view.dispatch(closeHistory(tr.setMeta(findKey, meta))); // 每次替换都是独立的一步撤销
@@ -237,7 +238,7 @@ export function replaceAll(view: EditorView, replacement: string): number {
   const tr = view.state.tr;
   for (let i = matches.length - 1; i >= 0; i--) {
     const m = matches[i]!;
-    if (replacement) tr.insertText(replacement, m.from, m.to);
+    if (replacement) replaceText(tr, m.from, m.to, replacement);
     else tr.delete(m.from, m.to);
   }
   view.dispatch(closeHistory(tr));

@@ -1,5 +1,5 @@
 /**
- * 随机交错测试：把打字、粘贴（有时过一会儿改成带格式）、改格式、用格式刷、引用（复制、粘贴、点过去、从被引列表跳过去、返回）、图片、表格和聊天记录（放图片要等主进程存好，期间别的操作照常）、
+ * 随机交错测试：把打字、粘贴（有时过一会儿改成带格式）、改格式、用格式刷、链接、引用（复制、粘贴、点过去、从被引列表跳过去、返回）、图片、表格和聊天记录（放图片要等主进程存好，期间别的操作照常）、
  * 批注（写、再批一条、改、删、收起）、改标题、改日期、标星、切换、新建、删除、还原、撤销、保存……按随机的顺序和间隔混在一起，
  * 线路延迟和写盘耗时（保存要多久才写完）也各不相同，然后检查“无论怎么交错都必须成立”的几条：
  *
@@ -236,7 +236,7 @@ async function run(seed: number, mode: Mode, steps: number): Promise<{ problems:
       if (mode === 'human' && !focusInEditor && Date.now() >= focusBackAt) focusInEditor = true;
       const mayType = mode === 'any' || focusInEditor;
 
-      if (r < 0.3) {
+      if (r < 0.28) {
         if (cur && controller.editor.isEditable && mayType) {
           const tok = `〈${n++}〉`;
           if (rnd() < 0.85) {
@@ -253,6 +253,28 @@ async function run(seed: number, mode: Mode, steps: number): Promise<{ problems:
             if (wait >= 0) await sleep(wait);
             if (rnd() < 0.7) controller.setPasteStyle('rich');
             if (rnd() < 0.3) controller.setPasteStyle('plain');
+          }
+        }
+      } else if (r < 0.3) {
+        // 链接：给随便选中的字加上（没有选中就写进去一处），或者把选中的都去掉
+        if (cur && controller.editor.isEditable && mayType) {
+          const { view } = controller.editor;
+          const { doc, tr } = view.state;
+          const a = Math.floor(rnd() * (doc.content.size + 1));
+          const b = rnd() < 0.5 ? a : Math.floor(rnd() * (doc.content.size + 1));
+          view.dispatch(tr.setSelection(TextSelection.between(doc.resolve(Math.min(a, b)), doc.resolve(Math.max(a, b)))));
+          if (rnd() < 0.2) {
+            trace.push(`unlink -> ${cur}`);
+            controller.linkMenu(null);
+            await actions.runCommand('removeLink');
+          } else {
+            trace.push(`link -> ${cur}`);
+            await actions.runCommand('insertLink');
+            // 填网址的这一会儿里，别的事（切换文章的内容、图片到了）可能正好发生
+            const wait = pick([-1, -1, 0, 2, 5]);
+            if (wait >= 0) await sleep(wait);
+            const { dialog } = getState();
+            if (dialog?.kind === 'link') actions.submitLink('a.example', dialog.name && pick([dialog.name, `〈${n++}〉`, '']));
           }
         }
       } else if (r < 0.38) {

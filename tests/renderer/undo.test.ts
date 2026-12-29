@@ -1,7 +1,7 @@
 /**
  * 撤销、重做的随机测试：不管怎么改，撤销一步就和改之前一模一样，重做一步就和撤销之前一模一样。
  *
- * 打字（有时是全选了用输入法打）、按键、改格式、开关列表、放物体、剪贴（有时再改成带格式、改回来）、撤销、重做按随机的顺序来，每一步都核对；
+ * 打字（有时是全选了用输入法打）、按键、改格式、链接、开关列表、放物体、剪贴（有时再改成带格式、改回来）、撤销、重做按随机的顺序来，每一步都核对；
  * 最后一路撤销到底，再一路重做回来。
  * 四次里有一次先选中全部文字：TipTap 对这样的选区另有一套处理（见 extensions.ts 的 ClearOnDelete）。
  *
@@ -67,6 +67,11 @@ it('随便怎么改：每一步都能撤销、重做，回到的和当时一模�
       加粗: () => controller.toggle('bold'),
       对齐: () => controller.setAlign(pick(['left', 'center'])),
       清除格式: () => controller.clearFormat(),
+      写链接: () => controller.startLink(false) && controller.finishLink(pick(['https://a.example', 'https://b.example']), pick([null, '海边', '链接'])),
+      去掉链接: () => {
+        controller.linkMenu(null);
+        controller.removeLink();
+      },
       表格: () => controller.insertTable(1 + int(2), 1 + int(2)),
       聊天记录: () => controller.insertChat(['them', 'me']),
       图片: () => controller.finishInsert(controller.beginInsert()!, [{ id: image, width: 1, height: 1 }]),

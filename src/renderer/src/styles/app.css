@@ -2878,6 +2878,17 @@ body.resizing * {
 .jp-cite.missing {
   color: var(--text-3);
 }
+/*
+ * 链接：和 Word 里的一样，有颜色，带下划线（见 editor/link.ts）。引用也是这个颜色，但没有下划线，点一下就跳走；
+ * 链接要按住 ⌘ 点才打开，这时指针才是一只手（data-opening）。
+ */
+.jp-link {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.jp-doc[data-opening] .jp-link {
+  cursor: pointer;
+}
 /* 历史版本的预览里，引用只是显示，点了没有反应。 */
 .history-doc .jp-cite {
   cursor: inherit;

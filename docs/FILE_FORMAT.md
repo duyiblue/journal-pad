@@ -279,6 +279,7 @@ Marks:
 | --- | --- | --- |
 | `bold` / `italic` / `underline` / `strike` | Bold / italic / underline / strikethrough | |
 | `textStyle` | Font and size | `fontFamily`: a CSS font-family value or `null`; `fontSize`: size in points (a number) or `null`. The app never creates a `textStyle` in which both are `null` |
+| `link` | A link: neighbouring nodes with the same `link` are one. The text it is on is what it shows, which may be the address itself | `href`: the address, as the user gave it, with `https://` or `mailto:` in front if that was left out. It isn’t escaped: it can contain Chinese characters, for example |
 
 `fontFamily` is a list of font names, tried in order as in CSS; the file never contains a font. The app’s built-in fonts are written as the values below.
 Their font files are part of the app, not of the file: a reader that doesn’t have a font uses the next name in the list.
@@ -308,7 +309,9 @@ Example:
       { "type": "bold" } ] } ] } ] }
 ```
 
-A new kind of node doesn’t need a new payload version: an app that doesn’t know it opens the entry read-only and writes its text back unchanged, so nothing is lost.
+The app opens the address of a link only if it begins with `http:`, `https:` or `mailto:`. `tools/decrypt.py --text` writes the address after the words, as in `this article〔https://example.com〕`, unless the words are the address.
+
+A new kind of node or mark (`link` came later) doesn’t need a new payload version: an app that doesn’t know it opens the entry read-only and writes its text back unchanged, so nothing is lost.
 A new attribute on a known node does need one: an app that doesn’t know it would open the entry as usual and leave the attribute out as soon as the entry is edited (`time` is why there is a version 5).
 
 ### 4.1 Citations

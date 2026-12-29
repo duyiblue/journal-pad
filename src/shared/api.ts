@@ -43,6 +43,10 @@ export interface InvokeApi {
   confirm(opts: ConfirmOptions): number;
   /** 在正文里点右键：弹出原生的右键菜单（选中的那一项作为命令发回来，见 Command）。 */
   contextMenu(spec: ContextMenuSpec): void;
+  /** 打开一处链接：软件自己不联网，网址交给系统的浏览器（邮件软件）。不是网页、邮件地址的不打开。 */
+  openLink(href: string): void;
+  /** 把一处链接的网址放进剪贴板。 */
+  copyLink(href: string): void;
 
   // ---- 文件 ----
   /** 弹出“新建文件”保存对话框；选定路径后由主进程发 request-create 事件。 */
@@ -121,6 +125,8 @@ export interface ContextMenuSpec {
   paste: boolean;
   /** 能写的批注：选中了一段话，批的就是它（passage）；没有选中，批整篇（entry）。只读的文章里是 null。 */
   note: 'passage' | 'entry' | null;
+  /** 链接。one：点着一处，或者选中的字里正好有一处（打开、复制网址、修改说的是它）；remove：有可以去掉的；insert：能在这里插入。只读的文章里只能打开、复制。 */
+  link: { one: boolean; remove: boolean; insert: boolean };
   /** 点在图片上：多一项“图片另存为…”。 */
   image: boolean;
   /** 点在表格里：表格的那些操作，以及哪几项能用（只读的文章里是 null）。 */
@@ -178,6 +184,11 @@ export type Command =
   | 'insertImage'
   | 'insertTable'
   | 'insertChat'
+  | 'insertLink'
+  | 'editLink'
+  | 'removeLink'
+  | 'openLink'
+  | 'copyLink'
   | 'saveImage'
   | `table:${TableOp}`
   | `chat:${ChatOp}`

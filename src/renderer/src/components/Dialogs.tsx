@@ -13,6 +13,7 @@ import {
   deleteTag,
   discardRecovery,
   moveInList,
+  openLink,
   promptNewCategory,
   promptNewTag,
   renameCategory,
@@ -34,6 +35,7 @@ import { imeKey } from '../ime';
 import { citeTarget, closeDialog, openDialog, useStore, type DialogState } from '../store';
 import { CitedDialog, RankingDialog } from './CitedDialog';
 import { DateField } from './DateField';
+import { LinkDialog } from './LinkDialog';
 import { Modal } from './Modal';
 import { StatsDialog } from './StatsDialog';
 
@@ -669,7 +671,7 @@ function DocPreview({ doc }: { doc: DocJson | null }): React.JSX.Element {
     if (!el || !doc) return;
     const editor = new Editor({
       element: el,
-      extensions: createExtensions({ cite: { lookup: citeTarget } }),
+      extensions: createExtensions({ cite: { lookup: citeTarget }, links: { open: (href) => void openLink(href) } }),
       editable: false,
       injectCSS: false,
       editorProps: { attributes: { class: 'jp-doc' } },
@@ -1095,6 +1097,8 @@ export function DialogHost(): React.JSX.Element | null {
       return <ManageDialog tab={dialog.tab} />;
     case 'delete-category':
       return <DeleteCategoryDialog key={dialog.id} id={dialog.id} />;
+    case 'link':
+      return <LinkDialog dialog={dialog} />;
     case 'history':
       return <HistoryDialog key={dialog.articleId} articleId={dialog.articleId} />;
     case 'stats':
