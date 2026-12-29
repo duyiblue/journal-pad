@@ -33,6 +33,7 @@ import { CITE_SHOWS, type ChatOp, type ChatSide, type CiteStyle, type TableOp } 
 import { annotate, citeName, copyCitation, insertImage, pasteCitation, setCiteStyle } from '../actions';
 import { NEW_CHAT, otherSide } from '../editor/chat';
 import { brief } from '../editor/citation';
+import { COLOR_NAMES, COLORS, type ColorMark, type ColorName } from '../editor/color';
 import { controller, type Align, type EditorSnapshot } from '../editor/controller';
 import {
   availableLocalFonts,
@@ -288,6 +289,69 @@ function SizeMenu({ value, disabled }: { value: EditorSnapshot['fontSize']; disa
               </div>
             </div>
           </div>
+        </div>
+      )}
+    </Popover>
+  );
+}
+
+/** 一个这种颜色、衬着这种底色的 A。null 是默认的。 */
+function ColorSample({ textColor, highlight }: Record<ColorMark, ColorName | null>): React.JSX.Element {
+  const look = (mark: ColorMark, className: string, name: ColorName | null) =>
+    name ? { className, style: { '--c': COLORS[name][mark] } as React.CSSProperties } : {};
+  return (
+    <span {...look('highlight', 'jp-highlight', highlight)}>
+      <span {...look('textColor', 'jp-color', textColor)}>A</span>
+    </span>
+  );
+}
+
+/**
+ * 字的颜色和底色：点开是两排颜色，点一个就用上、菜单收起。按钮上的 A 是选中的文字（没有选中，就是接下来输入的文字）现在的样子；
+ * 各处不一样的那一项照默认的画。
+ */
+function ColorMenu({ snap }: { snap: EditorSnapshot }): React.JSX.Element {
+  const t = useT();
+  const plain = { textColor: null, highlight: null };
+  const shown = (mark: ColorMark): ColorName | null => (snap[mark] === 'mixed' ? null : snap[mark]);
+  return (
+    <Popover
+      className="tb-color"
+      button={({ toggle }) => (
+        <button className="tb-btn" title={t.colors.title} disabled={!snap.editable} onMouseDown={keepFocus} onClick={toggle} data-testid="tb-color">
+          <ColorSample textColor={shown('textColor')} highlight={shown('highlight')} />
+        </button>
+      )}
+    >
+      {(close) => (
+        <div className="menu color-menu" data-testid="color-menu">
+          {(['textColor', 'highlight'] as const).map((mark) => (
+            <Fragment key={mark}>
+              <div className="menu-group">{t.colors[mark]}</div>
+              <div className="color-row">
+                {[null, ...COLOR_NAMES].map((name) => {
+                  const label = name ? t.colors.names[name] : t.colors.default[mark];
+                  return (
+                    <button
+                      key={name}
+                      className={`color-cell ${snap[mark] === name ? 'on' : ''}`}
+                      title={label}
+                      aria-label={label}
+                      aria-pressed={snap[mark] === name}
+                      onMouseDown={keepFocus}
+                      onClick={() => {
+                        controller.setColor(mark, name);
+                        close();
+                      }}
+                      data-testid={`${mark}-${name ?? 'default'}`}
+                    >
+                      <ColorSample {...plain} {...{ [mark]: name }} />
+                    </button>
+                  );
+                })}
+              </div>
+            </Fragment>
+          ))}
         </div>
       )}
     </Popover>
@@ -677,6 +741,7 @@ export function Toolbar(): React.JSX.Element {
       <TbButton title={m.strike} active={snap.strike} disabled={off} onClick={() => controller.toggle('strike')} testId="tb-strike">
         <Strikethrough size={16} />
       </TbButton>
+      <ColorMenu snap={snap} />
       <span className="tb-sep" />
       <TbButton title={m.bulletList} active={snap.bulletList} disabled={off || inFigure} onClick={() => controller.toggle('bulletList')} testId="tb-bullet">
         <List size={16} />

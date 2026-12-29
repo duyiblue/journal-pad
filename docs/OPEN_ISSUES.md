@@ -177,6 +177,9 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
 31. **⌘↑ or ⌘← pressed right after typing can get lost.** Within about 0.16 s of the last character, the cursor jumps and is put back where it was. The browser carries out these keys itself; the arrow keys alone aren’t affected.
     Found with automated typing on 2026-12-29 and not looked into yet. It has nothing to do with what is typed: ⌘↑ pressed within a few hundredths of a second of a click can get lost in the same way.
     In a text that begins with an image, ⌘↑ does nothing at all, however long one waits, and neither does ⌘↓ in one that ends with an image. ↑ and ↓ do get there.
+32. **There are seven colors, and a color from elsewhere becomes the closest of them.** That happens when text is pasted with its formatting: pink becomes red, turquoise becomes blue, and Word’s “orange”, which is really a golden yellow, becomes yellow.
+    Very dark text and very pale backgrounds are taken for ordinary black on white. The background of a paragraph or a table cell on a web page becomes a highlight behind its words.
+    What a citation shows keeps the color of a link, whatever color the text around it has.
 
 ## 3. Not yet verified
 
@@ -193,6 +196,8 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
 - **Links** were typed around with input-method composition sent through the debugging interface, not with a real Chinese input method. In tests an address is recorded instead of handed to the browser.
   In the packaged app a ⌘-click was checked on 2026-12-29 with a page served on the same computer: Chrome opened exactly the link’s address, Chinese characters and spaces included.
   Other browsers and `mailto:` links haven’t been tried, nor what Word or Mail make of a copied link.
+- **Colors** copied out of the app were checked with macOS’s own HTML converter (`textutil`), which reads both the text color and the highlight correctly, not by pasting into Word or Mail.
+  Colors coming in were tested with HTML written by hand in the manner of Word and web pages.
 - **Notes** were typed with keystrokes and input-method composition sent through the debugging interface, not with a real Chinese input method.
   Their shortcut (⌥⌘M) exists only as a menu accelerator, like the two of the format painter below: that the menu item carries it and that the command works is tested, pressing it on a real keyboard isn’t.
 

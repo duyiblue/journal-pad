@@ -56,6 +56,12 @@ async function citationShots(name: string, cited: string, passage: string, citin
   await r.shot(`${name}-6-cited`);
 }
 
+/** 接下来打的字换一种颜色、底色（mark-name 是菜单里那一格的名字，例如 highlight-yellow；default 是默认的那格）。 */
+async function color(cell: string): Promise<void> {
+  await r.page.getByTestId('tb-color').click();
+  await r.page.getByTestId(cell).click();
+}
+
 /** 一张画出来的照片：傍晚的天空、太阳、海、沙滩。 */
 function sunset(width: number, height: number): (x: number, y: number) => [number, number, number] {
   const mix = (a: number[], b: number[], t: number): [number, number, number] => [0, 1, 2].map((i) => Math.round(a[i]! + (b[i]! - a[i]!) * t)) as [number, number, number];
@@ -252,17 +258,21 @@ test('界面巡览', async () => {
   await page.keyboard.press('Enter');
   await page.getByTestId('tb-italic').click();
   await page.getByTestId('tb-align-center').click();
+  await color('highlight-yellow');
   await page.keyboard.type('人不是活一辈子，而是活那么几个瞬间。');
   await page.keyboard.press('Enter');
   await page.getByTestId('tb-italic').click();
   await page.getByTestId('tb-align-justify').click();
+  await color('highlight-default');
   await page.keyboard.type('明天要做的事：');
   await page.keyboard.press('Enter');
   await page.getByTestId('tb-ordered').click();
   await page.keyboard.type('给家里打电话');
   await page.keyboard.press('Enter');
+  await color('textColor-red');
   await page.keyboard.type('把报告的第三章改完');
   await page.keyboard.press('Enter');
+  await color('textColor-default');
   await page.keyboard.type('去图书馆还书');
   await addTag(r, '读书');
   await addTag(r, '生活');
@@ -384,17 +394,21 @@ test('界面巡览（英文界面）', async () => {
   await page.keyboard.press('Enter');
   await page.getByTestId('tb-italic').click();
   await page.getByTestId('tb-align-center').click();
+  await color('highlight-yellow');
   await page.keyboard.type('We don’t live a whole life so much as a handful of moments.');
   await page.keyboard.press('Enter');
   await page.getByTestId('tb-italic').click();
   await page.getByTestId('tb-align-justify').click();
+  await color('highlight-default');
   await page.keyboard.type('Things to do tomorrow:');
   await page.keyboard.press('Enter');
   await page.getByTestId('tb-ordered').click();
   await page.keyboard.type('Call home');
   await page.keyboard.press('Enter');
+  await color('textColor-red');
   await page.keyboard.type('Finish chapter three of the report');
   await page.keyboard.press('Enter');
+  await color('textColor-default');
   await page.keyboard.type('Return the books to the library');
   await addTag(r, 'reading');
   await addTag(r, 'life');

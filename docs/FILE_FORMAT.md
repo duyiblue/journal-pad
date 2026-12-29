@@ -279,6 +279,8 @@ Marks:
 | --- | --- | --- |
 | `bold` / `italic` / `underline` / `strike` | Bold / italic / underline / strikethrough | |
 | `textStyle` | Font and size | `fontFamily`: a CSS font-family value or `null`; `fontSize`: size in points (a number) or `null`. The app never creates a `textStyle` in which both are `null` |
+| `textColor` | Color of the text; without this mark it is the default, black | `color`: the name of a color (see below) |
+| `highlight` | Color behind the text; without this mark there is none | `color`: likewise |
 | `link` | A link: neighbouring nodes with the same `link` are one. The text it is on is what it shows, which may be the address itself | `href`: the address, as the user gave it, with `https://` or `mailto:` in front if that was left out. It isn’t escaped: it can contain Chinese characters, for example |
 
 `fontFamily` is a list of font names, tried in order as in CSS; the file never contains a font. The app’s built-in fonts are written as the values below.
@@ -295,6 +297,18 @@ Their font files are part of the app, not of the file: a reader that doesn’t h
 | Source Code Pro | `"Source Code Pro", "Noto Sans SC", monospace` |
 
 Any other value names fonts installed on the computer where it was chosen (for example `"PingFang SC", sans-serif`), or came in with pasted text.
+
+A color is stored by name, because the same color has to be drawn differently on a dark page to stay readable. On white paper the app draws them as below; a reader that doesn’t know a name shows the default.
+
+| `color` | Text | Highlight |
+| --- | --- | --- |
+| `red` | `#c9372c` | `#ffcbc6` |
+| `orange` | `#c25a00` | `#ffe0bc` |
+| `yellow` | `#9c7700` | `#fff3b3` |
+| `green` | `#2e7d3c` | `#c8ecc5` |
+| `blue` | `#2864c7` | `#c5ddff` |
+| `purple` | `#7d44b8` | `#e0cefb` |
+| `gray` | `#77746c` | `#d9d8d5` |
 
 Every paragraph states its alignment; there is no “not set” value. A new entry starts with one empty paragraph in the default alignment (`DEFAULT_ALIGN` in `src/shared/text.ts`, currently `"justify"`).
 

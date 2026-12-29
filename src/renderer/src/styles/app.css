@@ -1884,7 +1884,7 @@ body.resizing * {
   flex-wrap: wrap;
   gap: 1px;
   min-height: 40px;
-  padding: 5px 8px;
+  padding: 5px 6px;
   border-bottom: 1px solid var(--border);
   background: var(--bg-list);
 }
@@ -1898,8 +1898,8 @@ body.resizing * {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  /* 比高窄一点：默认大小的窗口里，整排按钮（连同图片、表格、聊天记录、引用、批注）要排得下一行 */
-  width: 24px;
+  /* 比高窄一点：默认大小的窗口里，整排按钮（连同图片、表格、聊天记录、引用、批注）要排得下一行；编辑区最窄时要排得下两行 */
+  width: 23px;
   height: 28px;
   border: none;
   border-radius: 5px;
@@ -2070,6 +2070,53 @@ body.resizing * {
 }
 .tag-menu {
   width: 230px;
+}
+/* 字的颜色和底色。菜单里的每一格是一个画成那样的 A；工具栏按钮上的那个，下面多一道字的颜色的横线。 */
+.tb-color .tb-btn > span,
+.color-cell > span {
+  width: 18px;
+  padding-block: 0;
+  border-radius: 4px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+}
+.tb-color .tb-btn > span > span {
+  display: block;
+  font-weight: 500;
+  line-height: 14px;
+  border-bottom: 3px solid;
+  margin-inline: 2px;
+}
+.color-menu {
+  min-width: 0;
+}
+.color-row {
+  display: flex;
+  gap: 2px;
+  padding: 2px 5px 5px;
+}
+.color-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: none;
+}
+.color-cell > span {
+  width: 22px;
+  line-height: 22px;
+}
+.color-cell:hover {
+  background: var(--bg-hover);
+}
+.color-cell.on {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
 }
 /* 引用菜单：右边的灰字是这种样子实际显示出来的字（标题长的时候截短）。 */
 .cite-menu {
@@ -2799,6 +2846,7 @@ body.resizing * {
 
 .jp-doc {
   position: relative;
+  isolation: isolate; /* 里面叠起来的东西（有底色的字）只在正文里排高低，不会盖到查找条这些上面去 */
   outline: none;
   white-space: pre-wrap;
   word-wrap: break-word;
@@ -2857,14 +2905,36 @@ body.resizing * {
 }
 .jp-find-active {
   background: var(--mark-active);
+}
+/* 有底色的字：底色可能正好也是黄的，给标记描一圈边，才看得出标的是哪几个字。 */
+.jp-find-active,
+.jp-highlight .jp-find {
   box-shadow: 0 0 0 1px var(--mark-active);
 }
 .jp-doc[contenteditable='false'] {
   cursor: default;
 }
 /*
- * 引用：正文里指向另一篇文章的一处链接（见 editor/citation.ts）。字体、字号、粗细跟着它所在的文字；
- * 颜色是链接的颜色——这个软件里文字没有别的颜色，所以一眼认得出。点一下跳到原文。
+ * 字的颜色和底色（见 editor/color.ts）。--c 是这种颜色本来的色值，写在元素上；元素上直接写着的颜色、底色是给别的软件看的，这里另外算：
+ * 深色界面里，字换成同一种颜色里亮的；底色总是在纸的颜色里掺一点，纸是深的，它就是深的。
+ *
+ * 底色比一行略高一点，不管是什么字体。照字体自己的高度画的话，连着的几行之间，有的露着白，有的盖住了上一行字母的下半截；
+ * 正好一行也不行：和正文默认的字体不一样的，行距会比一行大一点点，中间有一道白线。
+ * 字都叠在底色上面（里面那层 span），所以下一行的底色也盖不住上一行的字。
+ */
+.jp-color {
+  color: light-dark(var(--c), oklch(from var(--c) 0.77 calc(c * 0.85) h)) !important;
+}
+.jp-highlight {
+  padding-block: 0.15em; /* 最矮的字体也够高 */
+  background: linear-gradient(color-mix(in srgb, var(--c) 30%, var(--bg-page)) 0 0) center / 100% calc(1lh + 0.12em) no-repeat !important;
+}
+.jp-highlight > span {
+  position: relative;
+}
+/*
+ * 引用：正文里指向另一篇文章的一处链接（见 editor/citation.ts）。字体、字号、粗细、底色跟着它所在的文字；
+ * 颜色总是链接的颜色，不跟着变：不然看不出它点得动。点一下跳到原文。
  */
 .jp-cite {
   color: var(--accent);

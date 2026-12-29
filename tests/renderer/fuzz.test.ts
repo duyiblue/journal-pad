@@ -431,9 +431,10 @@ async function run(seed: number, mode: Mode, steps: number): Promise<{ problems:
           const how = rnd();
           selectSome();
           if (how < 0.35) {
-            const what = pick(['bold', 'italic', 'underline', 'size', 'center', 'left'] as const);
+            const what = pick(['bold', 'italic', 'underline', 'size', 'textColor', 'highlight', 'center', 'left'] as const);
             trace.push(`format ${what} -> ${cur}`);
             if (what === 'size') controller.setFontSize(pick([9, 14, 22, null]));
+            else if (what === 'textColor' || what === 'highlight') controller.setColor(what, pick(['red', 'blue', null]));
             else if (what === 'center' || what === 'left') controller.setAlign(what);
             else controller.toggle(what);
           } else if (how < 0.65) {

@@ -3,7 +3,8 @@
  *
  * 节点：段落、项目符号列表、编号列表、列表项、硬换行、文本、引用（指向另一篇文章的行内节点，见 citation.ts），
  * 以及物体（图片、表格、聊天记录，独占一行，自带题注，见 figure.ts）。
- * 标记：加粗、斜体、下划线、删除线、textStyle（字体、字号），以及链接（它是内容，不是格式，见 link.ts）。段落可设对齐方式，物体也可以（左、中、右）。
+ * 标记：加粗、斜体、下划线、删除线、textStyle（字体、字号）、textColor 和 highlight（字的颜色、底色，见 color.ts），
+ * 以及链接（它是内容，不是格式，见 link.ts）。段落可设对齐方式，物体也可以（左、中、右）。
  * 新加的格式要不要跟着格式刷走，见 painter.ts（标记自动跟着走；段落上的属性要在那里写明）。
  *
  * 选中了表格里的几个格子时，选区是一格一段（selection.ranges）：改格式、改对齐都要逐段做，不能只看 from、to。
@@ -22,6 +23,7 @@ import { t } from '../../../shared/i18n';
 import { ALIGNS, DEFAULT_ALIGN, isAlign, type Align } from '../../../shared/text';
 import { Chat, ChatMessage, ChatName } from './chat';
 import { Citation, type CiteHost } from './citation';
+import { Highlight, TextColor } from './color';
 import { alignedFigure, Caption, Doc, Figure, figureOf, fitPasted, touchesFigure } from './figure';
 import { findPlugin } from './find';
 import { ImageNode, type ImageHost } from './image';
@@ -89,7 +91,7 @@ const FontStyle = TextStyle.extend({
   },
   parseHTML() {
     // TipTap 自带的规则认所有带 style 的 <span>（并把外层 span 的样式并到里层）。这里多一个条件：要真的带着字体或字号——
-    // 只有颜色之类别的样式的 <span>（从网页、Word 粘贴来的常常是）不算。以后 textStyle 上多了别的项，这里要一起认。
+    // 只有别的样式的 <span>（从网页、Word 粘贴来的常常是）不算。以后 textStyle 上多了别的项，这里要一起认。
     const hasFont = ({ style }: HTMLElement): boolean => parseFontSizePt(style.fontSize) !== null || sanitizeFontFamily(style.fontFamily) !== null;
     return (this.parent?.() ?? []).map((rule) => {
       const span = rule as TagParseRule;
@@ -495,6 +497,8 @@ export function createExtensions(host: {
       orderedList: { keepMarks: true },
     }),
     FontStyle,
+    TextColor,
+    Highlight,
     CursorMarks,
     ListsBesideFigures,
     ClearOnDelete,

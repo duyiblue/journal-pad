@@ -65,6 +65,7 @@ it('随便怎么改：每一步都能撤销、重做，回到的和当时一模�
       列表: () => controller.toggle(pick(['bulletList', 'orderedList'])),
       多级列表: () => pasteRich(r, list),
       加粗: () => controller.toggle('bold'),
+      颜色: () => controller.setColor(pick(['textColor', 'highlight']), pick(['red', 'blue', null])),
       对齐: () => controller.setAlign(pick(['left', 'center'])),
       清除格式: () => controller.clearFormat(),
       写链接: () => controller.startLink(false) && controller.finishLink(pick(['https://a.example', 'https://b.example']), pick([null, '海边', '链接'])),

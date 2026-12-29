@@ -10,7 +10,7 @@ The Chinese name 日本 is taken from 日记本 (“diary”), the English name 
 
 ![Main window: categories, tags, stars and entry dates on the left, the entry list in the middle, the editor on the right](docs/images/main.png)
 
-- **Write like in Word**: fonts, font sizes, bold, italic, underline, strikethrough, bulleted and numbered lists, alignment, a format painter; undo / redo covers every change, formatting included, and each entry keeps its own complete undo history.
+- **Write like in Word**: fonts, font sizes, text color and highlight, bold, italic, underline, strikethrough, bulleted and numbered lists, alignment, a format painter; undo / redo covers every change, formatting included, and each entry keeps its own complete undo history.
 - **Pasting that fits in**: pasted text takes on the look of the place it lands in; one click brings back its original formatting.
 - **Images and tables**: paste a screenshot, drop in a photo (iPhone HEIC photos included) or insert a table; align it left, center or right, drag a corner to resize it, and give it a caption that stays with it.
 - **Chats**: write a conversation down as speech bubbles, instead of pasting one chat screenshot after another. It can be any length, messages can carry their date and time, and it can be edited, searched and counted.
@@ -138,11 +138,20 @@ Times New Roman and Arial are commercial fonts and can’t be shipped with the a
 
 All built-in fonts are open source; see [License](#license).
 
+### Text color and highlight
+
+Select some text and click the **A** in the toolbar: the upper row is the color of the text, the lower row the highlight behind it, and one click applies it. There is one of each typical color: red, orange, yellow, green, blue, purple and gray. The first cell of each row is the default: black text, no highlight. With nothing selected, you choose the color of what you type next. The A on the button always looks like the text at the cursor (or the selected text).
+
+- In dark mode the same color is drawn so that it can be read on a dark page; back in light mode it looks as before.
+- The format painter carries color and highlight along, and Clear Formatting removes them.
+- Copied into Word or an email, text keeps its colors. When you paste text from elsewhere and choose With Formatting, each color becomes the closest of these.
+- A citation always keeps the color of a link. The words of a link can be colored; the line below them stays as it is.
+
 ### Pasting
 
-Pasting brings in the words only, just as if you had typed them there: font, size and bold follow the cursor, alignment follows the paragraph, and in a list every line becomes an item. If what you copied has formatting of its own, two buttons appear below the cursor:
+Pasting brings in the words only, just as if you had typed them there: font, size, color and bold follow the cursor, alignment follows the paragraph, and in a list every line becomes an item. If what you copied has formatting of its own, two buttons appear below the cursor:
 
-- **With Formatting** brings back the original look on the spot: fonts, sizes, bold, alignment, lists and tables. **Plain Text** switches back. Each switch is one step of Undo.
+- **With Formatting** brings back the original look on the spot: fonts, sizes, colors, bold, alignment, lists and tables. **Plain Text** switches back. Each switch is one step of Undo.
 - Keep writing, move the cursor or press Esc, and the buttons go away.
 - Images, tables, chats, citations and links copied in this app aren’t formatting: they come along either way.
 - A table from a web page or a spreadsheet comes in as lines of text with tabs; With Formatting makes it a table. Pasted into a table, it fills the cells one by one.
@@ -152,7 +161,7 @@ Pasting brings in the words only, just as if you had typed them there: font, siz
 
 The brush in the toolbar copies the look of one piece of text onto another. Put the cursor in the text to copy from (or select it), click the brush, then drag over the text you want to change; the brush is put down again after one use. **Double-click** the brush to keep it in hand and paint several places in a row; press Esc or click the brush again to put it down. While the brush is in hand, the pointer over the text shows a small brush. A format can be carried from one entry to another: pick it up in one, open the other, paint.
 
-- **What is copied.** The text formatting: font, size, bold, italic, underline, strikethrough. The paragraph’s alignment comes along only when whole paragraphs are involved: with the cursor simply resting in a paragraph, a whole paragraph selected, or a selection reaching across paragraphs. Selecting just a few words of a paragraph copies the text formatting alone. The same rule decides where the alignment is applied: painting a few words never changes how their paragraph is aligned.
+- **What is copied.** The text formatting: font, size, text color, highlight, bold, italic, underline, strikethrough. The paragraph’s alignment comes along only when whole paragraphs are involved: with the cursor simply resting in a paragraph, a whole paragraph selected, or a selection reaching across paragraphs. Selecting just a few words of a paragraph copies the text formatting alone. The same rule decides where the alignment is applied: painting a few words never changes how their paragraph is aligned.
 - **Painted text looks exactly like the source.** Formatting the source doesn’t have is removed, not kept. If the selected source is formatted unevenly, its first character counts.
 - **Clicking instead of dragging** paints the word under the pointer (the word a double-click would select). On an empty line there is nothing to paint, so the line takes the alignment and whatever you type there next takes the text formatting.
 - **Lists aren’t copied**: bullets and numbering are part of the document’s structure, not of its formatting.
@@ -343,7 +352,7 @@ To change the code, start with [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 - Audio, video and other kinds of objects (the existing kinds share one design, so more can join them); text flowing around an image; images inside table cells; cropping and rotating images; numbered captions.
 - Group chats, and pictures or avatars in a chat; turning text copied from a chat application into separate messages.
-- Text color, heading styles, headers and footers, pagination, printing.
+- Heading styles, headers and footers, pagination, printing.
 - Bulk import from Word documents; export to Word / PDF (for now you can copy and paste from Word directly, and With Formatting keeps the common formatting; you can also export plain text with `tools/decrypt.py`).
 - Editing the same file on several computers at the same time.
 - Formatting and images in notes; a page that lists the notes of all entries by the day they were written.

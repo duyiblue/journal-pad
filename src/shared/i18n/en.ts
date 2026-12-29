@@ -565,6 +565,14 @@ export const en: Messages = {
     namedSizes: [],
   },
 
+  colors: {
+    title: 'Text Color and Highlight',
+    textColor: 'Text Color',
+    highlight: 'Highlight',
+    default: { textColor: 'Default', highlight: 'No Highlight' },
+    names: { red: 'Red', orange: 'Orange', yellow: 'Yellow', green: 'Green', blue: 'Blue', purple: 'Purple', gray: 'Gray' },
+  },
+
   meta: {
     categoryTitle: 'Category (each entry has exactly one)',
     newCategory: 'New Category…',
@@ -1006,6 +1014,13 @@ export const en: Messages = {
         ],
       },
       {
+        heading: 'Text Color and Highlight',
+        items: [
+          'Select some text and click the A in the toolbar: the upper row is the color of the text, the lower row the highlight behind it. The first cell of each row is the default (black text, no highlight). With nothing selected, you choose the color of what you type next.',
+          'The format painter carries both along, and Clear Formatting removes them. In dark mode the same color is drawn so that it can be read on a dark page.',
+        ],
+      },
+      {
         heading: 'Images, Tables and Chats',
         items: [
           'Click the image button in the toolbar (or choose Insert › Image…) to pick images, or paste a screenshot, or drag image files into the text. The file keeps the originals, byte for byte (encrypted, like everything else), and there is no limit to how many you add.',
@@ -1020,13 +1035,13 @@ export const en: Messages = {
         heading: 'Format Painter',
         items: [
           'Copies the look of one piece of text onto another: put the cursor in the text to copy from (or select it), click the brush in the toolbar, then drag over the text you want to change. **Double-click** the brush to paint several places in a row; press [[Esc]] or click the brush again to stop.',
-          'If you select only part of a paragraph, just the text formatting is copied (font, size, bold and so on). With the cursor simply resting in a paragraph, or a whole paragraph selected, the paragraph’s alignment is copied as well.',
+          'If you select only part of a paragraph, just the text formatting is copied (font, size, color, bold and so on). With the cursor simply resting in a paragraph, or a whole paragraph selected, the paragraph’s alignment is copied as well.',
         ],
       },
       {
         heading: 'Pasting',
         items: [
-          'Pasting brings in the text only, just as if you had typed it there: font, size and bold follow the cursor, alignment follows the paragraph, and in a list every line becomes an item. Images, tables, chats, citations and links copied in this app aren’t formatting, so they come along.',
+          'Pasting brings in the text only, just as if you had typed it there: font, size, color and bold follow the cursor, alignment follows the paragraph, and in a list every line becomes an item. Images, tables, chats, citations and links copied in this app aren’t formatting, so they come along.',
           'To get the original formatting, click “**With Formatting**” below the cursor after pasting; “**Plain Text**” switches back. Keep writing, or press [[Esc]], and the two buttons go away. They don’t appear when what you copied has no formatting of its own.',
         ],
       },

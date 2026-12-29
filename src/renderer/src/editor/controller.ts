@@ -9,7 +9,7 @@
 
 import { Editor } from '@tiptap/core';
 import { closeHistory, redoDepth, undoDepth } from '@tiptap/pm/history';
-import type { Node as PMNode, Schema } from '@tiptap/pm/model';
+import type { Mark, Node as PMNode, Schema } from '@tiptap/pm/model';
 import { EditorState, NodeSelection, Selection, TextSelection, type SelectionBookmark, type Transaction } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 import { type Mappable, Step, StepMap, StepResult } from '@tiptap/pm/transform';
@@ -45,6 +45,7 @@ import {
   type CiteSource,
   type CiteTarget,
 } from './citation';
+import type { ColorMark, ColorName } from './color';
 import { createExtensions, normalizePt, sanitizeFontFamily, setFont } from './extensions';
 import {
   alignedFigure,
@@ -114,9 +115,11 @@ export interface EditorSnapshot {
   bulletList: boolean;
   orderedList: boolean;
   align: Align | null;
-  /** null = 默认字体；'mixed' = 选区内不一致。 */
+  /** null = 默认字体；'mixed' = 选区内不一致。字号、字的颜色、底色也一样。 */
   fontFamily: string | null | 'mixed';
   fontSize: number | null | 'mixed';
+  textColor: ColorName | null | 'mixed';
+  highlight: ColorName | null | 'mixed';
   /** 格式刷是不是正拿在手里（以及怎么拿着）；没拿着是 null。 */
   painter: PainterMode | null;
   /** 刚粘贴完，还可以改成另一种样子：现在是哪一种。没有可改的是 null。每粘贴一次、改一次，都是另一个对象。 */
@@ -507,36 +510,22 @@ export class EditorController {
       selChars = s.chars;
     }
 
-    // 选区内的字体、字号是否一致
-    const styleType = state.schema.marks.textStyle;
-    let fontFamily: EditorSnapshot['fontFamily'] = null;
-    let fontSize: EditorSnapshot['fontSize'] = null;
-    if (styleType) {
-      if (selection.empty) {
-        const mark = styleType.isInSet(state.storedMarks ?? selection.$from.marks());
-        fontFamily = (mark?.attrs.fontFamily as string | null | undefined) ?? null;
-        fontSize = (mark?.attrs.fontSize as number | null | undefined) ?? null;
-      } else {
-        let seen = 0;
-        for (const { $from, $to } of selection.ranges) {
-          doc.nodesBetween($from.pos, $to.pos, (node) => {
-            if (!node.isText) return seen < 4000;
-            const mark = styleType.isInSet(node.marks);
-            const ff = (mark?.attrs.fontFamily as string | null | undefined) ?? null;
-            const fs = (mark?.attrs.fontSize as number | null | undefined) ?? null;
-            if (seen === 0) {
-              fontFamily = ff;
-              fontSize = fs;
-            } else {
-              if (fontFamily !== ff) fontFamily = 'mixed';
-              if (fontSize !== fs) fontSize = 'mixed';
-            }
-            seen++;
-            return false;
-          });
-        }
+    /** 选中的每一截文字（没有选区，就是接下来在光标处输入的文字）带着哪些标记。 */
+    const runs: (readonly Mark[])[] = selection.empty ? [state.storedMarks ?? selection.$from.marks()] : [];
+    if (!selection.empty) {
+      for (const { $from, $to } of selection.ranges) {
+        doc.nodesBetween($from.pos, $to.pos, (node) => {
+          if (!node.isText) return runs.length < 4000;
+          runs.push(node.marks);
+          return false;
+        });
       }
     }
+    /** 它们的某一项格式：都没有是 null，各处不一样是 'mixed'。 */
+    const common = <T>(mark: string, attr: string): T | null | 'mixed' => {
+      const values = new Set(runs.map((marks) => (marks.find((m) => m.type.name === mark)?.attrs[attr] as T | undefined) ?? null));
+      return values.size > 1 ? 'mixed' : ([...values][0] ?? null);
+    };
 
     const align = selectionAlign(state);
 
@@ -572,8 +561,10 @@ export class EditorController {
       bulletList: editor.isActive('bulletList'),
       orderedList: editor.isActive('orderedList'),
       align,
-      fontFamily,
-      fontSize,
+      fontFamily: common<string>('textStyle', 'fontFamily'),
+      fontSize: common<number>('textStyle', 'fontSize'),
+      textColor: common<ColorName>('textColor', 'color'),
+      highlight: common<ColorName>('highlight', 'color'),
       painter: this.brush,
       paste: this.pasted,
       canUndo: undoDepth(state) > 0,
@@ -1015,6 +1006,13 @@ export class EditorController {
     if (!this.canEdit) return;
     const size = pt === null ? null : normalizePt(pt);
     this.editor.chain().focus().command(({ tr }) => setFont(tr, 'fontSize', size)).run();
+  }
+
+  /** 设置字的颜色（textColor）、底色（highlight）；null 表示恢复默认。 */
+  setColor(mark: ColorMark, color: ColorName | null): void {
+    if (!this.canEdit) return;
+    const chain = this.editor.chain().focus();
+    (color ? chain.setMark(mark, { color }) : chain.unsetMark(mark)).run();
   }
 
   clearFormat(): void {

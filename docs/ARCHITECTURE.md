@@ -296,7 +296,7 @@ These were all learned the hard way; please keep them when changing the interfac
   `AlignExtension`, which also carries the waiting format across the change, as Word does. `setMark` on `textStyle` looks at the neighbouring text
   for the other attribute, and leaves marks with nothing in them when a value is set back to default: `setFont`.
   A `textStyle` mark always carries a font or a size. `setFont` removes the mark when both are back to default, and a pasted `<span>` counts
-  only if it really has a font family or an absolute font size (not when it has only a color, say).
+  only if it really has a font family or an absolute font size (not when it has only letter spacing, say).
 
 - **Plugins that edit after an edit must not work against each other, nor change anything behind an undo.** `appendTransaction` lets a plugin follow up on a change, and ProseMirror keeps asking all of them until none has anything to add.
   TipTap’s `clearDocument` plugin uses it so that selecting all the text and deleting it leaves an ordinary empty paragraph, not an empty bullet. But it only looks at “all the text was selected before, and there is no text now”,
@@ -338,6 +338,19 @@ These were all learned the hard way; please keep them when changing the interfac
   not the “… Variable” the package calls it), nothing else stands in while a font is being read (`font-display: block`), and only the woff2 copy is taken.
   All seven are under the SIL Open Font License, which requires the copyright notices and the license text to travel with every copy:
   `build/FONT-LICENSES.txt`, packaged into the app’s resources. `tests/renderer/fonts.test.ts` checks the menu, the imported packages and that file against each other.
+- **A color is a name, and there are only seven.** The color of the text and the highlight behind it are two marks (`editor/color.ts`), each with the name of one color; without the mark it is the default, black or none.
+  There is one of each typical color, no shades and no color picker, so the whole menu is two short rows behind one toolbar button, whose A is drawn like the text at the cursor.
+  *Why a name.* No single value is readable on both white and dark paper, so what is drawn is worked out in the style sheet, by one rule for all colors (`.jp-color`, `.jp-highlight` in `app.css`):
+  in dark mode the text keeps its hue and becomes lighter, and a highlight is always some of the color mixed into the color of the page. They are marks of their own instead of attributes of `textStyle`, because an older version opens an entry
+  with a mark it doesn’t know read-only, but drops an attribute it doesn’t know without a word (section 4 of `FILE_FORMAT.md`).
+  *Where they go.* Outside bold, underline and strikethrough, so that the lines have the color of the text; inside `textStyle`, so that a highlight is as high as the text is large.
+  *Drawing a highlight.* The background of an inline element is as high as its font says. With some fonts that is less than a line, and a highlight over several lines gets white stripes; with others it is more, and each line cuts off the descenders of the one above.
+  So the highlight is a band slightly higher than a line whatever the font (exactly a line isn’t enough: a font that sits higher or lower than the default one makes the lines a little further apart),
+  and the text in it is positioned, which draws all of it above all the bands. `.jp-doc` is a stacking context of its own (`isolation`) so that this order stays inside the text.
+  *Copying.* The element also states the color as it is on white paper, for Word and the like. In the other direction, when pasting with formatting, a color becomes the closest of the seven (`nearestColor`).
+  Near-black text and near-white backgrounds don’t count as colors, nor the reverse: copied from a browser, every piece of text states both, whether anybody chose them or not.
+  A link on a web page comes in as words only, so its color, which is just what links look like, is left out as well: blue words that can’t be opened would be misleading.
+  *Citations* keep the color of a link in colored text too, or nobody could tell that they can be clicked. The words of a link do take a color; the line below them keeps the link’s.
 - **The format painter is a mode, and it never paints something the user didn’t select with it.** The rules for what is picked up and what is painted
   are at the top of `editor/painter.ts`; they follow Word (text formatting always, the paragraph’s alignment only when whole paragraphs are involved,
   a click paints the word under the cursor), except that lists are not carried: here a list is document structure, not a paragraph property.
@@ -673,7 +686,7 @@ src/main/
   index.ts       entry point: offline hardening, single instance, lifecycle
 src/preload/     the narrow bridge to the interface
 src/renderer/    the interface, with the calendar of the date and time fields (datePicker.ts);
-                 src/editor/ holds the editor: the document model (extensions.ts),
+                 src/editor/ holds the editor: the document model (extensions.ts), colors (color.ts),
                  objects (figure.ts, image.ts, table.ts, chat.ts, images.ts), citations, links, notes, describing
                  a passage and finding it again (passage.ts), find, the format painter, pasting (paste.ts)
 tests/unit/      storage, model, search and more (vitest; includes interoperability tests with the
@@ -713,6 +726,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   which can hold back a particular reply (`gateReply`) and release it later. Race conditions can only be reproduced reliably at this level: typing while switching, A → B → A round trips,
   editing during a save, sync failures, read-only protection, find and replace, and so on. `painter.test.ts` covers the format painter’s rules
   (what is picked up, where it is painted, when the alignment comes along) and its state (one-shot and kept in hand, across entries, read-only entries, undo).
+  `color.test.ts` covers text color and highlight: with and without a selection, next to other formatting, with the painter, pasting, clearing, undo and read-only entries, and which of the colors one from elsewhere becomes.
   `link.test.ts` covers links: inserting at the cursor, on selected words and on several paragraphs, editing and removing, what the right-click menu offers, typing around one, formatting commands, copying, replacing, an image arriving or the entry changing while the dialog is open, and read-only entries.
   `paste.test.ts` covers pasting: what counts as formatting and what comes along, empty lines, lists, table cells, switching to the original formatting and back, until when that is possible, notes, undo, and switching entries meanwhile.
   For many places and kinds of content it also checks that no character is lost, and that switching to the original formatting gives exactly what pasting with formatting would have given.
@@ -742,6 +756,8 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   and that the find bar and every popover stay inside the narrowest editor, at any zoom, without the page reporting an error.
   `painter.e2e.ts` uses the format painter with the real mouse: click the brush and drag over text, click a word, double-click to keep it in hand, Esc,
   the menu’s Copy / Paste Formatting, painting from one entry into another, and a read-only entry that can’t be painted.
+  `color.e2e.ts` uses the color menu, the brush and an input method on colored text, and looks at the result: every color is readable in both appearances, and in every built-in font a highlight over several lines has no gaps and covers no letters.
+  It also checks what other applications get when colored text is copied, and what becomes of colors from Word and web pages.
   `paste.e2e.ts` pastes with ⌘V from the real clipboard: the two buttons, where they stand (a long paste, scrolling, the narrowest window at 300 %) and when they go away, lists, a paste in the middle of an input method’s composition, and the English interface.
   `link.e2e.ts` covers links in the real app: inserting one with the keyboard, a plain click and a ⌘-click, an input method right behind, before and inside one and over selections that touch one, the right-click menu, the clipboard, the Trash, the history preview, and the English interface. In test mode the address is recorded instead of opened (`hooks.opened`).
   `citation.e2e.ts` does the same for citations: citing a passage through the toolbar menu, the display styles, a real click that jumps to the passage far down a long entry
@@ -778,9 +794,9 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
 - **Another language**: write a copy in `src/shared/i18n/` modeled on `en.ts`; add it to `Lang`, `LANGS`, `LANGUAGE_NAMES`, `HTML_LANG` and `CATALOGS` in `index.ts`,
   and teach `guessLang` to recognize it; add it to `chromiumLocale` in `main/app/language.ts`; add the matching language pack to `electronLanguages` in `electron-builder.yml`.
   The language picker, the menu and the switch on the welcome page are all listed from `LANGS` and need no changes.
-- **New formats or nodes (color, headings)**: add the extension in `src/renderer/src/editor/extensions.ts`; the plain-text extraction in `src/shared/text.ts` must recognize the new node
+- **New formats or nodes (superscript, headings)**: add the extension in `src/renderer/src/editor/extensions.ts`; the plain-text extraction in `src/shared/text.ts` must recognize the new node
   (an inline one must be listed in `INLINE_TYPES`, or the paragraph around it falls apart into several lines), and so must `doc_to_text` in `tools/decrypt.py`; update `docs/FILE_FORMAT.md`.
-  The citation node (`editor/citation.ts`) is a worked example of an inline node with attributes.
+  The citation node (`editor/citation.ts`) is a worked example of an inline node with attributes, the colors (`editor/color.ts`) of marks with one.
   The format painter carries every mark automatically, unless it is content like a link (`formatOf` in `editor/link.ts`); a new paragraph attribute (indentation, spacing) has to be added to it by hand (`PaintFormat` in `editor/painter.ts`). If older versions of the app would lose information when opening such a file, bump `PAYLOAD_VERSION`:
   a node or mark they don’t know makes them open the entry read-only, but a new attribute on a node they do know is dropped without a word (the `time` of a chat message is the example).
 - **Another built-in font**: add its npm package as a devDependency at an exact version (a license that allows redistribution with software; no install scripts, no dependencies; if it isn’t published by the font’s own project,

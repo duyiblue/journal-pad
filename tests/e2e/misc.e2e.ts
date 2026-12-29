@@ -40,7 +40,7 @@ test('从 Word / 网页粘贴，改成带格式：常见格式保留，表格成
     <img src="https://example.com/tracker.png" onerror="window.__pwned = 1">
     <script>window.__pwned = 2</script>
     <p style="font-size: 1.5em">相对字号会被忽略</p>
-    <p><span style="color: red">只有颜色</span>和<span style="background: yellow; font-size: 1.2em">背景加相对字号</span></p>
+    <p><span style="letter-spacing: 2px">只有字距</span>和<span style="opacity: 0.8; font-size: 1.2em">透明度加相对字号</span></p>
     <p><span style="font-family: KaiTi"><span style="color: blue"><span style="font-size: 14pt">套了三层</span></span></span></p>`;
   await doc(r).evaluate((el, markup) => {
     const data = new DataTransfer();
@@ -64,9 +64,9 @@ test('从 Word / 网页粘贴，改成带格式：常见格式保留，表格成
   await expect(doc(r).locator('figcaption')).toHaveClass(/is-empty/);
   await expect(doc(r).locator('a, img, script')).toHaveCount(0);
   await expect(doc(r).locator('p', { hasText: '相对字号会被忽略' }).locator('span[style]')).toHaveCount(0);
-  // 只带颜色之类别的样式的 <span>：不算字体字号，粘贴进来就是没有格式的字（不留一个什么都没设的 <span>）
-  await expect(doc(r).locator('p', { hasText: '只有颜色' })).toHaveText('只有颜色和背景加相对字号');
-  await expect(doc(r).locator('p', { hasText: '只有颜色' }).locator('span')).toHaveCount(0);
+  // 只带这里没有的样式的 <span>：粘贴进来就是没有格式的字（不留一个什么都没设的 <span>）。颜色见 color.e2e.ts
+  await expect(doc(r).locator('p', { hasText: '只有字距' })).toHaveText('只有字距和透明度加相对字号');
+  await expect(doc(r).locator('p', { hasText: '只有字距' }).locator('span')).toHaveCount(0);
   // （只看段落里的字：表格左上角的小方块、四角的把手也是 <span>，它们是表格自己的控件）
   await expect(doc(r).locator('p span:not([style])')).toHaveCount(0);
   // 套了几层的 <span>：外层的字体、里层的字号都留着
