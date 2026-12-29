@@ -26,6 +26,7 @@ import { Decoration, DecorationSet, type EditorView, type NodeView, type ViewMut
 import { t } from '../../../shared/i18n';
 import { formatStamp, inputValueToStamp, isValidStamp, stampDay } from '../../../shared/time';
 import type { ChatOp, ChatSide } from '../../../shared/types';
+import { addDatePicker } from '../datePicker';
 import { imeKey } from '../ime';
 import { addGrip, addResizeHandles, deleteFigure, dispatchPaste, figureOf, figurePosOf, onFigureControl, paragraphAfter } from './figure';
 
@@ -281,8 +282,13 @@ function timeBox(view: EditorView, { id, day }: TimeEdit, time: string | null): 
     const input = document.createElement('input');
     input.type = type;
     input.value = value;
+    input.required = true; // 日历上不用“清除”：不标了，点后面的叉
     input.dataset.testid = `chat-${type}`;
-    row.append(input);
+    const box = document.createElement('div');
+    box.className = 'date-field';
+    box.append(input);
+    row.append(box);
+    addDatePicker(input);
     return input;
   };
   const date = field('date', time ? stampDay(time) : day);
@@ -427,7 +433,7 @@ function chatPlugin(): Plugin<TimeEdit | null> {
     view: () => ({
       update(view, prev) {
         const edit = editing(view.state);
-        if (edit && edit.id !== editing(prev)?.id) view.dom.querySelector<HTMLInputElement>('.jp-chat-time > [type="time"]')?.focus();
+        if (edit && edit.id !== editing(prev)?.id) view.dom.querySelector<HTMLInputElement>('.jp-chat-time [type="time"]')?.focus();
       },
     }),
     props: {

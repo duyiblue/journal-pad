@@ -32,6 +32,7 @@ import { availableLocalFonts, BUNDLED_FONTS, choiceLabel, fontLabel, namedSizes,
 import { Rich, useT } from '../i18n';
 import { imeKey } from '../ime';
 import { citeTarget, closeDialog, openDialog, useStore, type DialogState } from '../store';
+import { DateField } from './DateField';
 import { Modal } from './Modal';
 import { StatsDialog } from './StatsDialog';
 
@@ -872,14 +873,18 @@ function TimeRangeDialog(): React.JSX.Element {
     >
       <p className="hint">{t.timeRange.hint}</p>
       <div className="range-row">
-        <label>
-          <span className="field-label">{t.timeRange.from}</span>
-          <input className="text-input" type="date" value={from} max="9999-12-31" onChange={(e) => setFrom(e.target.value)} data-testid="range-from" />
-        </label>
-        <label>
-          <span className="field-label">{t.timeRange.to}</span>
-          <input className="text-input" type="date" value={to} max="9999-12-31" onChange={(e) => setTo(e.target.value)} data-testid="range-to" />
-        </label>
+        <div>
+          <label className="field-label" htmlFor="range-from">
+            {t.timeRange.from}
+          </label>
+          <DateField type="date" value={from} onChange={setFrom} id="range-from" testId="range-from" />
+        </div>
+        <div>
+          <label className="field-label" htmlFor="range-to">
+            {t.timeRange.to}
+          </label>
+          <DateField type="date" value={to} onChange={setTo} id="range-to" testId="range-to" />
+        </div>
       </div>
       {invalid && <div className="form-error">{t.timeRange.invalid}</div>}
     </Modal>

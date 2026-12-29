@@ -72,7 +72,7 @@ function record(el: Field): void {
 }
 
 /** 把值写进输入框，并让界面框架（它在监听 input 事件）知道值变了。 */
-function setValue(el: Field, value: string): void {
+export function setFieldValue(el: Field, value: string): void {
   const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
   const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
   applying = true;
@@ -93,7 +93,7 @@ export function fieldUndo(el: unknown, dir: 'undo' | 'redo'): boolean {
   if (next < 0 || next >= h.values.length) return false;
   h.index = next;
   h.lastAt = 0; // 接下来的输入另起一步
-  setValue(el, h.values[next]!);
+  setFieldValue(el, h.values[next]!);
   return true;
 }
 

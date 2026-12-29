@@ -56,6 +56,7 @@ export const en: Messages = {
 
   time: {
     weekdays: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
+    weekStart: 0,
     date: (y, m, d, weekday) => `${weekday ? `${weekday}, ` : ''}${MONTHS_SHORT[m - 1]} ${d}, ${y}`,
     yearMonth: (y, m) => `${MONTHS[m - 1]} ${y}`,
     year: (y) => String(y),
@@ -870,6 +871,17 @@ export const en: Messages = {
     noTags: 'None of these entries has a tag.',
     longest: 'Longest Entries',
     empty: 'No entries yet.',
+  },
+
+  datePicker: {
+    open: { date: 'Choose a date', time: 'Choose a time', 'datetime-local': 'Choose a date and time' },
+    previous: { days: 'Previous month', months: 'Previous year', years: 'Earlier years' },
+    next: { days: 'Next month', months: 'Next year', years: 'Later years' },
+    up: { days: 'Choose a month', months: 'Choose a year' },
+    today: 'Today',
+    clear: 'Clear',
+    hour: 'Hour',
+    minute: 'Min',
   },
 
   timeRange: {

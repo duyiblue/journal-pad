@@ -30,6 +30,7 @@ const nameOf = (run: Running): Locator => doc(run).locator('[data-jp-chat-name]'
 const labels = (run: Running): Locator => doc(run).locator('.jp-chat-time > span');
 const dateBox = (run: Running): Locator => run.page.getByTestId('chat-date');
 const timeBox = (run: Running): Locator => run.page.getByTestId('chat-time');
+const calendar = (run: Running): Locator => run.page.getByTestId('date-picker');
 
 /**
  * 正文最外层的大样：“p:文字”；一段聊天记录写成“名字: <对方说的 >我说的 #题注”，标着日期和时间的，前面多一个“[2026年12月5日 18:30]”。
@@ -286,20 +287,15 @@ test('日期和时间：从菜单里标，日期先填好，写几点就行；�
   await labels(r).click();
   await expect(timeBox(r)).toHaveValue('18:30');
   expect((await box(message(r, 1))).y).toBeCloseTo(below.y, 0);
-  // 点日期框右端的小日历，在弹出来的日历里选前一天：框不会因此收起。
-  // 日历是另外一个小窗口，页面上看不到它；别的测试窗口抢走焦点，它就没了，所以没选上就再点开一次。
-  await expect(async () => {
-    const day = await box(dateBox(r));
-    await page.mouse.click(day.x + day.width - 9, day.y + day.height / 2);
-    await page.waitForTimeout(300);
-    await page.keyboard.press('ArrowLeft');
-    await expect(dateBox(r)).toHaveValue('2026-12-04', { timeout: 500 });
-  }).toPass();
-  // 回车先收起日历，再收起输入框
-  await expect(async () => {
-    await page.keyboard.press('Enter');
-    await expect(dateBox(r)).toHaveCount(0, { timeout: 300 });
-  }).toPass();
+  // 点日期框右端的图标，在日历里选前一天：输入框不会因此收起。回车先收起日历，再收起输入框
+  await page.getByTestId('chat-date-open').click();
+  await page.keyboard.press('ArrowLeft');
+  await expect(dateBox(r)).toHaveValue('2026-12-04');
+  await page.keyboard.press('Enter');
+  await expect(calendar(r)).toHaveCount(0);
+  await expect(dateBox(r)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(dateBox(r)).toHaveCount(0);
   await expect(labels(r)).toHaveText('2026年12月4日 18:30');
 
   // 右键菜单里也有。日期跟前面标过的同一天
@@ -369,7 +365,7 @@ test('填日期和时间时去了别处：什么都没填就什么都不留，�
 
   // 一路按 Tab 走出去，也回到正文
   await labels(r).click();
-  for (let i = 0; i < 4; i++) await page.keyboard.press('Tab');
+  for (let i = 0; i < 3; i++) await page.keyboard.press('Tab'); // 几点、几分、叉
   await expect(doc(r)).toBeFocused();
   await expect(timeBox(r)).toHaveCount(0);
 });

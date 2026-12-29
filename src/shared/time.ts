@@ -82,6 +82,41 @@ export function weekdayOf(year: number, month: number, day: number): number {
   return d.getUTCDay();
 }
 
+/** 把一天（'YYYY-MM-DD'）拆成年、月、日。 */
+function dayParts(day: string): [year: number, month: number, day: number] {
+  return day.split('-').map(Number) as [number, number, number];
+}
+
+/** 'YYYY-MM-DD'；不在公元 1 年到 9999 年之间就是 null。 */
+function makeDay(year: number, month: number, day: number): string | null {
+  return year < 1 || year > 9999 ? null : `${pad(year, 4)}-${pad(month)}-${pad(day)}`;
+}
+
+/** 一天往后数 n 天；n 是负数就往前数。 */
+export function addDays(from: string, n: number): string | null {
+  const [year, month, day] = dayParts(from);
+  const d = new Date(0);
+  d.setUTCFullYear(year, month - 1, day + n);
+  return makeDay(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
+}
+
+/** 一天往后数 n 个月；那个月没有这一天的，是它的最后一天。 */
+export function addMonths(from: string, n: number): string | null {
+  const [y, m, day] = dayParts(from);
+  const months = y * 12 + m - 1 + n;
+  const year = Math.floor(months / 12);
+  const month = months - year * 12 + 1;
+  return makeDay(year, month, Math.min(day, daysInMonth(year, month)));
+}
+
+/** 一个月（'YYYY-MM'）的日历：六个星期，头尾是前后两个月的日子。weekStart：一星期从周几排起，0 是周日。 */
+export function monthGrid(month: string, weekStart: number): (string | null)[] {
+  const first = `${month}-01`;
+  const [y, m] = dayParts(first);
+  const before = (weekdayOf(y, m, 1) - weekStart + 7) % 7;
+  return Array.from({ length: 42 }, (_, i) => addDays(first, i - before));
+}
+
 /** 从一天到另一天隔了多久：满一个月的写成几年几个月，不满的写成几天。 */
 export interface Elapsed {
   years: number;

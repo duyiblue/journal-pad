@@ -1902,6 +1902,168 @@ body.resizing * {
   margin: 8px 0;
 }
 
+/*
+ * 日期、时间输入框（见 datePicker.ts）：输入框是浏览器自带的，它的图标不显示，换上自己的（.date-open），点开的是一个菜单（.date-picker）。
+ * 菜单在页面的最顶层，跟着输入框走：在它下面、和它左边对齐；下面放不下就到上面，右边放不下就改成右边对齐。
+ * 窗口矮得上下都放不下，就到它的右边、左边。
+ */
+@position-try --date-right {
+  position-area: right span-all;
+  margin: 0 4px;
+}
+@position-try --date-left {
+  position-area: left span-all;
+  margin: 0 4px;
+}
+.date-field {
+  position: relative;
+  display: flex;
+  anchor-name: --date-field;
+  anchor-scope: --date-field;
+}
+.date-field > input {
+  flex: 1;
+  min-width: 0;
+  padding-right: 32px;
+}
+.date-field > input::-webkit-calendar-picker-indicator {
+  display: none;
+}
+.date-open {
+  position: absolute;
+  inset: 0 5px 0 auto;
+  margin: auto;
+}
+.date-field .icon-btn {
+  padding: 0;
+}
+.date-field svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.date-picker {
+  position: fixed;
+  position-anchor: --date-field;
+  position-area: bottom span-right;
+  position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline, --date-right, --date-left;
+  position-visibility: anchors-visible;
+  inset: auto;
+  margin: 4px 0;
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px;
+  font: 13px/1.5 var(--ui-font);
+  color: var(--text);
+  cursor: default;
+}
+.date-head,
+.date-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.date-title {
+  height: 24px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 5px;
+  background: none;
+  font-weight: 600;
+}
+.date-title:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+/* 三种页面（日子、月份、年份）一样大：换来换去，框的大小不变。 */
+.date-grid {
+  display: grid;
+  width: 224px;
+  height: 196px;
+  margin: 4px 0;
+  grid-template-columns: repeat(3, 1fr);
+}
+.date-grid.days {
+  grid-template-columns: repeat(7, 1fr);
+}
+.date-label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  color: var(--text-3);
+}
+.date-cell {
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: none;
+  font-variant-numeric: tabular-nums;
+}
+.date-grid:not(.days) > .date-cell {
+  height: 32px;
+  margin: auto 3px;
+}
+.date-cell:hover {
+  background: var(--bg-hover);
+}
+.date-cell.outside {
+  color: var(--text-3);
+}
+.date-cell.today {
+  color: var(--accent);
+  font-weight: 600;
+}
+.date-cell.on {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+.date-foot {
+  padding: 0 6px;
+}
+.date-foot > :last-child {
+  margin-left: auto;
+}
+/* 钟点、分钟各一列，自己上下滚。和日历在一起时跟日历一样高；单独的时候是下面写的这么高。 */
+.date-times {
+  display: flex;
+  gap: 4px;
+  contain: size;
+  width: 92px;
+  min-height: 246px;
+}
+.date-calendar + .date-times {
+  width: 101px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border);
+}
+.date-column {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.date-column > .date-label {
+  flex: none;
+  height: 24px;
+}
+.date-list {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.date-list > .date-cell {
+  display: block;
+  width: 100%;
+  height: 26px;
+}
+
 /* 顺着引用跳走之后的“返回”条：在工具栏下面，不跟着正文滚动。 */
 .cite-trail {
   flex: none;
@@ -2900,9 +3062,11 @@ body.resizing * {
   background: var(--bg-hover);
   color: var(--text-2);
 }
-.jp-chat-time > input,
-.jp-chat-time > button {
+.jp-chat-time > .date-field {
   max-width: 100%;
+}
+.jp-chat-time input,
+.jp-chat-time > button {
   height: 1.8em;
   border: 1px solid var(--border-strong);
   border-radius: 4px;
@@ -2910,9 +3074,29 @@ body.resizing * {
   color: var(--text);
   font: inherit;
 }
-.jp-chat-time > input:focus {
+.jp-chat-time input {
+  padding: 0 1.5em 0 0.3em;
+}
+/* 纸面放大以后，浏览器把这里的字算得窄了一点，最后一个数字会被裁掉右边：给它留点余地。 */
+.jp-chat-time input::-webkit-datetime-edit {
+  padding: 0 0.3em 0 0;
+}
+.jp-chat-time input:focus {
   border-color: var(--accent);
   outline: none;
+}
+/* 输入框、它的图标跟着纸面放大缩小；弹出来的日历是界面控件，保持原大小。 */
+.jp-chat-time .date-open {
+  right: 0.1em;
+  width: 1.5em;
+  height: 1.5em;
+}
+.jp-chat-time .date-open > svg {
+  width: 1em;
+  height: 1em;
+}
+.jp-chat-time .date-picker {
+  zoom: calc(1 / var(--zoom, 1));
 }
 .jp-chat-time > button {
   width: 1.8em;

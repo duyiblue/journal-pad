@@ -94,7 +94,7 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
    (Electron only controls the right-click menu, and this app’s right-click menu doesn’t contain them anyway). For now this is explained in the README.
 8. **When switching the interface language, a few things don’t follow, or follow later.** Switching takes effect immediately, but toasts already showing and system prompts already open
    stay in the old language (toasts disappear within seconds, and a prompt shown again comes up in the new language); date and time inputs are Chromium controls, shown in the language at startup
-   (the `--lang` switch), so they change after reopening the app; the items macOS adds to menus on its own (those in item 7 above, and “Services”) and the system Open / Save panels
+   (the `--lang` switch), so they change after reopening the app (the calendar that pops up from them is the app’s own and changes at once); the items macOS adds to menus on its own (those in item 7 above, and “Services”) and the system Open / Save panels
    follow the macOS system language; and the app name at the far left of the menu bar is always “日本” (the app bundle’s name, which is also what Finder and the Dock show).
    All of these could be done, but would mean touching the bundle’s localization resources or the system preferences (`AppleLanguages`); not done yet.
 9. **The format painter keeps to Word’s rules, with lists left out.** Text formatting is always carried; the paragraph’s alignment only when whole paragraphs are involved

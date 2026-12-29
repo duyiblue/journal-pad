@@ -4,10 +4,13 @@ import { Vault } from '../../src/main/vault';
 import { compileQuery, countMatches, findAll, makeSnippet } from '../../src/shared/search';
 import { countText, DEFAULT_ALIGN, describeText, docToLines, docToText, EMPTY_DOC, hasContent, makeExcerpt } from '../../src/shared/text';
 import {
+  addDays,
+  addMonths,
   formatStampCompact,
   formatStampDate,
   inputValueToStamp,
   isValidStamp,
+  monthGrid,
   stampToInputValue,
   stampWeekday,
   toLocalStamp,
@@ -296,6 +299,42 @@ describe('固有时间', () => {
     expect(inputValueToStamp('')).toBeNull();
     expect(inputValueToStamp('2026-02-31T08:15')).toBeNull();
     expect(inputValueToStamp('12026-02-01T08:15')).toBeNull();
+  });
+
+  it('往前、往后数日子和月份：跨月、跨年、闰年都对；那个月没有这一天，就是它的最后一天', () => {
+    expect(addDays('2026-12-28', 0)).toBe('2026-12-28');
+    expect(addDays('2026-12-28', 7)).toBe('2027-01-04');
+    expect(addDays('2026-03-01', -1)).toBe('2026-02-28');
+    expect(addDays('2024-03-01', -1)).toBe('2024-02-29');
+    expect(addMonths('2026-12-28', 1)).toBe('2027-01-28');
+    expect(addMonths('2026-01-31', 1)).toBe('2026-02-28');
+    expect(addMonths('2026-01-31', -1)).toBe('2025-12-31');
+    expect(addMonths('2024-02-29', 12)).toBe('2025-02-28');
+    expect(addMonths('2026-12-01', -144)).toBe('2014-12-01');
+    // 只有公元 1 年到 9999 年：固有时间写不下别的
+    expect(addDays('0001-01-01', -1)).toBeNull();
+    expect(addDays('9999-12-31', 1)).toBeNull();
+    expect(addMonths('0001-01-15', -1)).toBeNull();
+    expect(addMonths('9999-12-15', 1)).toBeNull();
+    expect(addMonths('0099-12-31', 2)).toBe('0100-02-28');
+  });
+
+  it('一个月的日历：六个星期接连不断，从周一或周日排起，1 号在它那个星期里', () => {
+    for (const weekStart of [0, 1]) {
+      for (const month of ['2026-12', '2026-02', '2024-02', '2027-01', '2021-02']) {
+        const grid = monthGrid(month, weekStart);
+        expect(grid).toHaveLength(42);
+        expect(new Date(`${grid[0]}T00:00:00Z`).getUTCDay(), `${month} 从周 ${weekStart} 排起`).toBe(weekStart);
+        grid.forEach((day, i) => expect(day).toBe(addDays(grid[0]!, i)));
+        expect(grid.slice(0, 7)).toContain(`${month}-01`);
+        expect(grid).toContain(addDays(addMonths(`${month}-01`, 1)!, -1)); // 月底也在里面
+      }
+    }
+    expect(monthGrid('2026-12', 1).slice(0, 2)).toEqual(['2026-11-30', '2026-12-01']);
+    expect(monthGrid('2026-12', 0).slice(0, 3)).toEqual(['2026-11-29', '2026-11-30', '2026-12-01']);
+    // 最前、最后一个月：外面的格子空着
+    expect(monthGrid('0001-01', 0).slice(0, 2)).toEqual([null, '0001-01-01']);
+    expect(monthGrid('9999-12', 1).filter((day) => day === null)).toHaveLength(9);
   });
 
   it('格式化与星期（与时区无关）', () => {

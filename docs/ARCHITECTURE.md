@@ -525,6 +525,14 @@ These were all learned the hard way; please keep them when changing the interfac
   With the bubbles themselves as the blocks, the browser puts it in the next one.
   *Pasting* (`fitPasted` in `figure.ts`, `pasteMessages`): a copy of several messages arrives still wrapped in its `figure` and `chat`, which is how it is recognized (`partOfFigure`).
   Pasted into the text it becomes a chat of its own; pasted into a message, the messages go after it, each with its speaker. Any other text pasted into a message becomes lines of that one message, as in a caption.
+- **What pops up from a date or time field is drawn by the app.** The fields themselves are the browser’s (`<input type="date">` and the like): the year, month and day are typed one after the other, in the order the language uses.
+  But the calendar Chromium opens from them is a separate little window with square corners that no style sheet reaches, so it never looked like the app’s other menus.
+  `addDatePicker` (`datePicker.ts`) hides Chromium’s icon, puts in one of its own, and opens a calendar, with the hours and minutes beside it, that is an ordinary `.menu`. It also takes over the keys that open Chromium’s (Space, F4, ⌥↓), which work even with the icon hidden.
+  It is plain DOM instead of React because one of its three places is inside the text (the time of a chat message); the entry date and the time range filter use it through `DateField`. A new date field must go through one of the two, or Chromium’s calendar is back.
+  *The focus stays in the field.* A click in the calendar writes into the field and sends an `input` event, just like typing, so whoever listens to the field needn’t know about the calendar, and the calendar follows what is typed.
+  While it is open, its keys (arrows, Page Up and Down, Enter, Esc) are caught on `window` in the capture phase, ahead of the popover or dialog around it, which would otherwise take the same Esc and close too. It closes when the focus leaves the field.
+  A day picked by double-clicking closes it with the first click; the second would land on whatever is underneath, possibly a dialog’s Cancel, and is swallowed.
+  *It is in the browser’s top layer* (the `popover` attribute), so neither the editor nor a dialog clips it, and the style sheet places it with anchor positioning: below the field, else above it, else beside it. It stays at interface size when the page is zoomed.
 - **The right-click menu in the text is chosen by the interface.** Only the interface knows whether the click was on an image, in a table or in a chat, so the editor handles `contextmenu` itself:
   a right-click on an image selects it, one outside the selection moves the cursor there, and then `contextMenu` asks the main process to pop up a native menu with exactly those items
   (cut, copy and paste always; a note, saying whether it will be on the selected passage or on the whole entry; “Save Image As…”; the operations of the table or chat, greyed where they can’t apply, none of them in a read-only entry). Its items come back as ordinary commands.
@@ -555,8 +563,9 @@ The interface has Chinese and English text, both compiled into the program (the 
   and that is the message the interface shows.
 - **User content is never translated.** Categories, tags and titles are the user’s data, and switching languages doesn’t touch them. The only data the app names itself is the fallback “Recovered Entries” category created when saving
   (`Vault.repairReferences`): it’s named in the language of that moment, and later repairs recognize the name in either language instead of creating a second one.
-- **Things fixed at startup.** Controls that Chromium draws itself (date and time inputs and their pop-up calendars) use the language given by the `--lang` startup switch:
+- **Things fixed at startup.** Controls that Chromium draws itself (date and time inputs) use the language given by the `--lang` startup switch:
   `index.ts` reads the configuration before `ready` and sets it. If the language is changed while the app is running, these controls follow at the next launch.
+  The calendar that pops up from them is the app’s own and follows at once (section 6); on which day its weeks start belongs to the strings (`time.weekStart`).
   The items macOS adds to menus on its own (Writing Tools, Dictation, Emoji & Symbols…) and the system Open / Save panels follow the macOS system language, which the app can’t control.
 - **Tests.** `tests/unit/i18n.test.ts`: the two sets of strings match item for item; the English set contains no Chinese; strings with parameters can be generated in both languages without dropping any parameter; markup is balanced;
   and it scans `src` with a syntax tree, failing on any Chinese in string literals or JSX text outside the string catalogs (the few that aren’t interface text are listed one by one in the test).
@@ -598,7 +607,8 @@ src/main/
                  images.ts (adding images, HEIC conversion)
   index.ts       entry point: offline hardening, single instance, lifecycle
 src/preload/     the narrow bridge to the interface
-src/renderer/    the interface; src/editor/ holds the editor: the document model (extensions.ts),
+src/renderer/    the interface, with the calendar of the date and time fields (datePicker.ts);
+                 src/editor/ holds the editor: the document model (extensions.ts),
                  objects (figure.ts, image.ts, table.ts, chat.ts, images.ts), citations, notes, describing
                  a passage and finding it again (passage.ts), find, the format painter, pasting (paste.ts)
 tests/unit/      storage, model, search and more (vitest; includes interoperability tests with the
@@ -677,6 +687,9 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   the HEIC original coming back out through “Save Image As…”, no plaintext on disk, `kill -9` with an unsaved image, the history preview, a read-only entry, and a narrow window at 300 %.
   `chat.e2e.ts` does the same for chats: laying out the messages before inserting, writing one with Enter and Tab, which side the bubbles are on, a click beside a bubble, an input method, both menus, setting, changing and removing the date and time of a message and leaving halfway,
   the clipboard, saving and reopening, `kill -9`, the history preview, a read-only entry, and a narrow window at 300 %.
+  `date-picker.e2e.ts` covers the calendar in its three places: that it looks like the other menus in both appearances and that Chromium’s own never opens, picking days, months, years and times with the mouse and the keyboard,
+  that closing it leaves the menu or dialog around it open, a double click, losing the focus, English and a language switch while it is open,
+  and that it stays inside the window, at its own size and off its field, in a default-sized and in the smallest window at 50, 100 and 300 %.
   `stats.e2e.ts` goes through the word count: the details from the status bar (with a selection, which survives the dialog), closing it with a click outside, the totals in the entry list and how they follow filters and search,
   sorting by word count, the differences in the version history, and the page for the whole file with both ways of looking at a year.
   `guards.e2e.ts` specifically verifies that “what mustn’t happen really doesn’t”: the page behind a dialog can’t be reached, a click outside a dialog doesn’t lose what was typed in it, read-only entries can’t be changed, undo doesn’t leak elsewhere, keys during IME candidate selection aren’t stolen, sync failures are never reported as saved, the page can’t be used until a discard has finished, and so on.

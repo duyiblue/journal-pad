@@ -53,6 +53,8 @@ export const zh = {
 
   time: {
     weekdays: ['周日', '周一', '周二', '周三', '周四', '周五', '周六'],
+    /** 选日期的日历上，一星期从周几排起（0 是周日）。 */
+    weekStart: 1,
     /** 2026年12月8日（weekday 不为 null 时后面跟上星期） */
     date: (y: number, m: number, d: number, weekday: string | null) => `${y}年${m}月${d}日${weekday ? ` ${weekday}` : ''}`,
     yearMonth: (y: number, m: number) => `${y}年${m}月`,
@@ -937,6 +939,20 @@ export const zh = {
     noTags: '这些文章都没有标签。',
     longest: '最长的文章',
     empty: '还没有文章。',
+  },
+
+  /** 日期、时间输入框右端的图标，和点开它弹出来的日历（见 datePicker.ts）。 */
+  datePicker: {
+    open: { date: '选日期', time: '选时间', 'datetime-local': '选日期和时间' },
+    /** 日历上往前、往后翻一页：一页是一个月的日子、一年的月份，或者十二个年份。 */
+    previous: { days: '上个月', months: '前一年', years: '更早的年份' },
+    next: { days: '下个月', months: '后一年', years: '更晚的年份' },
+    /** 点日历上面的标题：从日子换到月份，从月份换到年份。 */
+    up: { days: '选月份', months: '选年份' },
+    today: '今天',
+    clear: '清除',
+    hour: '时',
+    minute: '分',
   },
 
   timeRange: {

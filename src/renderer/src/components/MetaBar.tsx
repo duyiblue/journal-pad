@@ -11,6 +11,7 @@ import type { ArticleMeta } from '../../../shared/types';
 import { createTag, patchArticle, promptNewCategory } from '../actions';
 import { useT } from '../i18n';
 import { useStore } from '../store';
+import { DateField } from './DateField';
 import { NotesToggle } from './Notes';
 import { Popover } from './Popover';
 
@@ -171,15 +172,14 @@ function InherentPicker({ meta, disabled }: { meta: ArticleMeta; disabled: boole
         <div className="menu time-menu" data-testid="inherent-menu">
           <div className="menu-title">{t.meta.inherent}</div>
           <p className="menu-note">{t.meta.inherentNote}</p>
-          <input
-            className="text-input"
+          <DateField
             type="datetime-local"
             value={draft}
-            max="9999-12-31T23:59"
-            data-testid="inherent-input"
-            onChange={(e) => {
-              setDraft(e.target.value);
-              const stamp = inputValueToStamp(e.target.value, meta.inherent);
+            required
+            testId="inherent-input"
+            onChange={(value) => {
+              setDraft(value);
+              const stamp = inputValueToStamp(value, meta.inherent);
               if (stamp) set(stamp);
             }}
           />
