@@ -200,6 +200,8 @@ These were all learned the hard way; please keep them when changing the interfac
   and those whose changes take effect at once (default font and size, managing categories and tags). While a category or tag is being renamed, the click only finishes the rename,
   because the reason a name was refused is shown in its row. Dialogs that are filled in and then submitted, or that ask for a decision, stay: a stray click must not throw away what was typed.
   While there is content to recover, the recovery dialog stays up, and no other dialog or menu command can push it aside.
+  When a dialog appears or goes away, something else is suddenly under the pointer, and the second click of a double-click would land on it: from a row of one list on a row of the next, or on the entry list behind.
+  So `Modal` swallows it (`ignoreSecondClick`), and so does the calendar of the date fields.
 - **Check the target before acting.** Whenever a dialog or menu command “does something to a particular entry” (restoring a version, deleting…),
   check at execution time that the entry on screen is exactly that one (`restoreVersion` is an example); never assume the user touched nothing after the dialog opened.
 - **Each undo history minds its own business.** Undo in the body text is ProseMirror’s, one history per entry; the title field, search box, find box and the inputs in dialogs
@@ -563,7 +565,7 @@ These were all learned the hard way; please keep them when changing the interfac
   It is plain DOM instead of React because one of its three places is inside the text (the time of a chat message); the entry date and the time range filter use it through `DateField`. A new date field must go through one of the two, or Chromium’s calendar is back.
   *The focus stays in the field.* A click in the calendar writes into the field and sends an `input` event, just like typing, so whoever listens to the field needn’t know about the calendar, and the calendar follows what is typed.
   While it is open, its keys (arrows, Page Up and Down, Enter, Esc) are caught on `window` in the capture phase, ahead of the popover or dialog around it, which would otherwise take the same Esc and close too. It closes when the focus leaves the field.
-  A day picked by double-clicking closes it with the first click; the second would land on whatever is underneath, possibly a dialog’s Cancel, and is swallowed.
+  A day picked by double-clicking closes it with the first click; the second would land on whatever is underneath, possibly a dialog’s Cancel, and is swallowed (`secondClick.ts`).
   *It is in the browser’s top layer* (the `popover` attribute), so neither the editor nor a dialog clips it, and the style sheet places it with anchor positioning: below the field, else above it, else beside it. It stays at interface size when the page is zoomed.
 - **The right-click menu in the text is chosen by the interface.** Only the interface knows whether the click was on an image, in a table or in a chat, so the editor handles `contextmenu` itself:
   a right-click on an image selects it, one outside the selection moves the cursor there, and then `contextMenu` asks the main process to pop up a native menu with exactly those items
@@ -712,7 +714,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   typing next to a citation with an input method, saving and reopening, the Trash and permanent deletion, the clipboard (the cited passage stays out of it),
   the brush, the history preview, and the English interface.
   It also checks that at the default window size the toolbar still fits on one row.
-  `cited.e2e.ts` goes from the count below the title to the chart and the list, to a citation far down in another entry and back to the same row, by mouse and by keyboard; it also covers picking a year, the ranking and its two ways in, the Trash and the prompt, reopening the file, the English interface,
+  `cited.e2e.ts` goes from the count below the title to the chart and the list, to a citation far down in another entry and back to the same row, by mouse and by keyboard; it also covers picking a year, the ranking and its two ways in, a double-click, the Trash and the prompt, reopening the file, the English interface,
   and the smallest window with twenty years of citations and a very long title.
   `notes.e2e.ts` does it for notes: writing one with the mouse and with only the keyboard (an input method included), where it is drawn, adding, editing and deleting, the click that ends a note still reaching its button,
   the cursor, selections and the clipboard passing over notes, the keys that go to the end of the text with a note on the last paragraph, a deleted passage, undo, and a cut one pasted elsewhere, an image arriving while a note is written, `kill -9` with an unsaved note, hiding notes and finding them again in the list, the sidebar and both searches,

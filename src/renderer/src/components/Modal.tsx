@@ -2,6 +2,7 @@ import { X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useT } from '../i18n';
 import { imeKey } from '../ime';
+import { ignoreSecondClick } from '../secondClick';
 
 /** 第一个对话框打开之前，焦点在页面的哪里。全部对话框关掉之后放回去。 */
 let focusBeforeDialogs: HTMLElement | null = null;
@@ -51,6 +52,12 @@ export function Modal(props: {
     };
   }, []);
 
+  // 对话框一出来、一收起，指针底下的东西就换了：双击的第二下不算
+  useEffect(() => {
+    ignoreSecondClick();
+    return ignoreSecondClick;
+  }, []);
+
   useEffect(() => {
     if (!onClose) return;
     const onKey = (e: KeyboardEvent): void => {
@@ -85,9 +92,8 @@ export function Modal(props: {
 
   return (
     <div className="modal-overlay" onKeyDown={onTab}>
-      {/* 外面这一片单独是一个元素：按下和松开都在它上面，浏览器才算点了它。在对话框里按住、拖到外面才松开的（或者反过来）不算。
-          双击状态栏上的字数时，第一下打开对话框，第二下就落在这里：连击的后几下也不算。 */}
-      {props.closeOnOutsideClick && <div className="modal-outside" onClick={(e) => e.detail < 2 && onClose?.()} />}
+      {/* 外面这一片单独是一个元素：按下和松开都在它上面，浏览器才算点了它。在对话框里按住、拖到外面才松开的（或者反过来）不算。 */}
+      {props.closeOnOutsideClick && <div className="modal-outside" onClick={onClose} />}
       <div
         className="modal"
         ref={boxRef}

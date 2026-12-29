@@ -229,6 +229,30 @@ test('被引排名：菜单、工具栏上都能打开；多的在前；点一�
   await expect(back()).toHaveCount(0);
 });
 
+test('习惯双击的人：第二下落在新露出来的东西上，不算——不会跳到别的文章去，也不会把对话框关掉', async () => {
+  r = await launch();
+  await createFile(r);
+  const { page } = r;
+  await fourCiting();
+  // 排名里双击一行：打开的是它的被引列表；第二下正落在列表里的某一行上
+  await sendCommand(r, 'showRanking');
+  await ranks().first().dblclick();
+  await expect(places()).toHaveCount(5);
+  await page.waitForTimeout(300);
+  await expect(dialog()).toBeVisible();
+  await expect(title()).toHaveValue('周末去了海边');
+  // 列表里双击一处：对话框收起，第二下落在底下的文章列表上
+  const at = (await places().nth(3).boundingBox())!;
+  await page.mouse.dblclick(at.x + 12, at.y + at.height / 2);
+  await expect(title()).toHaveValue('婚礼');
+  await page.waitForTimeout(300);
+  await expect(title()).toHaveValue('婚礼');
+  await expect(back()).toHaveText('返回《周末去了海边》的被引列表');
+  // 之后另外点的一下照常算
+  await row('搬家').click();
+  await expect(title()).toHaveValue('搬家');
+});
+
 test('回收站里的文章不算；永久删除一篇还被引用着的，问的时候会说一声', async () => {
   r = await launch();
   await createFile(r);

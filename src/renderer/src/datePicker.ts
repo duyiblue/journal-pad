@@ -17,6 +17,7 @@ import { onLangChange, t } from '../../shared/i18n';
 import { addDays, addMonths, formatStampDate, monthGrid, stampDay, stampMonth, toLocalStamp } from '../../shared/time';
 import { setFieldValue } from './fieldHistory';
 import { imeKey } from './ime';
+import { ignoreSecondClick } from './secondClick';
 
 /** 日历的三种页面：一格是一天、一个月、一年。点上面的标题，往大一级走。 */
 type View = 'days' | 'months' | 'years';
@@ -79,20 +80,6 @@ function button(className: string, testId: string, content: Node | string, onCli
 function choose(cell: HTMLElement, on: boolean): void {
   cell.classList.toggle('on', on);
   cell.ariaPressed = String(on);
-}
-
-/** 双击一天的时候，第一下已经选好、收起了框，第二下会落在底下的东西上（比如对话框的“取消”）：不算。 */
-function ignoreSecondClick(): void {
-  const waiting = new AbortController();
-  for (const type of ['mousedown', 'mouseup', 'click', 'dblclick'] as const) {
-    const listener = (e: MouseEvent): void => {
-      if (e.detail > 1) {
-        e.preventDefault();
-        e.stopPropagation();
-      } else if (type === 'mousedown') waiting.abort(); // 另外点的一下
-    };
-    window.addEventListener(type, listener, { capture: true, signal: waiting.signal });
-  }
 }
 
 /** 打开 input 的框，放进 field 里。返回：收起它。 */
