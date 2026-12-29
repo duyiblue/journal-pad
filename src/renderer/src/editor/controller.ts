@@ -28,6 +28,7 @@ import {
 } from '../../../shared/text';
 import type { ArticleInput, ArticleMeta, Change, ChatOp, ChatSide, CiteShow, CiteStyle, DocJson, Note, TableOp } from '../../../shared/types';
 import type { Range } from '../../../shared/search';
+import { citeStyle } from '../../../shared/cite';
 import { t } from '../../../shared/i18n';
 import { stampDay } from '../../../shared/time';
 import { api, errorCode, errorMessage, reportError } from '../api';
@@ -41,7 +42,6 @@ import {
   refreshCitations,
   sourceOf,
   stripPassage,
-  styleOf,
   type CiteSource,
   type CiteTarget,
 } from './citation';
@@ -533,7 +533,7 @@ export class EditorController {
 
     let cite: EditorSnapshot['cite'] = null;
     for (const { node } of citationsAt(state)) {
-      const style = styleOf(node);
+      const style = citeStyle(node.attrs);
       if (cite === null) cite = { count: 1, target: sourceOf(node).target, ...style };
       else {
         cite.count++;
@@ -1223,6 +1223,23 @@ export class EditorController {
     // 让这段话的开头出现在编辑区上方（上面留出的那一点空当是样式表里 .editor-scroll 的 scroll-padding）。
     this.scrollTo(() => view.dom.querySelector('.jp-cited')?.scrollIntoView({ block: 'start', inline: 'nearest' }));
     return true;
+  }
+
+  /**
+   * 屏幕上这篇引用了 target：把其中第 nth 处引用标出来、滚到眼前，光标放在它后面。从“被引用”的列表跳过来时用。
+   * 没有这一处（列表打开之后正文又改了）：什么都不动。
+   */
+  showCitation(target: string, nth: number): void {
+    const view = this.editor.view;
+    const found: number[] = [];
+    view.state.doc.descendants((node, pos) => {
+      if (node.type.name === 'citation' && node.attrs.target === target) found.push(pos);
+    });
+    const from = found[nth];
+    if (from === undefined) return;
+    const range = { from, to: from + 1 };
+    view.dispatch(markPassage(view.state.tr.setSelection(TextSelection.create(view.state.doc, range.to)), range));
+    this.scrollTo(() => view.dom.querySelector('.jp-cited')?.scrollIntoView({ block: 'center', inline: 'nearest' }));
   }
 
   /** 把光标放到正文里的 pos 处（超出范围就取最近的能放光标的地方），并让那里看得见。跳回引用处时用。 */

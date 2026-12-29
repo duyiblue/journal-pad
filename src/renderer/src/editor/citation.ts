@@ -17,17 +17,19 @@
  *
  * 记下的那段话只留在文件里（加密的）和这个窗口的内存里：连同引用一起复制文字时，它不进剪贴板（见下面的 carry）。
  *
- * 怎么引（“复制为引用 / 粘贴引用”）在 EditorController，点了之后怎么跳、怎么回来在 actions.ts。
+ * 怎么引（“复制为引用 / 粘贴引用”）在 EditorController，点了之后怎么跳、怎么回来在 actions.ts；
+ * 倒过来找“谁引用了这一篇”，在 shared/cite.ts（到正文里去找）和 cited.ts（数有几篇）。
  */
 
 import { Node } from '@tiptap/core';
 import type { Node as PMNode } from '@tiptap/pm/model';
 import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state';
 import { Decoration, DecorationSet, type NodeView } from '@tiptap/pm/view';
+import { citeLabel, citeStyle } from '../../../shared/cite';
 import { t } from '../../../shared/i18n';
 import { hasContent, makeExcerpt } from '../../../shared/text';
 import { formatStampDate } from '../../../shared/time';
-import { CITE_SHOWS, type CiteShow, type CiteStyle, type DocJson } from '../../../shared/types';
+import type { DocJson } from '../../../shared/types';
 
 /** 引的是什么：哪篇文章，其中哪段话（整篇则没有）。 */
 export interface CiteSource {
@@ -60,17 +62,8 @@ export interface CiteHost {
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 // ---------------------------------------------------------------------------
-// 显示成什么
+// 引的是什么，怎么说明它（显示成什么字见 shared/cite.ts 的 citeLabel）
 // ---------------------------------------------------------------------------
-
-function isShow(value: unknown): value is CiteShow {
-  return (CITE_SHOWS as readonly unknown[]).includes(value);
-}
-
-export function styleOf(node: PMNode): CiteStyle {
-  // 不认识的写法（比如以后的版本加的）按最基本的样子显示；节点里原来的值不动。
-  return { show: isShow(node.attrs.show) ? node.attrs.show : 'date', paren: node.attrs.paren !== false };
-}
 
 export function sourceOf(node: PMNode): CiteSource {
   const { target, quote, before, after } = node.attrs as Record<string, unknown>;
@@ -80,21 +73,6 @@ export function sourceOf(node: PMNode): CiteSource {
     before: typeof before === 'string' ? before : '',
     after: typeof after === 'string' ? after : '',
   };
-}
-
-/**
- * 一处引用在正文里显示的字，例如“（2026年12月5日）”“《周末去了海边》”。
- * 标点（括号、书名号）和日期的写法跟着界面语言；没有标题的文章，哪种样子都只写日期。
- */
-export function citeLabel(style: CiteStyle, target: CiteTarget | null): string {
-  const m = t().cite;
-  const wrap = (inner: string): string => (style.paren ? m.paren(inner) : inner);
-  if (!target) return wrap(m.missing);
-  const date = formatStampDate(target.inherent, false);
-  if (target.title === '' || style.show === 'date') return wrap(date);
-  const title = m.titled(target.title);
-  if (style.show === 'title') return wrap(title);
-  return style.paren ? m.bothParen(title, date) : m.both(title, date);
 }
 
 /** 把一段话缩成一行、最多 max 个字（给提示、菜单用）。 */
@@ -175,7 +153,7 @@ class CiteView implements NodeView {
   render(): void {
     const cite = sourceOf(this.node);
     const target = this.host.lookup(cite.target);
-    const label = citeLabel(styleOf(this.node), target);
+    const label = citeLabel(citeStyle(this.node.attrs), target);
     const tip = this.host.follow ? citeTip(cite, target) : '';
     if (this.dom.textContent !== label) this.dom.textContent = label;
     if (this.dom.title !== tip) this.dom.title = tip;
@@ -287,7 +265,7 @@ export function dropCarried(): void {
 }
 
 export function Citation(host: CiteHost): Node {
-  const labelOf = (node: PMNode): string => citeLabel(styleOf(node), host.lookup(sourceOf(node).target));
+  const labelOf = (node: PMNode): string => citeLabel(citeStyle(node.attrs), host.lookup(sourceOf(node).target));
 
   return Node.create({
     name: 'citation',
@@ -330,10 +308,7 @@ export function Citation(host: CiteHost): Node {
         show: {
           default: 'date',
           validate: 'string',
-          parseHTML: (element: HTMLElement) => {
-            const value = element.getAttribute('data-show');
-            return isShow(value) ? value : 'date';
-          },
+          parseHTML: (element: HTMLElement) => citeStyle({ show: element.getAttribute('data-show') }).show,
           renderHTML: (attrs: Record<string, unknown>) => ({ 'data-show': attrs.show }),
         },
         paren: {

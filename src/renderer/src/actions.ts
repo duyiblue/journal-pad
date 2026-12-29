@@ -8,6 +8,7 @@ import type { SearchOptions } from '../../shared/search';
 import { formatStampDate, stampDay, stampMonth, stampYear, toLocalStamp } from '../../shared/time';
 import type { ArticlePatch, ChatOp, CiteStyle, DocJson, OpenResult, Prefs, SaveResult, SessionState, TableOp } from '../../shared/types';
 import { api, bridge, errorCode, errorMessage, reportError } from './api';
+import { citedCounts, citingOf } from './cited';
 import { matchesFilter, sortArticles, type Nav, type TimeSel } from './derive';
 import { NEW_CHAT } from './editor/chat';
 import { brief, refreshCitations, type CiteSource } from './editor/citation';
@@ -29,6 +30,7 @@ import {
   toast,
   useStore,
   type AppState,
+  type CitedList,
 } from './store';
 
 export const ZOOM_STEPS = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300];
@@ -132,6 +134,9 @@ function showLanguage(lang: Lang, done = true): void {
   if (lang !== getLang()) {
     setLang(lang); // 用到文案的组件随之重画（见 i18n.tsx 的 useT）
     controller.relabel();
+    // 被引列表里各处引用显示的字，是主进程写好交过来的：重新取
+    const { dialog } = getState();
+    if (dialog?.kind === 'cited') void openCited(dialog.list);
   }
   applyDocumentLang(getLang());
   if (done && getState().chooseLanguage) setState({ chooseLanguage: false });
@@ -775,6 +780,39 @@ export async function followCitation(cite: CiteSource, after: number): Promise<v
   if (!controller.showPassage(cite)) toast(t().cite.passageGone, 'info', 7000);
 }
 
+/**
+ * 打开一篇文章的被引列表。在哪儿引用了它要问主进程，取来了再打开：对话框一出来就是完整的，不会先矮着、又长高一截。
+ */
+export async function openCited(list: CitedList): Promise<void> {
+  const seq = selectSeq;
+  const { dialog } = getState();
+  try {
+    await controller.flush(); // 屏幕上这篇里刚粘贴、刚删掉的引用也算数
+    const ids = citingOf(getState().articles.values(), list.articleId).map((a) => a.id);
+    const places = await api.getCitePlaces(list.articleId, ids);
+    const now = getState();
+    // 等的这一会儿用户点了别的文章、打开了别的对话框，或者这篇没有了：不再打开
+    if (seq !== selectSeq || now.dialog !== dialog || now.busy !== null || !now.articles.has(list.articleId)) return;
+    openDialog({ kind: 'cited', list, places: new Map(ids.map((id, i) => [id, places[i] ?? []])) });
+  } catch (err) {
+    fail('generic', err);
+  }
+}
+
+/**
+ * 在一篇文章的被引列表（list）里点了一篇文章：对话框关掉，打开它。点的是其中一处引用的话，nth 是它引用这一篇的第几处：标出来、滚到眼前。
+ * 和点正文里的引用一样记下来路：“返回”回到现在这篇，列表也重新打开，停在 list 说的那一行。
+ */
+export async function openFromCited(list: CitedList, id: string, nth?: number): Promise<void> {
+  const from = getState().currentId;
+  closeDialog();
+  if (!(await arriveAt(id))) return;
+  // 原来屏幕上那篇已经没有了（是空白草稿，一离开就清掉了），或者本来就什么都没开着：回到列表说的那一篇
+  pushCiteLeap({ articleId: from !== null && getState().articles.has(from) ? from : list.articleId, cited: list });
+  if (nth !== undefined) controller.showCitation(list.articleId, nth);
+  requestFocus('body');
+}
+
 /** 返回：回到最近一次顺着引用跳走之前的地方。 */
 export async function citeBack(): Promise<void> {
   const trail = getState().citeTrail;
@@ -783,6 +821,12 @@ export async function citeBack(): Promise<void> {
   // 先把这一步拿掉：连按两次“返回”就是往回走两步。
   setState({ citeTrail: trail.slice(0, -1) });
   if (!(await arriveAt(leap.articleId))) return;
+  if ('cited' in leap) {
+    // 焦点先放回正文（按的是“返回”按钮的话，它马上就不在了）：对话框关掉之后，焦点回到打开它之前的地方
+    controller.focus();
+    await openCited(leap.cited);
+    return;
+  }
   controller.revealAt(leap.pos);
   // 回来是为了接着写：把输入焦点也放回正文（按的是“返回”按钮的话，焦点原本在按钮上）。
   requestFocus('body');
@@ -907,10 +951,11 @@ export async function purgeArticle(id: string): Promise<void> {
   const meta = getState().articles.get(id);
   if (!meta) return;
   const m = t();
+  const citedBy = citedCounts(getState().articles.values()).get(id);
   const choice = await api.confirm({
     type: 'warning',
     message: m.actions.purgeQuestion(titleOf(meta.title)),
-    detail: m.actions.purgeDetail,
+    detail: m.actions.purgeDetail + (citedBy ? `\n\n${m.cited.purgeWarning(citedBy)}` : ''),
     buttons: [m.actions.purge, m.common.cancel],
     defaultId: 1,
     cancelId: 1,
@@ -939,10 +984,12 @@ export async function emptyTrash(): Promise<void> {
   const ids = [...getState().articles.values()].filter((a) => a.deletedAt !== null).map((a) => a.id);
   if (ids.length === 0) return;
   const m = t();
+  const counts = citedCounts(getState().articles.values());
+  const cited = ids.filter((id) => counts.has(id)).length;
   const choice = await api.confirm({
     type: 'warning',
     message: m.actions.emptyTrashQuestion(ids.length),
-    detail: m.actions.emptyTrashDetail,
+    detail: m.actions.emptyTrashDetail + (cited ? `\n\n${m.cited.emptyTrashWarning(cited)}` : ''),
     buttons: [m.actions.emptyTrash, m.common.cancel],
     defaultId: 1,
     cancelId: 1,
@@ -1377,6 +1424,9 @@ export async function runCommand(cmd: Command): Promise<void> {
       break;
     case 'showStats':
       openDialog({ kind: 'stats', tab: s.currentId ? 'entry' : 'file', scope: 'all' });
+      break;
+    case 'showRanking':
+      openDialog({ kind: 'ranking' });
       break;
     case 'manage':
       openDialog({ kind: 'manage', tab: 'categories' });

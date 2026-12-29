@@ -72,7 +72,8 @@ function pick<T>(list: readonly T[]): T {
   return list[Math.floor(rand() * list.length)]!;
 }
 
-function makeDoc(i: number): DocJson {
+/** 第 i 篇的正文。cited：第一段末尾引用的那篇。 */
+function makeDoc(i: number, cited: string | undefined): DocJson {
   const paragraphs = 2 + Math.floor(rand() * 7);
   const content: DocJson[] = [];
   for (let p = 0; p < paragraphs; p++) {
@@ -86,6 +87,7 @@ function makeDoc(i: number): DocJson {
         { type: 'text', text: text.slice(6) },
       ];
     }
+    if (p === 0 && cited) node.content!.push({ type: 'citation', attrs: { target: cited, quote: null, before: '', after: '', show: 'date', paren: true } });
     content.push(node);
   }
   if (i === 7777) content.push({ type: 'paragraph', attrs: { textAlign: DEFAULT_ALIGN }, content: [{ type: 'text', text: TEXT.needle }] });
@@ -101,19 +103,23 @@ describe.skipIf(!out)('生成大文件', () => {
     const cats = TEXT.categories.map((c) => s.vault.addCategory(c, now).id);
     const tags = TEXT.tags.map((t) => s.vault.addTag(t, now).id);
     const span = 20 * 365 * 86400_000; // 分布在过去二十年
+    const ids: string[] = [];
     for (let i = 0; i < count; i++) {
       const when = now - Math.floor((1 - i / count) * span);
       const tagIds = tags.filter(() => rand() < 0.18);
-      s.vault.createArticle(
+      // 三篇里有一篇引用一篇更早的：越早的被引得越多，最早的几篇特别多，大多数只有一两次
+      const cited = i % 3 === 1 ? ids[Math.floor(i * (((i * 7) % 101) / 101) ** 3)] : undefined;
+      const { id } = s.vault.createArticle(
         {
           categoryId: i % 10 < 7 ? cats[0]! : pick(cats),
           title: i % 13 === 0 ? '' : `${toLocalStamp(when).slice(0, 10)} ${pick(TEXT.titles)}`,
-          doc: makeDoc(i),
+          doc: makeDoc(i, cited),
           tagIds,
           inherent: toLocalStamp(when),
         },
         when,
       );
+      ids.push(id);
     }
     await s.save();
     await s.close('discard');

@@ -25,6 +25,7 @@ import type {
   SearchResponse,
   SessionInfo,
   SessionState,
+  Snippet,
   TableOp,
   Tag,
 } from './types';
@@ -91,6 +92,8 @@ export interface InvokeApi {
   getImage(id: string): { type: ImageType; bytes: Uint8Array };
   /** “图片另存为…”：弹出保存对话框，把原图存出去。返回是否存了。 */
   saveImage(id: string): boolean;
+  /** ids 这些文章里引用 target 的每一处：它前后的一截字，和它在这一截里的位置。和 ids 一一对应，一篇里的按先后。 */
+  getCitePlaces(target: string, ids: string[]): Snippet[][];
   /** ids 这些文章每天实际写了多少字（正文从历史版本推算，批注算在写它的那天），按日期从旧到新；没动笔的日子不在里面。 */
   getWritingLog(ids: string[]): DayWords[];
 
@@ -151,6 +154,7 @@ export type Command =
   | 'trashArticle'
   | 'showHistory'
   | 'showStats'
+  | 'showRanking'
   | 'manage'
   | 'undo'
   | 'redo'

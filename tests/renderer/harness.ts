@@ -306,6 +306,7 @@ export class FakeMain {
     },
     getHistory: (id: string) => this.need().vault.getHistory(id),
     getVersion: (id: string, t: number) => this.need().vault.getVersionDoc(id, t),
+    getCitePlaces: (target: string, ids: string[]) => this.need().vault.citePlaces(target, ids),
     getWritingLog: (ids: string[]) => this.need().vault.writingLog(ids),
 
     // 照着 ipc.ts 的图片那几个调用（这里不转换 HEIC）

@@ -90,6 +90,8 @@ export interface ArticleMeta {
   /** 有几条批注，一共多少字。不算在 words、chars 里：那是正文有多长。 */
   noteCount: number;
   noteWords: number;
+  /** 正文里引用了哪些文章（id，每篇一次；引用自己的不算）。一篇文章被几篇引用、每年各有几篇，都从这里倒着数（见界面的 cited.ts）。 */
+  cites: string[];
   /** 已保存的修改次数（“历次修改时间”的条数）。 */
   modifiedCount: number;
   /** 可恢复的历史版本数。 */

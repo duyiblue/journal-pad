@@ -353,6 +353,10 @@ export function registerIpc(deps: Deps): void {
       return need(ctx).vault.getVersionDoc(str(id), time);
     },
 
+    getCitePlaces(ctx, target, ids) {
+      return need(ctx).vault.citePlaces(str(target), strList(ids));
+    },
+
     getWritingLog(ctx, ids) {
       return need(ctx).vault.writingLog(strList(ids));
     },

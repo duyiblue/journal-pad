@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { stat } from 'node:fs/promises';
-import { doc, generateFile, launch, openFile, save, type Running } from './helpers';
+import { doc, generateFile, launch, openFile, save, sendCommand, type Running } from './helpers';
 
 let r: Running;
 test.afterEach(async () => {
@@ -97,6 +97,20 @@ test('一万篇文章的文件：打开、浏览、检索、保存都保持流�
   const writingMs = Date.now() - t;
   await page.keyboard.press('Escape');
 
+  // 被引排名，和被引得最多的那篇被谁引用
+  t = Date.now();
+  await sendCommand(r, 'showRanking');
+  await expect(page.getByTestId('cited-rank').first()).toBeVisible();
+  const rankingMs = Date.now() - t;
+  expect(await page.getByTestId('cited-rank').count()).toBeGreaterThan(1000);
+  const most = Number(await page.locator('.cited-times').first().textContent());
+  expect(most).toBeGreaterThan(100);
+  t = Date.now();
+  await page.getByTestId('cited-rank').first().click();
+  await expect(page.getByTestId('cited-row')).toHaveCount(most);
+  const citedMs = Date.now() - t;
+  await page.keyboard.press('Escape');
+
   // 改一篇并保存
   await page.getByTestId('article-row').first().click();
   await doc(r).click();
@@ -108,13 +122,15 @@ test('一万篇文章的文件：打开、浏览、检索、保存都保持流�
   const mem = await r.app.evaluate(() => Math.round(process.memoryUsage().rss / 1e6));
   console.log(
     `[scale] 文件 ${(size / 1e6).toFixed(1)}MB；打开 ${openMs}ms；检索 罕见词 ${rareMs}ms / 常见词 ${commonMs}ms（${summary}）/ 单字 ${singleMs}ms；` +
-      `标签筛选 ${filterMs}ms；统计 ${statsMs}ms / 按实际动笔 ${writingMs}ms；保存 ${saveMs}ms；主进程内存 ${mem}MB`,
+      `标签筛选 ${filterMs}ms；统计 ${statsMs}ms / 按实际动笔 ${writingMs}ms；被引排名 ${rankingMs}ms / 被引列表（${most} 篇）${citedMs}ms；保存 ${saveMs}ms；主进程内存 ${mem}MB`,
   );
   expect(openMs).toBeLessThan(5000);
   expect(saveMs).toBeLessThan(3000);
   expect(singleMs).toBeLessThan(5000);
   expect(statsMs).toBeLessThan(1000);
   expect(writingMs).toBeLessThan(1000);
+  expect(rankingMs).toBeLessThan(1000);
+  expect(citedMs).toBeLessThan(1000);
 
   // 重开确认改动落盘
   await r.close();

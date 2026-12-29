@@ -52,7 +52,8 @@ End-to-end tests run the build in `out/`: after changing `src/`, run `npm run bu
   The rule is `shownColumns` in `src/shared/layout.ts`, and the style sheet lays the page out with the same arithmetic (`.workspace` in `app.css`); change the two together (`tests/e2e/layout.e2e.ts` checks that they agree).
 - **Citing never changes the cited entry, and what a citation displays is never stored**: a citation node (`editor/citation.ts`) holds who is cited and how to show it;
   the words on screen are looked up from the cited entry’s current title and date. Following one is a switch of entries through `actions.selectArticle`
-  and is not an edit: neither entry may become “unsaved” because of it.
+  and is not an edit: neither entry may become “unsaved” because of it. Who cites an entry isn’t stored either: it is worked out from the current texts (`ArticleMeta.cites`),
+  and counted in one place (`cited.ts`): entries, not citations, and never those in the Trash.
 - **Writing a note never counts as modifying the entry, and editing the text never loses a note.** Notes are not in the document: `Vault` keeps them next to the text (no new modification time, no version, no words),
   and `editor/notes.ts` lets each one follow its passage. A passage that can’t be found any more moves its notes to the end of the entry; it never drops them, and never guesses.
 - **Pasting never brings in formatting by itself.** It puts in the words as if they had been typed there (objects and citations copied in the app come along); the formatted version is an offer, taken by clicking.

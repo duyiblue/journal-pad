@@ -66,6 +66,12 @@ const sameArticle = (a: MArticle, b: MArticle): boolean =>
   a.deletedAt === b.deletedAt &&
   JSON.stringify([...a.tags].sort()) === JSON.stringify([...b.tags].sort());
 
+/** 这篇文章引用了哪些别的文章（正文里至多一处引用，见 citeOnly）。 */
+const citesOf = (id: string, a: MArticle): string => {
+  const target = /"citation","attrs":\{"target":"([^"]+)"/.exec(a.doc)?.[1] ?? '';
+  return target === id ? '' : target;
+};
+
 /** 正文里什么都没有：没有字，也没有引用、图片这样的对象（它们不计字数，但它们是内容）。 */
 const isEmptyDoc = (json: string): boolean => !hasContent(JSON.parse(json) as DocJson);
 
@@ -201,6 +207,7 @@ function run(seed: number, steps: number): string[] {
       if (meta.isNew !== !s) problem(`文章 ${id}：isNew 是 ${meta.isNew}，应为 ${!s}`);
       if (meta.editedAt !== a.editedAt) problem(`文章 ${id}：修改时间是 ${meta.editedAt}，应为 ${a.editedAt}`);
       if (meta.noteCount !== (JSON.parse(a.notes) as Note[]).length) problem(`文章 ${id}：有 ${meta.noteCount} 条批注，应为 ${a.notes}`);
+      if (meta.cites.join() !== citesOf(id, a)) problem(`文章 ${id}：引用了 [${meta.cites.join()}]，应为 [${citesOf(id, a)}]`);
       if (expectDirty) dirtyCount++;
     }
     for (const id of saved.articles.keys()) if (!working.articles.has(id)) dirtyCount++;
@@ -216,6 +223,7 @@ function run(seed: number, steps: number): string[] {
     diff(withoutBlank(working), readVault(fresh, false), '崩溃恢复');
     for (const [id, a] of withoutBlank(working).articles) {
       if (fresh.hasArticle(id) && fresh.getMeta(id).editedAt !== a.editedAt) problem(`崩溃恢复：文章 ${id} 的修改时间是 ${fresh.getMeta(id).editedAt}，应为 ${a.editedAt}`);
+      if (fresh.hasArticle(id) && fresh.getMeta(id).cites.join() !== citesOf(id, a)) problem(`崩溃恢复：文章 ${id} 引用了 [${fresh.getMeta(id).cites.join()}]，应为 [${citesOf(id, a)}]`);
     }
     imagesThere(fresh, [...withoutBlank(working).articles.values()].map((a) => a.doc), '崩溃恢复');
     if (fresh.isDirty !== dirty) problem(`恢复之后 isDirty 是 ${fresh.isDirty}，应为 ${dirty}`);

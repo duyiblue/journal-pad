@@ -196,7 +196,7 @@ These were all learned the hard way; please keep them when changing the interfac
 
 - **Dialogs are truly modal.** While any dialog is open, the whole interface behind it is `inert` (it can’t be clicked, tabbed into or typed into);
   `Modal` moves focus into the dialog and traps Tab inside it, and when the last dialog closes, focus goes back to where it was.
-  Clicking outside a dialog closes it if closing loses nothing (`closeOnOutsideClick` in `Modal`): the dialogs that merely show things (word count, version history, About, the user guide)
+  Clicking outside a dialog closes it if closing loses nothing (`closeOnOutsideClick` in `Modal`): the dialogs that merely show things (word count, version history, what cites an entry, About, the user guide)
   and those whose changes take effect at once (default font and size, managing categories and tags). While a category or tag is being renamed, the click only finishes the rename,
   because the reason a name was refused is shown in its row. Dialogs that are filled in and then submitted, or that ask for a decision, stay: a stray click must not throw away what was typed.
   While there is content to recover, the recovery dialog stays up, and no other dialog or menu command can push it aside.
@@ -219,7 +219,7 @@ These were all learned the hard way; please keep them when changing the interfac
   Restoring a version identical to the current one does nothing and takes no undo step.
   After restoring, the cursor goes into the body: that step lives in the body’s undo history, so the next undo undoes it
   (if focus went back to the title field, undo would only undo the title field’s own typing, which looks like “undo doesn’t work”).
-- **When what a dialog points at is gone, the dialog closes too.** A version-history dialog for an entry, or a delete-category dialog for a category, can’t draw anything
+- **When what a dialog points at is gone, the dialog closes too.** A version-history or “cited by” dialog for an entry, or a delete-category dialog for a category, can’t draw anything
   once that entry / category no longer exists, yet would still block the whole page (`pruneDialog` in `store.ts`).
 - **The three columns always fit in the window, and the two splitters never cross.** The sidebar and the entry list each have a *wanted* width
   (a preference: set by dragging the splitter on the column’s right edge; double-clicking the splitter restores the default), and the editor takes what is left.
@@ -362,7 +362,7 @@ These were all learned the hard way; please keep them when changing the interfac
 - **A citation is a character that knows who it points at, and citing never touches the cited entry.** A citation (`editor/citation.ts`) is an inline atom node
   in the citing entry’s text: it travels with the text, takes its font and size, and is copied, deleted and undone like a character. It stores who is cited
   (the entry’s id and, for a passage, the passage’s text plus a few characters of context) and how to display it (date, title or both; in parentheses or not),
-  never the displayed words: those are looked up from the cited entry’s current title and date every time (`citeLabel`), in the interface language.
+  never the displayed words: those are looked up from the cited entry’s current title and date every time (`citeLabel` in `shared/cite.ts`), in the interface language.
   The author is always the same person, so unlike an academic citation there is no author to print; the date takes that place.
   Since the label depends on *other* entries, the editor can’t know when to redraw it: the interface calls `refreshCitations()` whenever the entry list changes,
   and `relabel()` does on a language switch.
@@ -394,6 +394,19 @@ These were all learned the hard way; please keep them when changing the interfac
   Arriving at the top entry of the trail by hand also pops it; entries that cease to exist are removed from it, and it is emptied when the session’s content is replaced
   (the positions would no longer mean anything). It belongs to the session on screen and is never stored.
   In the version-history preview citations are displayed but not clickable (`createExtensions` gets no `follow` there).
+- **Who cites an entry is worked out, never recorded.** A citation is only in the citing entry’s text, so “cited by” has to be read backwards from the texts. The file holds no list of it: a list could get out of step, the texts can’t.
+  `Content.cites` (`vault.ts`) finds the entries a text cites the first time it is asked, and every entry’s metadata carries the result (`ArticleMeta.cites`). Opening a file therefore looks into every text once: about 80 ms for ten thousand entries,
+  since a text without the word `"citation"` isn’t parsed. A text that can’t be read counts as citing nothing; it must not keep the whole file from opening.
+  Everything else is counted in the interface from that metadata (`cited.ts`), so it follows an edit, a move to the Trash or a discard at once, saved or not.
+  *What is counted* is entries, as Google Scholar counts papers: one that cites another five times counts once, one that cites itself doesn’t count, and the year is that of the citing entry’s own date.
+  Entries in the Trash don’t count and aren’t ranked, because the entry list, the sidebar and the statistics treat them as gone too until they are restored.
+  *Where* an entry is cited is looked up each time its list is opened (`getCitePlaces`; `citePlaces` in `shared/cite.ts`): the line around each citation, with the other citations in it written out as they are on the page.
+  `openCited` fetches that before it opens the dialog, which therefore appears complete instead of growing a moment later.
+  The list and the editor count the citations in a text in the same order, so the third one in the list is the third one on the page (`showCitation`).
+  *Going there and back* is the road that following a citation takes: `openFromCited` goes through `arriveAt` and pushes onto `store.citeTrail`. Only the place to return to is the list itself (`CiteLeap.cited`: whose list, the chosen year, the row), so “Back” opens it again at that row.
+  If the entry that was on screen is gone by then (a blank draft disappears when it is left), “Back” leads to the entry the list is about.
+  *The chart* has a bar for every year from the first to the current one, empty years included, so that a pause can be seen. An entry date can be any year, so a gap of more than twelve is cut short (`citedByYear`).
+  Before an entry is deleted permanently, the prompt says how many entries still cite it.
 - **A note is a reading of the text, not a change to it, so nothing about it is in the document.** Notes (批注) are what the user writes when rereading an old entry: what they think of a passage now, and when.
   They are not review comments: there is nothing to accept or reject, the same passage can be annotated again and again over the years, and no note replaces an earlier one.
   Where they are and how they follow the text is `editor/notes.ts` (its header lists the rules), writing and syncing them is `EditorController`, and what one looks like is `components/Notes.tsx`.
@@ -608,7 +621,8 @@ Not protected against: malware that already controls your computer (key loggers,
 
 ```
 src/shared/      shared by the main process and the interface: types, text statistics, search matching,
-                 entry dates, IPC interface definitions, the app’s names (brand.ts),
+                 entry dates, what a citation shows and where a text cites what (cite.ts),
+                 IPC interface definitions, the app’s names (brand.ts),
                  the sizing rules of the three columns (layout.ts), image formats and limits (assets.ts)
   i18n/          the two sets of interface strings: zh.ts (master), en.ts; current language t() / setLang()
 src/main/
@@ -649,6 +663,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   `images-model.test.ts` does all of that at random against a real file (including failed writes, a file deleted or replaced behind the app’s back, a disk that can’t clone, and days going by)
   and checks after every step that every image is still there byte for byte, and at the end that nothing was left behind: temporary files, recovery files, open files.
   Run more with `IMAGES_SEEDS=200 npx vitest run tests/unit/images-model.test.ts`, and replay one with `IMAGES_ONLY=<seed>`.
+  `cite.test.ts` covers citations read backwards: which entries a text cites and where (in every kind of block), the metadata through edits, saving, a crash and a discard, and an entry whose text can’t be read.
   `notes.test.ts` covers notes in the main process: they change neither the modification time nor the versions nor the word count, but are unsaved until saved and come back after a crash; blank drafts, the Trash, invalid input, files of payload versions 3 and 4, search, and the words written each day.
   `writing-log.test.ts` checks “how much was written each day” against a plain ledger kept alongside a hundred days of random writing, with versions being thinned along the way.
   `time-zone.test.ts` changes the time zone while the app is running: new entries, “By day written”, thinning and backups go by the new one, and existing entry dates stay. (Another thread sets `TZ`, which leaves the `Date` of the main one behind, just as a real change does.)
@@ -657,7 +672,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   `layout.test.ts` checks the sizing rules of the three columns (section 6): the limits are consistent with each other and with the window’s minimum width,
   and under random preferences, window widths and drags the splitters stay in order inside the window and no column goes below its minimum.
   `vault-model.test.ts` is a model test of `Vault`: it performs random modifications (including notes, operations squeezed into the middle of a save, failed saves, discards, and texts that use images),
-  and at every step compares against a naive reference model: the content in memory, the various “changed” markers, what gets written to the file (every image a saved text uses is in it), and “if it crashed right now, could the file plus the recovery journal (and the images next to it) restore everything exactly”.
+  and at every step compares against a naive reference model: the content in memory, the various “changed” markers, which entries each one cites, what gets written to the file (every image a saved text uses is in it), and “if it crashed right now, could the file plus the recovery journal (and the images next to it) restore everything exactly”.
   150 seeds by default; run more with `VAULT_SEEDS=4000 VAULT_STEPS=200 npx vitest run tests/unit/vault-model.test.ts`, and replay one with `VAULT_ONLY=<seed>`, which prints the sequence of operations.
 - `npm run test:renderer`: interface-logic tests. The real `actions` / `store` / `EditorController` (with a headless TipTap)
   are wired to a “fake main process” (`tests/renderer/harness.ts`; inside it is a real `FileSession`), with the order and latency of messages controlled by the test,
@@ -668,6 +683,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   For many places and kinds of content it also checks that no character is lost, and that switching to the original formatting gives exactly what pasting with formatting would have given.
   `citation.test.ts` covers citations: what is copied and pasted, every display style in both languages, undo, read-only entries, a citation as the only content of a new entry,
   finding the passage again (duplicates, edited text), the trail back, and following a citation while replies are held back or the user goes elsewhere.
+  `cited.test.ts` covers the other direction: the counts, the years and the ranking, how they follow edits, the Trash and a discard, going from the list to a citation and back (also from a blank draft, or overtaken by another click), and what the prompts say before an entry that is still cited is deleted permanently.
   `notes.test.ts` covers notes: what a note is on for each kind of selection, writing, editing, emptying and deleting one, every way an edit can affect a passage (typing around and inside it, splitting, partial and complete deletion, replacement, cut and paste, dragging, merging cells, restoring a version, moving or exchanging an image), the same words or another image elsewhere not being taken for it,
   undo back to exactly the state in the file (also after random edits; another run with `NOTES_SEED=<seed>`), switching entries in the middle of writing, rejected syncs, saving and discarding meanwhile, a recovery journal whose positions don’t match, and Find.
   `figures.test.ts` covers objects: where an insertion goes (nested lists included) and where the cursor ends up, one undo step, what each kind of paste turns into inside an object or when copied out of one
@@ -678,7 +694,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   100 seeds by default; run more with `UNDO_SEEDS=3000 npm run test:renderer -- undo`, and replay one with `UNDO_ONLY=<seed>`.
   `stats.test.ts` covers the word count: the details, the status bar and the main process agree for any selection, looking at statistics syncs nothing and changes nothing, and the sums behind the charts are right.
   `save-race.test.ts` holds back (or fails) the “write the .jp file” step
-  to test what happens when other operations arrive while a save is still being written (there’s also a unit test of the same name that tests the session layer). `fuzz.test.ts` is a randomized interleaving test: it mixes typing, pasting (and switching to the original formatting a moment later), formatting, the format painter, citations (copy, paste, restyle, follow, back), notes (on passages and entries, more on the same passage, editing, deleting, hiding), objects (images that arrive asynchronously, tables and chats and their operations, alignment, captions), title changes, switching, creating, deleting,
+  to test what happens when other operations arrive while a save is still being written (there’s also a unit test of the same name that tests the session layer). `fuzz.test.ts` is a randomized interleaving test: it mixes typing, pasting (and switching to the original formatting a moment later), formatting, the format painter, citations (copy, paste, restyle, follow, go to one from the list of what cites an entry, back), notes (on passages and entries, more on the same passage, editing, deleting, hiding), objects (images that arrive asynchronously, tables and chats and their operations, alignment, captions), title changes, switching, creating, deleting,
   undo and saving in random order and at random intervals (with varying wire latency and write times), checks invariants that should always hold, such as “the content of each entry in the main process is exactly how it last looked on screen”,
   and finally saves and reads everything back from disk to compare (including that every image the texts use is in the file). Three rhythms: `any` (typing may happen at any moment), `human` (at the pace of human hands),
   and `chaos` (adding rejected syncs, failed saves, discards, permanent deletion, emptying the Trash, restoring versions, and find and replace).
@@ -696,6 +712,8 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   typing next to a citation with an input method, saving and reopening, the Trash and permanent deletion, the clipboard (the cited passage stays out of it),
   the brush, the history preview, and the English interface.
   It also checks that at the default window size the toolbar still fits on one row.
+  `cited.e2e.ts` goes from the count below the title to the chart and the list, to a citation far down in another entry and back to the same row, by mouse and by keyboard; it also covers picking a year, the ranking and its two ways in, the Trash and the prompt, reopening the file, the English interface,
+  and the smallest window with twenty years of citations and a very long title.
   `notes.e2e.ts` does it for notes: writing one with the mouse and with only the keyboard (an input method included), where it is drawn, adding, editing and deleting, the click that ends a note still reaching its button,
   the cursor, selections and the clipboard passing over notes, the keys that go to the end of the text with a note on the last paragraph, a deleted passage, undo, and a cut one pasted elsewhere, an image arriving while a note is written, `kill -9` with an unsaved note, hiding notes and finding them again in the list, the sidebar and both searches,
   a note on an image, the right-click menu, the Trash, the narrowest window at 300 %, and the English interface.

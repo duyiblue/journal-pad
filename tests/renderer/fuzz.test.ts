@@ -1,5 +1,5 @@
 /**
- * 随机交错测试：把打字、粘贴（有时过一会儿改成带格式）、改格式、用格式刷、引用（复制、粘贴、点过去、返回）、图片、表格和聊天记录（放图片要等主进程存好，期间别的操作照常）、
+ * 随机交错测试：把打字、粘贴（有时过一会儿改成带格式）、改格式、用格式刷、引用（复制、粘贴、点过去、从被引列表跳过去、返回）、图片、表格和聊天记录（放图片要等主进程存好，期间别的操作照常）、
  * 批注（写、再批一条、改、删、收起）、改标题、切换、新建、删除、还原、撤销、保存……按随机的顺序和间隔混在一起，
  * 线路延迟和写盘耗时（保存要多久才写完）也各不相同，然后检查“无论怎么交错都必须成立”的几条：
  *
@@ -42,6 +42,7 @@ vi.mock('../../src/main/storage/atomic', async (importOriginal) => {
 });
 
 import { FileSession } from '../../src/main/fileSession';
+import { citedCounts, citingOf } from '../../src/renderer/src/cited';
 import type { ConfirmOptions } from '../../src/shared/api';
 import { JournalPadError } from '../../src/shared/errors';
 import { docAssets } from '../../src/shared/assets';
@@ -224,6 +225,7 @@ async function run(seed: number, mode: Mode, steps: number): Promise<{ problems:
     observe();
 
     for (let i = 0; i < steps; i++) {
+      if (getState().dialog?.kind === 'cited') rig.store.closeDialog(); // “返回”回到了被引列表：看过了，关掉
       if (chaos && rnd() < 0.2 && (await chaosStep())) {
         observe();
         continue;
@@ -303,7 +305,7 @@ async function run(seed: number, mode: Mode, steps: number): Promise<{ problems:
         trace.push('blur');
         void controller.flush();
       } else if (r < 0.925) {
-        // 引用：把屏幕上这篇（或者其中一段话）复制为引用、粘贴到光标处、换一种显示方式，点正文里的一处引用跳过去，再返回。
+        // 引用：把屏幕上这篇（或者其中一段话）复制为引用、粘贴到光标处、换一种显示方式，点正文里的一处引用跳过去，从一篇的被引列表跳过去，再返回。
         // 跳转和切换文章走的是同一条路，所以和别的操作搅在一起时，上面那几条照样必须成立。
         const how = rnd();
         if (how < 0.28) {
@@ -330,7 +332,16 @@ async function run(seed: number, mode: Mode, steps: number): Promise<{ problems:
             controller.editor.commands.selectAll();
             actions.setCiteStyle(pick([{ show: 'date' }, { show: 'title' }, { show: 'both' }, { paren: true }, { paren: false }] as const));
           }
-        } else if (how < 0.9) {
+        } else if (how < 0.8) {
+          const { articles } = getState();
+          const targets = [...citedCounts(articles.values()).keys()].filter((id) => articles.has(id));
+          if (targets.length) {
+            const target = pick(targets);
+            const { id } = pick(citingOf(articles.values(), target));
+            trace.push(`cited ${target} -> ${id}`);
+            void actions.openFromCited({ articleId: target }, id, Math.floor(rnd() * 2));
+          }
+        } else if (how < 0.92) {
           const cites: { target: string; quote: string | null; before: string; after: string; pos: number }[] = [];
           controller.editor.state.doc.descendants((node, pos) => {
             if (node.type.name === 'citation') cites.push({ ...(node.attrs as { target: string; quote: string | null; before: string; after: string }), pos });

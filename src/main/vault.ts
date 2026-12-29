@@ -19,6 +19,7 @@
 
 import { createHash, randomBytes } from 'node:crypto';
 import { docAssets, isAssetId } from '../shared/assets';
+import { citePlaces, docCites } from '../shared/cite';
 import { JournalPadError } from '../shared/errors';
 import { catalog, LANGS, t, type NameKind } from '../shared/i18n';
 import { countText, docToText, EMPTY_DOC, hasContent, makeExcerpt } from '../shared/text';
@@ -34,6 +35,7 @@ import type {
   FileSettings,
   Note,
   RecoveryInfo,
+  Snippet,
   Tag,
 } from '../shared/types';
 import {
@@ -64,6 +66,7 @@ export class Content {
   private jsonStr: string | undefined;
   private packedBuf: Buffer | undefined;
   private packedCodec = 0;
+  private citeIds: readonly string[] | undefined;
 
   private constructor(
     json: string | undefined,
@@ -95,6 +98,18 @@ export class Content {
       this.packedCodec = p.codec;
     }
     return { buf: this.packedBuf, codec: this.packedCodec };
+  }
+
+  /** 正文里引用了哪些文章（id，每篇一次）。打开文件时每一篇都要看：绝大多数没有引用，先看有没有这个词，省得都解析一遍。 */
+  get cites(): readonly string[] {
+    if (!this.citeIds) {
+      try {
+        this.citeIds = this.json.includes('"citation"') ? docCites(this.parseStrict()) : NO_CITES;
+      } catch {
+        this.citeIds = NO_CITES; // 读不出来的正文，打开那一篇时会报错；不能在这里就让整个文件打不开
+      }
+    }
+    return this.citeIds;
   }
 
   /** 已有压缩形态时，可以丢掉 JSON 字符串以节省内存。 */
@@ -212,6 +227,7 @@ interface Snapshot {
 const NO_TIMES: readonly number[] = Object.freeze([]);
 const NO_VERSIONS: readonly VersionState[] = Object.freeze([]);
 const NO_ASSETS: readonly string[] = Object.freeze([]);
+const NO_CITES: readonly string[] = Object.freeze([]);
 const NO_NOTES: readonly Note[] = Object.freeze([]);
 const NO_IMAGES: ReadonlySet<string> = new Set();
 
@@ -644,6 +660,7 @@ export class Vault {
       excerpt: a.excerpt,
       noteCount: a.notes.length,
       noteWords: noteWords(a.notes),
+      cites: a.content.cites.filter((id) => id !== a.id),
       modifiedCount: h?.modified.length ?? 0,
       versionCount: h?.versions.length ?? 0,
       dirty: saved !== a && !this.isBlank(a),
@@ -685,6 +702,12 @@ export class Vault {
     const v = this.hist.get(id)?.versions.find((x) => x.t === time);
     if (!v) throw new JournalPadError('NOT_FOUND', t().errors.versionNotFound);
     return { title: v.title, doc: v.content.parseStrict() };
+  }
+
+  /** ids 这些文章里引用 target 的每一处（见 InvokeApi.getCitePlaces）。已经不在了的文章是空的。 */
+  citePlaces(target: string, ids: readonly string[]): Snippet[][] {
+    const find = (id: string): ArticleState | null => this.w.articles.get(id) ?? null;
+    return ids.map((id) => citePlaces(find(id)?.content.parse() ?? EMPTY_DOC, target, find));
   }
 
   /**

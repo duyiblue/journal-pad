@@ -107,6 +107,7 @@ export const en: Messages = {
     citeBack: 'Back to Citation',
     history: 'Version History…',
     stats: 'Word Count…',
+    ranking: 'Most Cited…',
     trash: 'Move to Trash',
     manage: 'Manage Categories & Tags…',
     format: 'Format',
@@ -626,6 +627,23 @@ export const en: Messages = {
     dismissTrail: 'Dismiss',
   },
 
+  cited: {
+    count: (n) => `Cited by ${n}`,
+    countTitle: (n) => `${entries(n)} ${n === 1 ? 'cites' : 'cite'} this one. Click to see which`,
+    title: 'Cited By',
+    by: (n) => `Cited by ${entries(n)}`,
+    openEntry: 'Open this entry',
+    none: 'Not cited by any entry',
+    ranking: 'Most Cited',
+    rankingHint:
+      'Sorted by how many entries cite each one; entries never cited aren’t listed. An entry that cites another several times counts once, and entries in the Trash don’t count.',
+    noneRanked: 'No entry has been cited yet.',
+    backToList: (name) => `Back to the Entries Citing ${name}`,
+    purgeWarning: (n) => `${entries(n)} still ${n === 1 ? 'cites' : 'cite'} it. Afterwards those citations will say “cited entry no longer exists”.`,
+    emptyTrashWarning: (n) =>
+      `${n === 1 ? '1 of them is' : `${n} of them are`} still cited by other entries. Afterwards those citations will say “cited entry no longer exists”.`,
+  },
+
   note: {
     annotate: { passage: 'Add a Note to This Passage…', entry: 'Add a Note to the Whole Entry…' },
     count: (n) => notes(n),
@@ -993,6 +1011,7 @@ export const en: Messages = {
           'To cite one entry in another: open the entry you want to cite, select a passage (or nothing, to cite the whole entry), click the quotation mark in the toolbar and choose Copy as Citation. Then go back to the entry you’re writing, put the cursor where the citation belongs, and choose Paste Citation.',
           'A citation can show the cited entry’s **date**, its **title**, or both, either in parentheses or as part of the sentence. Put the cursor next to a citation (or select several) and choose from the quotation-mark menu. When the cited entry’s title or date changes, the citation follows.',
           '**Click a citation** to jump to its source, with the cited passage highlighted. A Back button appears above the text; click it to return to where you were.',
+          'When other entries cite an entry, “**Cited by 3**” appears below its title: click it to see which ones and how many there are for each year, and click any of them to go to the place where it is cited; Back returns to this list. Entry › Most Cited ranks all the entries that have been cited. Entries in the Trash never count.',
         ],
       },
       {

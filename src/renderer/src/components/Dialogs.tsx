@@ -32,6 +32,7 @@ import { availableLocalFonts, BUNDLED_FONTS, choiceLabel, fontLabel, namedSizes,
 import { Rich, useT } from '../i18n';
 import { imeKey } from '../ime';
 import { citeTarget, closeDialog, openDialog, useStore, type DialogState } from '../store';
+import { CitedDialog, RankingDialog } from './CitedDialog';
 import { DateField } from './DateField';
 import { Modal } from './Modal';
 import { StatsDialog } from './StatsDialog';
@@ -1098,6 +1099,10 @@ export function DialogHost(): React.JSX.Element | null {
       return <HistoryDialog key={dialog.articleId} articleId={dialog.articleId} />;
     case 'stats':
       return <StatsDialog dialog={dialog} />;
+    case 'cited':
+      return <CitedDialog key={dialog.list.articleId} dialog={dialog} />;
+    case 'ranking':
+      return <RankingDialog at={dialog.at} />;
     case 'time-range':
       return <TimeRangeDialog />;
     case 'defaults':

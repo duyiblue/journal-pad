@@ -16,7 +16,7 @@ import { StatusBar } from './StatusBar';
 import { Toolbar } from './Toolbar';
 
 /**
- * 顺着一处引用跳走之后，编辑区上方的“返回”：回到跳走之前的那篇文章、那个位置。
+ * 顺着一处引用（或者从被引列表）跳走之后，编辑区上方的“返回”：回到跳走之前的那篇文章、那个位置（那个列表）。
  * 一路跳了好几次的话，每按一次往回走一步。
  */
 function CiteTrail(): React.JSX.Element | null {
@@ -24,10 +24,12 @@ function CiteTrail(): React.JSX.Element | null {
   const leap = useStore((s) => s.citeTrail.at(-1) ?? null);
   const here = useStore((s) => s.currentId);
   const mac = useStore((s) => s.platform === 'darwin');
-  // 要回去的那篇文章改了标题、日期时，这里写的名字跟着变。
-  useStore((s) => (leap ? s.articles.get(leap.articleId) : undefined));
-  if (!leap) return null;
-  const label = leap.articleId === here ? t.cite.backHere : t.cite.backTo(citeName(leap.articleId));
+  /** 名字写的是哪篇：要回去的那篇；从被引列表跳走的，是列表说的那篇。 */
+  const named = leap && ('cited' in leap ? leap.cited.articleId : leap.articleId);
+  // 它改了标题、日期时，这里写的名字跟着变。
+  useStore((s) => (named ? s.articles.get(named) : undefined));
+  if (!leap || !named) return null;
+  const label = 'cited' in leap ? t.cited.backToList(citeName(named)) : named === here ? t.cite.backHere : t.cite.backTo(citeName(named));
   return (
     <div className="cite-trail" data-testid="cite-trail">
       <button className="cite-back" onClick={() => void citeBack()} title={t.common.shortcut(label, mac ? '⌘[' : 'Ctrl+[')} data-testid="cite-back">

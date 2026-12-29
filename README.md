@@ -17,7 +17,7 @@ The Chinese name 日本 is taken from 日记本 (“diary”), the English name 
 - **Fonts that come with the app**: Songti, Heiti, Kaiti and Fangsong (four open-source Chinese fonts) and a monospaced font are built in, so an entry looks the same on every computer. Fonts installed on the computer can be used too.
 - **Organized by entries**: each entry has a title, **exactly one category** and any number of **tags**. You create the categories and tags yourself.
 - **Three kinds of time**: when an entry was created, every time it was modified (recorded automatically), and an **entry date** you can change yourself, meaning “which day this entry is about”. When catching up on a diary for past days, just set the entry date to that day. The list is sorted by entry date by default.
-- **Citations**: cite another entry, or one passage in it, from the entry you’re writing. A citation shows the cited entry’s date or title, in parentheses or in the running text; click it to jump to the source, and jump back again.
+- **Citations**: cite another entry, or one passage in it, from the entry you’re writing. A citation shows the cited entry’s date or title, in parentheses or in the running text; click it to jump to the source, and jump back again. It works the other way round too: see which entries cite an entry, how many there are for each year, and which entries are cited most.
 - **Notes**: when you reread an old entry, write down what you think of it now, about a passage, a single word or the whole entry. Every note is dated, the same passage can be annotated again years later, and the original text is never touched.
 - **Search**: exact matching across the titles, text and notes of all entries; find and replace within an entry; filter by category, tag and entry date, with filters that combine.
 - **Word count**: how many Chinese characters, punctuation marks, English words and numbers an entry has, and how many paragraphs and sentences; how much was written in each month, on each day, in each category and tag across the whole file.
@@ -197,6 +197,15 @@ To make one:
 
 ![After clicking a citation: the cited passage is marked, and Back leads to where you came from](docs/images/cited.png)
 
+You can also look at it from the other end, and see what cites an entry:
+
+- **“Cited by 3” below the title** means that three entries cite this one. Click it for a chart of how many there are for each year, and below it every place where the entry is cited, with the words around it. Click a bar to see only that year. Click a place to go there; **Back** then returns to this list, at the row you left it from. If nothing cites the entry, nothing is shown.
+- **Entry › Most Cited…** (also in the quotation-mark menu) ranks the entries that have been cited, the most cited first. Click one to see what cites it.
+- **It counts entries, not citations.** An entry that cites this one several times counts once, and an entry citing itself doesn’t count. The year is that of the citing entry’s date.
+- **Entries in the Trash don’t count**, just as they are left out of the numbers in the sidebar and the word count; once restored, they count again. Before you permanently delete an entry that is still cited, you are told how many entries cite it.
+
+![What cites an entry: a bar for each year, and below it every place where the entry is cited](docs/images/cited-by.png)
+
 ### Notes
 
 Read an old entry again and you may see it differently. A note keeps that: what you think of a passage now, and when you thought it. It isn’t a review comment with a change to accept or reject. The original text stays exactly as it was written, and when you come back to the same passage years later, you add another note below the first.
@@ -325,7 +334,7 @@ To change the code, start with [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - Bulk import from Word documents; export to Word / PDF (for now you can copy and paste from Word directly, and With Formatting keeps the common formatting; you can also export plain text with `tools/decrypt.py`).
 - Editing the same file on several computers at the same time.
 - Formatting and images in notes; a page that lists the notes of all entries by the day they were written.
-- A list of the entries that cite a given entry; picking the entry to cite from within the entry you’re writing (for now you copy the citation from the cited entry).
+- Picking the entry to cite from within the entry you’re writing (for now you copy the citation from the cited entry).
 
 ## License
 

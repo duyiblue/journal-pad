@@ -2,7 +2,7 @@
 
 import { create } from 'zustand';
 import type { Lang, Messages } from '../../shared/i18n';
-import type { SearchOptions } from '../../shared/search';
+import type { SearchOptions, Snippet } from '../../shared/search';
 import {
   DEFAULT_PREFS,
   type ArticleMeta,
@@ -28,6 +28,10 @@ export type DialogState =
   | { kind: 'history'; articleId: string }
   /** 字数统计。scope：“整个文件”那一页算哪些文章——全部，还是列表里现在列着的这些。 */
   | { kind: 'stats'; tab: 'entry' | 'file'; scope: 'all' | 'list' }
+  /** 一篇文章的被引列表。places：引用它的各篇（id）在哪儿引的，打开之前先取来（见 actions.ts 的 openCited）。 */
+  | { kind: 'cited'; list: CitedList; places: ReadonlyMap<string, Snippet[]> }
+  /** 被引排名。at 见 CitedList。 */
+  | { kind: 'ranking'; at?: string }
   | { kind: 'delete-category'; id: string }
   | { kind: 'time-range' }
   | { kind: 'defaults' }
@@ -42,16 +46,26 @@ export type DialogState =
       submit: (value: string) => Promise<string | null>;
     };
 
+/**
+ * 看的是哪篇文章的被引列表（见 CitedDialog.tsx）。year：只列这一年里引用它的。
+ * at：打开时停在哪一行——从那一行去了别处，现在又回来了。
+ */
+export interface CitedList {
+  articleId: string;
+  year?: number;
+  at?: string;
+}
+
 export type PromptText = keyof Messages['ask'];
 
 /** 正在做的、做完之前谁也不能动的事（屏幕中间显示的那句话见 i18n 的 busy）。 */
 export type BusyKind = keyof Messages['busy'];
 
-/** 顺着一处引用跳走之前所在的地方：哪篇文章，正文里的哪个位置（那处引用后面）。 */
-export interface CiteLeap {
-  articleId: string;
-  pos: number;
-}
+/**
+ * 跳走之前所在的地方：屏幕上是哪篇文章。顺着正文里的一处引用跳走的，pos 是那处引用后面的位置；
+ * 从一篇文章的被引列表跳走的，cited 是那个列表。
+ */
+export type CiteLeap = { articleId: string; pos: number } | { articleId: string; cited: CitedList };
 
 /** “返回”最多记这么多步。 */
 const TRAIL_LIMIT = 50;
@@ -102,7 +116,7 @@ export interface AppState {
   findSeed: { query: string | null; options: SearchOptions; index?: number; nonce: number } | null;
   lastCategoryId: string | null;
   /**
-   * 顺着引用一路跳过来的路：每跳一次记下出发的地方，最近的在最后；“返回”回到最后这一处，并把它从这里拿掉。
+   * 顺着引用（或者反过来，从被引列表）一路跳过来的路：每跳一次记下出发的地方，最近的在最后；“返回”回到最后这一处，并把它从这里拿掉。
    * 只是这一次打开文件期间的浏览记录，不存进文件。
    */
   citeTrail: CiteLeap[];
@@ -183,6 +197,7 @@ export function loadSession(session: SessionState, recovery: RecoveryInfo | null
  */
 function pruneDialog(dialog: DialogState | null, articles: Map<string, ArticleMeta>, categories: Category[]): DialogState | null {
   if (dialog?.kind === 'history' && !articles.has(dialog.articleId)) return null;
+  if (dialog?.kind === 'cited' && !articles.has(dialog.list.articleId)) return null;
   if (dialog?.kind === 'delete-category' && !categories.some((c) => c.id === dialog.id)) return null;
   return dialog;
 }
@@ -223,10 +238,9 @@ export function applyChange(change: Change): void {
     for (const a of change.articles ?? []) articles.set(a.id, a);
     for (const id of change.removedIds ?? []) articles.delete(id);
     patch.articles = articles;
-    // 已经不存在的文章回不去了。
-    if (s.citeTrail.some((leap) => !articles.has(leap.articleId))) {
-      patch.citeTrail = s.citeTrail.filter((leap) => articles.has(leap.articleId));
-    }
+    // 已经不存在的文章回不去了，它的被引列表也一样。
+    const there = (leap: CiteLeap): boolean => articles.has(leap.articleId) && (!('cited' in leap) || articles.has(leap.cited.articleId));
+    if (!s.citeTrail.every(there)) patch.citeTrail = s.citeTrail.filter(there);
   }
   if (change.categories) {
     patch.categories = change.categories;
@@ -245,7 +259,7 @@ export function applyChange(change: Change): void {
   setState(patch);
 }
 
-/** 顺着引用跳走了：记下出发的地方。 */
+/** 跳走了：记下出发的地方。 */
 export function pushCiteLeap(leap: CiteLeap): void {
   setState((s) => ({ citeTrail: [...s.citeTrail, leap].slice(-TRAIL_LIMIT) }));
 }

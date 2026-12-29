@@ -4,7 +4,7 @@
  */
 import { expect, test } from '@playwright/test';
 import { join } from 'node:path';
-import { addTag, answerPrompt, createFile, doc, DOC_END, dragOver, generateFile, launch, openFile, save, spot, writeArticle, writePng, type Running } from './helpers';
+import { addTag, answerPrompt, createFile, doc, DOC_END, dragOver, generateFile, launch, MOD, openFile, save, spot, writeArticle, writePng, type Running } from './helpers';
 
 let r: Running;
 test.afterEach(async () => {
@@ -187,6 +187,37 @@ async function noteShots(name: string, words: { title: string; more: string; pas
   await r.shot(`${name}-10-notes`);
 }
 
+/**
+ * 被引用：再写几篇，各引用 title 那篇一处（text 里的“※”），然后打开它的被引列表，截一张图（name-11-cited-by）。
+ */
+async function citedByShots(name: string, title: string, entries: [title: string, day: string, text: string][]): Promise<void> {
+  const { page } = r;
+  const open = async (): Promise<void> => {
+    await page.getByTestId('article-row').filter({ has: page.locator('.row-title-text', { hasText: title }) }).click();
+    await expect(page.getByTestId('title-input')).toHaveValue(title);
+  };
+  await open();
+  await page.keyboard.press(`${MOD}+Shift+k`);
+  await page.locator('.toast .icon-btn').click();
+  for (const [heading, day, text] of entries) {
+    await writeArticle(r, heading, '');
+    const [before, after] = text.split('※') as [string, string];
+    await page.keyboard.insertText(before);
+    await page.keyboard.press(`${MOD}+k`);
+    await page.keyboard.insertText(after);
+    await page.getByTestId('meta-inherent').click();
+    await page.getByTestId('inherent-input').fill(`${day}T21:00`);
+    await page.keyboard.press('Escape');
+  }
+  await save(r);
+  await open();
+  await page.getByTestId('cited-pill').click();
+  await expect(page.getByTestId('cited-row')).toHaveCount(entries.length + 1); // 前面“引用”那一步已经引过一处
+  await page.mouse.move(700, 780);
+  await page.waitForTimeout(300);
+  await r.shot(`${name}-11-cited-by`);
+}
+
 test('界面巡览', async () => {
   r = await launch();
   await createFile(r);
@@ -303,6 +334,15 @@ test('界面巡览', async () => {
     ],
     whole: ['2030-03-18T08:31', '写得很平静，可是每一句都在舍不得。后来真的每年都去了。'],
   });
+
+  // 被引用
+  await citedByShots('tour', '周末去了海边', [
+    ['又去了海边', '2027-12-05', '和去年※不一样，今天一点风都没有。小林捡了一个贝壳，塞进我的口袋里。'],
+    ['搬家', '2028-03-02', '从旧外套的口袋里掏出一个贝壳，想了半天是哪儿来的。翻以前写的，一直翻到最早的那次※，坐在一地的箱子中间看了很久。'],
+    ['第三次去海边', '2028-12-07', '在车上把那年写的※念给小林听。念到“什么也没想”，她笑了一路。'],
+    ['小林的婚礼', '2029-06-18', '轮到我说话的时候，我念了几句那天的日记※。她说，以后还是每年都要来。'],
+    ['一个人去海边', '2029-12-05', '小林在外地，今年是一个人去的。沿着栈道走到头，在长椅上坐到天黑。那年写的是“什么也没想”※，今天是想了很多，然后都放下了。'],
+  ]);
 });
 
 test('界面巡览（英文界面）', async () => {
@@ -430,6 +470,15 @@ test('界面巡览（英文界面）', async () => {
     ],
     whole: ['2030-03-18T08:31', 'Such calm sentences, and every one of them is reluctant to leave. We did go back every year.'],
   });
+
+  // 被引用
+  await citedByShots('tour-en', 'A Weekend by the Sea', [
+    ['Back at the Sea', '2027-12-05', 'Nothing like last year ※: no wind at all today. Lin picked up a shell and put it in my pocket.'],
+    ['Moving', '2028-03-02', 'Found a shell in an old coat and couldn’t think where it came from. I read all the way back to the first time ※, sitting on the floor among the boxes.'],
+    ['The Third Time', '2028-12-07', 'In the car I read what I wrote that year ※ to Lin. At “thinking about nothing” she laughed all the way.'],
+    ['Lin’s Wedding', '2029-06-18', 'When it was my turn to speak, I read a few lines from that day ※. She said we should still come every year.'],
+    ['By the Sea, Alone', '2029-12-05', 'Lin is away, so this year I went alone. Back then I wrote that I was thinking about nothing ※; today I thought about a great deal, and then let it go.'],
+  ]);
 });
 
 for (const [language, name] of [['zh', 'tour'], ['en', 'tour-en']] as const) {

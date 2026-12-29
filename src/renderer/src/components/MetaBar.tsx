@@ -11,6 +11,7 @@ import type { ArticleMeta } from '../../../shared/types';
 import { createTag, patchArticle, promptNewCategory } from '../actions';
 import { useT } from '../i18n';
 import { useStore } from '../store';
+import { CitedPill } from './CitedDialog';
 import { DateField } from './DateField';
 import { NotesToggle } from './Notes';
 import { Popover } from './Popover';
@@ -246,6 +247,7 @@ export function MetaBar({ meta, disabled }: { meta: ArticleMeta; disabled: boole
       <InherentPicker meta={meta} disabled={disabled} />
       <TagPicker meta={meta} disabled={disabled} />
       <NotesToggle />
+      <CitedPill id={meta.id} />
     </div>
   );
 }

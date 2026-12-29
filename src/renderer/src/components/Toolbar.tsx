@@ -28,10 +28,11 @@ import {
 } from 'lucide-react';
 import { Fragment, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
+import { citeLabel } from '../../../shared/cite';
 import { CITE_SHOWS, type ChatOp, type ChatSide, type CiteStyle, type TableOp } from '../../../shared/types';
 import { annotate, citeName, copyCitation, insertImage, pasteCitation, setCiteStyle } from '../actions';
 import { NEW_CHAT, otherSide } from '../editor/chat';
-import { brief, citeLabel } from '../editor/citation';
+import { brief } from '../editor/citation';
 import { controller, type Align, type EditorSnapshot } from '../editor/controller';
 import {
   availableLocalFonts,
@@ -396,6 +397,18 @@ function CiteMenu({ snap, mac }: { snap: EditorSnapshot; mac: boolean }): React.
           >
             <span className="check-box">{paren === true ? <Check size={13} /> : paren === 'mixed' ? <Minus size={13} /> : null}</span>
             {m.parenOption}
+          </button>
+          <div className="menu-sep" />
+          <button
+            className="menu-item"
+            onMouseDown={keepFocus}
+            onClick={() => {
+              close();
+              openDialog({ kind: 'ranking' });
+            }}
+            data-testid="cite-ranking"
+          >
+            {t.menu.ranking}
           </button>
         </div>
       )}

@@ -158,6 +158,7 @@ export function buildMenu(config: AppConfig): void {
       { type: 'separator' },
       { label: m.history, click: command('showHistory') },
       { label: m.stats, click: command('showStats') },
+      { label: m.ranking, click: command('showRanking') },
       { label: m.trash, click: command('trashArticle') },
       { type: 'separator' },
       { label: m.manage, click: command('manage') },

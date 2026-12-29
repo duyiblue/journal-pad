@@ -104,7 +104,7 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
    drag across the paragraph instead, or double-click the brush to keep it in hand.
 10. **A citation finds its passage again by the passage’s text.** Citing leaves no mark in the cited entry (that would count as changing it), so if the cited sentence is later rewritten,
     following the citation still opens the entry but can’t point at the sentence, and says so. A selection longer than 1000 characters is cited by its first 1000.
-    There is no list of “what cites this entry”, and a citation can only be made by copying from the cited entry (there is no entry picker in the citing one).
+    A citation can only be made by copying from the cited entry (there is no entry picker in the citing one).
 11. **What a citation displays is not this entry’s text.** The date or title shown belongs to the cited entry: it isn’t counted in the word count, isn’t found by search
     (neither in the entry list’s search nor by Find in the entry), and leaves a gap in the list excerpt. Copied to another application it becomes plain words;
     exported with `tools/decrypt.py --text` it is written out as a bracketed note with the cited title, date and passage.
@@ -168,6 +168,8 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
     After moving to another one, an entry’s creation time may show a different day than its entry date: the date field then looks changed, “Reset to Creation Time” would set that other day,
     a note written the same day no longer says so, and “By day written” and the month headings (when sorted by creation or modification) shift.
     Versions older than 30 days are thinned to one per day by the days of the current time zone, so the first save after moving may drop a few more of them for good.
+29. **“Cited by” goes by the texts as they are now.** It counts entries, not citations, and leaves out entries in the Trash, an entry’s citations of itself, and citations that are only in earlier versions.
+    When a citation was put in isn’t recorded anywhere, so it counts for the year of the citing entry’s date: adding a citation today to an entry of 2023 raises the bar of 2023.
 
 ## 3. Not yet verified
 
@@ -200,7 +202,7 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
   The built-in fonts have likewise been looked at only on a Mac with a high-resolution display: how they render on a low-resolution Windows screen,
   and Tinos / Arimo taking the place of Times New Roman / Arial on a computer without those two, haven’t been seen
   (the tests accept either the computer’s copy or the stand-in, and this Mac has the computer’s copy).
-- The project’s own randomized interleaving test (`tests/renderer/fuzz.test.ts`) covers: typing, changing formatting, the format painter, citations (copy, paste, restyle, follow, back), notes, objects (images, tables, chats), title changes, switching, creating, deleting, restoring, changing the entry date,
+- The project’s own randomized interleaving test (`tests/renderer/fuzz.test.ts`) covers: typing, changing formatting, the format painter, citations (copy, paste, restyle, follow, go to one from the list of what cites an entry, back), notes, objects (images, tables, chats), title changes, switching, creating, deleting, restoring, changing the entry date,
   undo / redo, saving (with fast and slow writes), and, in the chaos rhythm, rejected syncs, failed saves, discards, permanent deletion, emptying the Trash, restoring versions, and find and replace.
   Adding / deleting / renaming categories and tags, Save As, changing the password and closing the file aren’t included (each has dedicated tests).
   The extended versions written during the reviews add those too, plus reloading the interface, recovering from the journal after a crash, doing other things while a native confirmation is open, and failed writes;

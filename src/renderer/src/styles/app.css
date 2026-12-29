@@ -1084,6 +1084,182 @@ mark {
   color: var(--text);
 }
 
+/* ---- 被引用 -------------------------------------------------------------- */
+
+/* 引用的少，对话框也留这么高：在排名和一篇文章之间来回看时，不会忽大忽小。 */
+.cited {
+  min-height: 340px;
+}
+/* 滚动条的地方一直留着（从右边的留白里出）：列表晚一点才到，到了也不会把图挤得跳一下。 */
+.modal-body:has(> .cited) {
+  padding-right: 10px;
+  scrollbar-gutter: stable;
+}
+/* 能点的行：悬停时的底色左右各多出一点，字和别的内容对齐。 */
+.cited-entry,
+.cited-list button,
+.cited-ranking button {
+  width: calc(100% + 16px);
+  margin: 0 -8px;
+  padding: 5px 8px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  text-align: left;
+}
+.cited-entry:hover,
+.cited-list button:hover,
+.cited-ranking button:hover {
+  background: var(--bg-hover);
+}
+/* 从这一行去了别处、又回来：看得出刚才点的是它。 */
+.cited-list button:focus,
+.cited-ranking button:focus {
+  outline: none;
+  background: var(--bg-active);
+}
+.cited-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cited-date {
+  flex: none;
+  color: var(--text-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cited-head {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+}
+.cited-entry {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  padding: 1px 8px;
+  font-size: 16px;
+  font-weight: 600;
+}
+.cited-head .link {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* 每年一根柱子：数写在柱子上面，年份写在线下面。年份少就排在中间，多得放不下就横着滚。 */
+.cited-years {
+  display: flex;
+  justify-content: safe center;
+  margin: 6px 0 10px;
+  overflow-x: auto;
+}
+.cited-year {
+  flex: 1 0 34px;
+  max-width: 60px;
+  height: 132px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0;
+  border: none;
+  background: none;
+  font-variant-numeric: tabular-nums;
+}
+.cited-year-count {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--text-2);
+}
+.cited-year i {
+  width: 26px;
+  border-radius: 4px 4px 0 0;
+  background: var(--accent);
+}
+.cited-year:hover:not(:disabled) i {
+  background: var(--accent-hover);
+}
+/* 选了一年：别的年份淡下去。 */
+.cited-years:has(.on) .cited-year:not(.on) i {
+  opacity: 0.35;
+}
+.cited-year-tick,
+.cited-gap {
+  width: 100%;
+  padding-top: 3px;
+  border-top: 1px solid var(--border-strong);
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+}
+.cited-year.on .cited-year-tick {
+  color: var(--accent);
+  font-weight: 600;
+}
+.cited-gap {
+  flex: 0 0 24px;
+  align-self: flex-end;
+}
+
+.cited-list,
+.cited-ranking {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.cited-list li {
+  padding: 3px 0;
+  border-top: 1px solid var(--border);
+}
+.cited-line {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+}
+.cited-line .cited-title {
+  flex: 1;
+  font-weight: 500;
+}
+.cited-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.cited-text b {
+  font-weight: 500;
+  color: var(--accent);
+}
+
+.cited-ranking button {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto 150px 26px;
+  align-items: center;
+  gap: 12px;
+  height: 32px;
+  font-variant-numeric: tabular-nums;
+}
+.cited-no,
+.cited-times {
+  text-align: right;
+}
+.cited-no {
+  color: var(--text-3);
+}
+.cited-times {
+  font-weight: 600;
+}
+
 /* ---- 提示条 -------------------------------------------------------------- */
 
 /* “正在放弃未保存的修改…”：做完之前页面不可操作。通常一闪而过，所以晚一点才显出来，免得闪一下。 */
