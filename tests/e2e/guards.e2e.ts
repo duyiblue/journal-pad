@@ -3,7 +3,7 @@
  * 撤销、全选不会串到别处、输入法的按键不被抢、同步失败不会被说成“已保存”……
  */
 
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import {
@@ -448,6 +448,42 @@ test('菜单上的“全选”：这个窗口在最前面，由界面去选；�
 // 按键
 // ---------------------------------------------------------------------------
 
+test('方向键不在标题和正文之间来回：上下左右按到头就停住，按着 ⇧、⌥、⌘ 也一样，接着打的字还在自己那边', async () => {
+  const { page } = r;
+  const title = page.getByTestId('title-input');
+  /** 每个方向都按到头还接着按，每按一下焦点都还在 field 里。 */
+  const stays = async (field: Locator): Promise<void> => {
+    await field.click();
+    for (const held of ['', 'Shift+', 'Alt+', `${MOD}+`]) {
+      for (const key of ['ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight']) {
+        for (let i = 0; i < 4; i++) {
+          await page.keyboard.press(held + key);
+          await expect(field, held + key).toBeFocused();
+        }
+      }
+    }
+  };
+
+  await writeArticle(r, '标题', '第一行');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('第二行');
+  for (const field of [title, doc(r)]) {
+    await stays(field);
+    for (const [key, word] of [['ArrowUp', '上'], ['ArrowDown', '下']] as const) {
+      for (let i = 0; i < 2; i++) await page.keyboard.press(key);
+      await page.keyboard.type(word);
+    }
+  }
+  await expect(title).toHaveValue('上标题下');
+  await expect(doc(r).locator('p')).toHaveText(['上第一行', '第二行下']);
+
+  // 正文以物体开头：往上先选中它，再到它前面，就到头了
+  await writeArticle(r, '表格开头', '');
+  await sendCommand(r, 'insertTable');
+  await stays(doc(r));
+  await expect(title).toHaveValue('表格开头');
+});
+
 test('输入法选词期间的回车、Esc、方向键不会被当成界面的快捷操作', async () => {
   const { page } = r;
   await writeArticle(r, '甲', 'pinyin 拼音 内容');
@@ -455,9 +491,8 @@ test('输入法选词期间的回车、Esc、方向键不会被当成界面的�
   const title = page.getByTestId('title-input');
   const search = page.getByTestId('search-input');
 
-  // 标题框：选词时按 ↓ / 回车，焦点不会跳到正文
+  // 标题框：选词时按回车，焦点不会跳到正文
   await title.click();
-  await imeKey(r, 'title-input', 'ArrowDown');
   await imeKey(r, 'title-input', 'Enter');
   await expect(title).toBeFocused();
 

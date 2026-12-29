@@ -151,12 +151,10 @@ export function EditorPane(): React.JSX.Element {
                 onChange={(e) => changeTitle(e.target.value)}
                 onBlur={() => void controller.flush()}
                 onKeyDown={(e) => {
-                  // 输入法选词期间的回车、方向键是给输入法的，不是“跳到正文”。
-                  if (imeKey(e)) return;
-                  if (e.key === 'Enter' || e.key === 'ArrowDown') {
-                    e.preventDefault();
-                    controller.focus('start');
-                  }
+                  // 只有回车到正文去（输入法选词期间的回车是给输入法的）。方向键不管：标题和正文各是各的，上下左右都只在自己那边移动光标。
+                  if (e.key !== 'Enter' || imeKey(e)) return;
+                  e.preventDefault();
+                  controller.focus('start');
                 }}
               />
               <MetaBar meta={meta} disabled={readOnly} />

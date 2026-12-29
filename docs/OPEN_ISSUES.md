@@ -175,7 +175,8 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
     Search finds the words a link shows, not an address behind them. Copied into an application that takes plain text only, a link is just its words.
     Replacing the last few characters of a link’s words puts the new ones outside it, like typing after it: use Edit Link…, or type in the middle.
 31. **⌘↑ or ⌘← pressed right after typing can get lost.** Within about 0.16 s of the last character, the cursor jumps and is put back where it was. The browser carries out these keys itself; the arrow keys alone aren’t affected.
-    Found with automated typing on 2026-12-29 and not looked into yet. It has nothing to do with what is typed.
+    Found with automated typing on 2026-12-29 and not looked into yet. It has nothing to do with what is typed: ⌘↑ pressed within a few hundredths of a second of a click can get lost in the same way.
+    In a text that begins with an image, ⌘↑ does nothing at all, however long one waits, and neither does ⌘↓ in one that ends with an image. ↑ and ↓ do get there.
 
 ## 3. Not yet verified
 
