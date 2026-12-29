@@ -247,6 +247,8 @@ These were all learned the hard way; please keep them when changing the interfac
   Anything that shows a user-written name must survive a long name in a narrow column: filter chips wrap onto two lines and then end in an ellipsis;
   in each row of the list the tags give way first (they get whatever the date and the category name leave over, and are hidden altogether
   once that is too little to show more than a sliver; a container query on `.row-tags`), and only then is the category name shortened.
+  A word count that doesn’t fit is left out whole, never cut short: in the month headings, and in the total below the list.
+  That total never takes a second line either, because it is as high as the status bar (`--foot-h` in `app.css`): the lines above the two must meet.
   The find bar never extends beyond the editor: its two inputs share one grid column, which narrows with the editor.
   A popover (`Popover.tsx`: entry date, tags, font, size) is aligned with its button, which in a narrow editor would push it past the editor’s edge;
   when it opens, and whenever the area around it or the popover itself changes size, it is moved back just far enough to fit
@@ -702,7 +704,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   and `chaos` (adding rejected syncs, failed saves, discards, permanent deletion, emptying the Trash, restoring versions, and find and replace).
   20 seeds per rhythm by default; run more with `FUZZ_SEEDS=300 npm run test:renderer -- fuzz`, and replay one with `FUZZ_ONLY=<seed>`, which prints the whole process.
 - `npm run test:e2e`: builds first, then uses Playwright to launch the real app and exercise it step by step: formatting and undo, every branch of saving / closing, recovery after `kill -9`, interface process crashes, categories / tags / entry dates, what is lit in the sidebar and what each click there leaves, search and replace, version history, the Trash, password changes, offline verification, performance with ten thousand entries,
-  and resizing the columns (`layout.e2e.ts`: the column follows the pointer before the button is released, double-click restores the default, and the page matches `shownColumns` however the splitters are dragged and the window resized).
+  and resizing the columns (`layout.e2e.ts`: the column follows the pointer before the button is released, double-click restores the default, and the page matches `shownColumns`, with the lines above the total and the status bar level, however the splitters are dragged and the window resized).
   `narrow.e2e.ts` covers what happens when a column gets narrow: it measures in the running app how much room the full controls need, then checks just above and just below that point
   (in both languages) that nothing in the list header is ever clipped, that long category names wrap and then end in an ellipsis,
   and that the find bar and every popover stay inside the narrowest editor, at any zoom, without the page reporting an error.

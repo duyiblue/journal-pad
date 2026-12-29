@@ -392,7 +392,7 @@ test('类别名很长、中栏又窄：筛选标签折成两行，两行还放�
 });
 
 for (const language of ['zh', 'en'] as const) {
-  test(`中栏最窄、窗口最小（${language}）：月份小计放不下就不显示字数，底部合计折成两行，按字数排序时标题让出地方；字数统计里什么都不会被裁掉`, async () => {
+  test(`中栏最窄、窗口最小（${language}）：月份小计、底部合计放不下就不显示字数，按字数排序时标题让出地方；字数统计里什么都不会被裁掉`, async () => {
     r = await launch({ language });
     await createFile(r);
     const { page } = r;
@@ -430,6 +430,18 @@ for (const language of ['zh', 'en'] as const) {
       return [...el.children].map((x) => Math.round(Math.max(0, Math.min(box.bottom, x.getBoundingClientRect().bottom) - x.getBoundingClientRect().top)));
     });
     expect(subtotal).toEqual([16, language === 'zh' ? 16 : 0]);
+    // 底部合计也一样。字数放不下时（回收站里东西很多，或者系统的字特别宽：这里把字放大）只剩篇数，不折成两行：那条线始终和右边状态栏的一样高
+    const foot = page.getByTestId('list-foot');
+    const total = () =>
+      foot.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        const bar = document.querySelector('[data-testid="statusbar"]')!.getBoundingClientRect();
+        return { level: box.top === bar.top && box.bottom === bar.bottom, shown: [...el.children].map((x) => x.getBoundingClientRect().top < box.bottom) };
+      });
+    expect(await total()).toEqual({ level: true, shown: [true, true] });
+    await foot.evaluate((el) => (el.style.fontSize = '30px'));
+    expect(await total()).toEqual({ level: true, shown: [true, false] });
+    await foot.evaluate((el) => (el.style.fontSize = ''));
 
     await r.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(900, 560));
     await expect.poll(() => page.evaluate(() => `${window.innerWidth}×${window.innerHeight}`)).toBe('900×560');

@@ -1351,6 +1351,8 @@ mark {
   grid-template-columns: var(--sidebar-shown) var(--splitter-w) var(--list-shown) var(--splitter-w) minmax(0, 1fr);
   /* 行高必须被限制在窗口高度内，否则内容一多，各栏会被撑开而不是各自滚动。 */
   grid-template-rows: minmax(0, 1fr);
+  /* 中栏底部的合计（.list-foot）和右栏底部的状态栏（.statusbar）一样高，上沿的两条线才对得齐。 */
+  --foot-h: 28px;
   overflow: hidden;
 }
 .splitter {
@@ -1637,15 +1639,18 @@ body.resizing * {
 }
 .list-foot {
   flex: none;
-  padding: 4px 12px;
+  height: var(--foot-h);
+  padding: 0 12px;
   border: none;
   border-top: 1px solid var(--border);
   background: none;
   font-size: 11px;
+  line-height: calc(var(--foot-h) - 1px);
   color: var(--text-3);
   text-align: left;
+  overflow: hidden;
 }
-/* 中栏很窄时，字数整个折到下一行 */
+/* 一行就占满整个高度。中栏很窄、放不下字数时，它整个折到第二行去，看不见了——和月份小计一样，不会截出半个数。 */
 .list-foot > span {
   display: inline-block;
   white-space: pre;
@@ -2603,7 +2608,7 @@ body.resizing * {
   display: flex;
   align-items: center;
   gap: 14px;
-  height: 28px;
+  height: var(--foot-h);
   padding: 0 10px 0 8px;
   border-top: 1px solid var(--border);
   background: var(--bg-list);

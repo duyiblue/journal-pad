@@ -32,9 +32,12 @@ interface Geometry {
   line2: number;
   /** 右栏右边缘的位置。 */
   right: number;
+  /** 中栏底部的合计、右栏底部的状态栏，上沿那条线各有多高。 */
+  footLine: number;
+  statusLine: number;
 }
 
-/** 屏幕上此刻的样子：三栏各多宽，两条线在哪。 */
+/** 屏幕上此刻的样子：三栏各多宽，两条分隔线在哪，底下的两条线在哪。 */
 async function geometry(page: Page): Promise<Geometry> {
   return page.evaluate(() => {
     const rect = (id: string): DOMRect => document.querySelector(`[data-testid="${id}"]`)!.getBoundingClientRect();
@@ -48,11 +51,13 @@ async function geometry(page: Page): Promise<Geometry> {
       line1: rect('splitter-sidebar').left - ws.left,
       line2: rect('splitter-list').left - ws.left,
       right: editor.right - ws.left,
+      footLine: ws.bottom - rect('list-foot').top,
+      statusLine: ws.bottom - rect('statusbar').top,
     };
   });
 }
 
-/** 无论如何都必须成立的：三栏都不窄于各自的最小宽度，两条线一左一右、都在窗口里，三栏正好铺满窗口。 */
+/** 无论如何都必须成立的：三栏都不窄于各自的最小宽度，两条分隔线一左一右、都在窗口里，三栏正好铺满窗口；中栏和右栏底下的线一样高。 */
 function expectSane(g: Geometry): void {
   expect(g.sidebar).toBeGreaterThanOrEqual(COLUMN_LIMITS.sidebar.min);
   expect(g.list).toBeGreaterThanOrEqual(COLUMN_LIMITS.list.min);
@@ -62,6 +67,7 @@ function expectSane(g: Geometry): void {
   expect(g.line1).toBeLessThan(g.line2);
   expect(g.line2 + SPLITTER_WIDTH + g.editor).toBe(g.total);
   expect(g.right).toBe(g.total);
+  expect(g.footLine).toBe(g.statusLine);
 }
 
 /** 屏幕上的样子就是“想要的宽度”按 shared/layout.ts 的规则排出来的样子。 */
