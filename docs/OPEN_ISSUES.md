@@ -129,6 +129,8 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
 17. **Images, tables and chats stand on their own.** They always take a line of their own at the top level of the text: no text flows around them, and none can go inside a list,
     a table cell or a message. Inserting one inside a list splits the list there; nested items that end up below it without their outer item get an empty one, so that they keep their level.
     Table cells and messages hold text only. There is no cropping, rotating, borders, shading or caption numbering.
+    Typing with an input method doesn’t replace a selected image, or several selected cells, as a letter key does: over an image the text goes into the caption, over cells it replaces only the last one.
+    An entry that is nothing but an image, without even an empty line below it, has no place where a composition could start: after Select All a letter key or Backspace works there, an input method doesn’t.
 18. **Copying images elsewhere.** Copying an object to another application gives its caption (and a table’s text, a tab between cells, or a chat’s messages, a line each), not the picture: “Save Image As…” is the way out.
     An image copied in one window and pasted in another, or after its file was closed or the app restarted, is left out and its caption becomes a line of text.
     Images inside HTML from other applications (a web page, Word) are left out as well, since the app fetches nothing; image files pasted or dropped on their own are inserted.

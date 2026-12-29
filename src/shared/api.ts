@@ -154,6 +154,7 @@ export type Command =
   | 'manage'
   | 'undo'
   | 'redo'
+  | 'selectAll'
   | 'find'
   | 'searchAll'
   | 'bold'

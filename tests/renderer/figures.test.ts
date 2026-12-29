@@ -15,7 +15,7 @@ import { JournalPadError } from '../../src/shared/errors';
 import { zh } from '../../src/shared/i18n/zh';
 import { countText, DEFAULT_ALIGN, docToText } from '../../src/shared/text';
 import type { DocJson } from '../../src/shared/types';
-import { blockAt, bootRenderer, caretIn, copyPaste, fromWeb, levels, paste, pasteRich, pickFigure, press, rangeOf, select, selectFrom, typeText, type Rig } from './harness';
+import { blockAt, bootRenderer, caretIn, copyPaste, fromWeb, levels, paste, pasteRich, pickFigure, press, rangeOf, select, selectFrom, startComposing, typeText, type Rig } from './harness';
 
 let rig: Rig | undefined;
 const fake = globalThis as { __jpImageSize?: unknown; __jpImageDecode?: unknown };
@@ -322,6 +322,37 @@ it('选中的一头在物体里面，一头在外面，按回车：选中的去�
   r.controller.editor.commands.selectAll();
   press(r, 'Enter');
   expect(top.screen()).toEqual(['p:']);
+});
+
+it('全选之后用输入法打字，正文里有物体的：组字一开始，物体和字都去掉，留下第一段字空着的那一行，打的字跟它开头的字一个格式；撤销一步就回去。没有物体的不动，交给浏览器', async () => {
+  const photo = figure({ type: 'image', attrs: { src: '图片的编号' } }, '晚霞');
+  const grid = figure(table(row('日期', '地点')), '行程表');
+  const centered: DocJson = { type: 'paragraph', attrs: { textAlign: 'center' }, content: [{ type: 'text', text: '加粗', marks: [{ type: 'bold' }] }, { type: 'text', text: '的开头' }] };
+  const typed: DocJson = { ...centered, content: [{ type: 'text', text: '新', marks: [{ type: 'bold' }] }] };
+  const plain: DocJson = { type: 'paragraph', attrs: { textAlign: DEFAULT_ALIGN }, content: [{ type: 'text', text: '新' }] };
+  for (const [blocks, left] of [
+    [[photo, centered, para('下面')], typed],
+    [[centered, photo], typed],
+    [[centered, grid, para('')], typed],
+    [[grid, photo, centered, photo], typed],
+    [[levels('•一项 ••下级 •二项'), photo], levels('•新')],
+    [[grid, photo], plain],
+  ] as const) {
+    const { r } = await article(...blocks);
+    const { editor } = r.controller;
+    const { doc } = editor.state;
+    editor.commands.selectAll();
+    startComposing(r);
+    typeText(r.controller, '新');
+    expect(editor.getJSON()).toMatchObject({ content: [left] });
+    r.controller.undo();
+    expect(editor.state.doc.eq(doc)).toBe(true);
+  }
+  const { r } = await article(centered, para('下面'));
+  const { doc } = r.controller.editor.state;
+  r.controller.editor.commands.selectAll();
+  startComposing(r);
+  expect(r.controller.editor.state.doc).toBe(doc);
 });
 
 it('不管光标在哪儿、粘贴什么、带不带格式：物体不会断开，没有空图片，原来的字和粘贴的字一个不丢，撤销就回去', async () => {

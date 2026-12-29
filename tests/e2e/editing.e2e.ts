@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { createFile, doc, launch, MOD, openFile, save, sendCommand, writeArticle, type Running } from './helpers';
+import { createFile, doc, DOC_END, launch, MOD, openFile, save, sendCommand, writeArticle, type Running } from './helpers';
 
 let r: Running;
 test.beforeEach(async () => {
@@ -446,7 +446,7 @@ test('多级列表里选中一项连同它的下级，按回车：原处空出�
   await expect(lines).toHaveText(['甲', '乙', '丙']);
 });
 
-test('列表里从一项的中间选到下一项的中间，按回车：后半截还是单独的一项，有自己的圆点；全选（⌘A、菜单）再按回车，剩一个空行；撤销一步就回去', async () => {
+test('列表里从一项的中间选到下一项的中间，按回车：后半截还是单独的一项，有自己的圆点；全选、从尾选到头，再按回车，剩一个空行；撤销一步就回去', async () => {
   const { page } = r;
   const { keyboard } = page;
   await writeArticle(r, '跨着两项', '- 苹果香蕉');
@@ -466,9 +466,9 @@ test('列表里从一项的中间选到下一项的中间，按回车：后半�
   await keyboard.press(`${MOD}+z`);
   await expect(doc(r).locator('ul > li')).toHaveText(['苹果香蕉', '橘子西瓜']);
 
-  // 菜单上的“全选”是页面自己选的，编辑器看到的选区和按 ⌘A 的不一样
-  const fromMenu = () => r.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.selectAll());
-  for (const pickAll of [() => keyboard.press(`${MOD}+a`), fromMenu]) {
+  // 从尾选到头（拖过全文也是），选中的是全部的字；全选，选中的是整个文档。编辑器看到的不一样
+  const endToStart = () => keyboard.press(DOC_END).then(() => keyboard.press(MOD === 'Meta' ? 'Meta+Shift+ArrowUp' : 'Control+Shift+Home'));
+  for (const pickAll of [() => keyboard.press(`${MOD}+a`), endToStart]) {
     await pickAll();
     await expect(page.getByTestId('word-count')).toHaveText('已选 8 / 8 字');
     await keyboard.press('Enter');

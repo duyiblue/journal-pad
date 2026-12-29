@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { t as tr } from '../../shared/i18n';
-import { bootApp, newArticle, openFind, runCommand, saveFile, saveFileAs, searchFocus } from './actions';
+import { bootApp, newArticle, openFind, runCommand, saveFile, saveFileAs, searchFocus, selectAll } from './actions';
 import { reportError } from './api';
 import { DialogHost } from './components/Dialogs';
 import { LanguagePicker } from './components/LanguagePicker';
@@ -49,6 +49,12 @@ function onKeyDown(e: KeyboardEvent): void {
   if ((undo || redo) && isNativeField(document.activeElement)) {
     claim(e);
     fieldUndo(document.activeElement, redo ? 'redo' : 'undo');
+    return;
+  }
+  // 全选也一样，在哪儿都由我们分派：输入框、对话框里选的是那里的，别处选的是正文
+  if (main && key === 'a' && !e.shiftKey) {
+    claim(e);
+    selectAll();
     return;
   }
   if (s.phase !== 'workspace' || s.chooseLanguage || s.dialog || s.recovery || s.busy !== null) return;

@@ -468,6 +468,12 @@ export function press(r: Rig, key: keyof typeof KEYS, shiftKey = false): boolean
   return state.plugins.some((p) => p.props.handleKeyDown?.call(p, view, event as unknown as KeyboardEvent));
 }
 
+/** 输入法开始组字：浏览器先问过编辑器的各个扩展，再把拼音放到光标处（接着用 typeText）。 */
+export function startComposing(r: Rig): void {
+  const { view, state } = r.controller.editor;
+  for (const p of state.plugins) p.props.handleDOMEvents?.compositionstart?.call(p, view, {} as CompositionEvent);
+}
+
 /** 屏幕上（编辑器里）某段文字在文档里的位置。 */
 export function rangeOf(r: Rig, needle: string): { from: number; to: number } {
   let found: { from: number; to: number } | null = null;

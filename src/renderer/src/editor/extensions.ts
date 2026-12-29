@@ -15,7 +15,7 @@ import { TextStyle } from '@tiptap/extension-text-style';
 import { Placeholder } from '@tiptap/extensions';
 import { isHistoryTransaction } from '@tiptap/pm/history';
 import { Fragment, Slice, type Mark, type Node as PMNode, type TagParseRule } from '@tiptap/pm/model';
-import { Plugin, PluginKey, Selection, TextSelection, type Transaction } from '@tiptap/pm/state';
+import { AllSelection, Plugin, PluginKey, Selection, TextSelection, type Transaction } from '@tiptap/pm/state';
 import { Mapping } from '@tiptap/pm/transform';
 import StarterKit from '@tiptap/starter-kit';
 import { t } from '../../../shared/i18n';
@@ -209,7 +209,7 @@ const EnterOverBlocks = Extension.create({
   addKeyboardShortcuts() {
     return {
       Enter: () => {
-        // ⌘A 选中的是整个文档；菜单上的“全选”、从头拖到尾，选中的是从第一个字到最后一个字。
+        // 全选，选中的是整个文档；从头拖到尾，选中的是从第一个字到最后一个字。
         // 第一个字在物体里的不算：比如正文开头是图片，从题注选起，图片并没有选中
         const { doc, selection } = this.editor.state;
         const { $from, from, to, empty } = selection;
@@ -245,6 +245,36 @@ const EnterOverBlocks = Extension.create({
         return true;
       },
     };
+  },
+});
+
+/**
+ * 全选之后用输入法打字，正文里又有物体的：先由编辑器都去掉，留下第一段字空着的那一行（只有物体的，就是一个空行），再在那里开始组字，
+ * 打的字和那一段的开头一个格式。没有物体的不用管：浏览器自己拿打的字去换选中的，也是这样。
+ * 有物体它就换不好：物体还在，字加到了旁边，或者拼音也留在正文里。
+ */
+const ComposeOverAll = Extension.create({
+  name: 'jpComposeOverAll',
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        key: new PluginKey('jpComposeOverAll'),
+        props: {
+          handleDOMEvents: {
+            compositionstart(view) {
+              const { selection, tr } = view.state;
+              if (!(selection instanceof AllSelection) || !touchesFigure(selection)) return false;
+              while (tr.doc.firstChild!.type.name === 'figure') tr.delete(0, tr.doc.firstChild!.nodeSize);
+              const { $from } = Selection.atStart(tr.doc);
+              tr.delete($from.pos, tr.doc.content.size);
+              tr.setSelection(Selection.atStart(tr.doc)).ensureMarks($from.marks());
+              view.dispatch(tr);
+              return false;
+            },
+          },
+        },
+      }),
+    ];
   },
 });
 
@@ -461,6 +491,7 @@ export function createExtensions(host: { cite: CiteHost; painter?: PainterHost; 
     ListsBesideFigures,
     ClearOnDelete,
     EnterOverBlocks,
+    ComposeOverAll,
     AlignExtension.configure({
       types: ['paragraph'],
       alignments: [...ALIGNS],

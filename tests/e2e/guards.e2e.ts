@@ -1,6 +1,6 @@
 /**
  * “不该发生的事确实不会发生”：对话框后面的页面碰不到、只读的文章改不动、
- * 撤销不会串到别处、输入法的按键不被抢、同步失败不会被说成“已保存”……
+ * 撤销、全选不会串到别处、输入法的按键不被抢、同步失败不会被说成“已保存”……
  */
 
 import { expect, test } from '@playwright/test';
@@ -369,6 +369,79 @@ test('搜索框、查找框里的撤销同样只管自己；正文自己的撤�
   await doc(r).click();
   await page.keyboard.press(`${MOD}+z`);
   await expect(doc(r)).not.toHaveText('正文第一句。');
+});
+
+// ---------------------------------------------------------------------------
+// 全选
+// ---------------------------------------------------------------------------
+
+test('全选：在输入框、对话框里，选的是那里的；别的时候选的都是正文，点过旁边的空白、焦点在列表上也一样', async () => {
+  const { page } = r;
+  const title = page.getByTestId('title-input');
+  const count = page.getByTestId('word-count');
+  const picked = (): Promise<string> => page.evaluate(() => getSelection()!.toString());
+  await writeArticle(r, '看海', '旧的一版');
+  await save(r);
+  await page.keyboard.type('后来写的');
+  await save(r);
+
+  for (const pick of [() => page.keyboard.press(`${MOD}+a`), () => sendCommand(r, 'selectAll')]) {
+    await title.click();
+    await pick();
+    await expect.poll(picked).toBe('看海');
+    await expect(title).toBeFocused();
+    await expect(count).toHaveText('8 字'); // 正文没有选中
+
+    // 日期框：选中整个日期，再按退格就清空
+    await page.getByTestId('meta-inherent').click();
+    const date = page.getByTestId('inherent-input');
+    await date.click({ position: { x: 20, y: 10 } });
+    await pick();
+    await page.keyboard.press('Backspace');
+    await expect(date).toHaveValue('');
+    await page.keyboard.press('Escape');
+
+    // 历史版本：选中的是正在看的那一版，可以复制
+    await sendCommand(r, 'showHistory');
+    await page.locator('.history-item').last().click();
+    await expect(page.locator('.history-doc')).toHaveText('旧的一版');
+    await pick();
+    await expect.poll(picked).toMatch(/^看海\s+旧的一版$/);
+    await page.keyboard.press('Escape');
+
+    for (const elsewhere of [() => page.locator('.page').click({ position: { x: 10, y: 250 } }), () => row(r, '看海').click()]) {
+      await elsewhere();
+      await expect(doc(r)).not.toBeFocused();
+      await pick();
+      await expect(count).toHaveText('已选 8 / 8 字');
+      await expect(doc(r)).toBeFocused(); // 接着打字、删除，动的就是选中的这些
+      await page.keyboard.press('ArrowRight');
+    }
+  }
+});
+
+test('菜单上的“全选”：这个窗口在最前面，由界面去选；系统的对话框在前面，交给系统，不动后面的正文；右键菜单上的也由界面去选', async () => {
+  const { page } = r;
+  const count = page.getByTestId('word-count');
+  await writeArticle(r, '看海', '一句话');
+  /** 点一下，返回交给系统去做的事。测试里不弹出系统的对话框，窗口也不一定真的在最前面，所以由 front 说了算。 */
+  const choose = (front: boolean): Promise<string[]> =>
+    r.app.evaluate(({ BrowserWindow, Menu }, front) => {
+      const system: string[] = [];
+      BrowserWindow.getFocusedWindow = () => (front ? BrowserWindow.getAllWindows()[0]! : null);
+      Menu.sendActionToFirstResponder = (action) => void system.push(action);
+      const named = (items: Electron.MenuItem[], label: string): Electron.MenuItem => items.find((i) => i.label === label)!;
+      named(named(Menu.getApplicationMenu()!.items, '编辑').submenu!.items, '全选').click();
+      return system;
+    }, front);
+  expect(await choose(false)).toEqual(process.platform === 'darwin' ? ['selectAll:'] : []);
+  await page.waitForTimeout(200);
+  await expect(count).toHaveText('3 字');
+  expect(await choose(true)).toEqual([]);
+  await expect(count).toHaveText('已选 3 / 3 字');
+
+  await doc(r).click({ button: 'right' });
+  expect((await r.menus()).at(-1)!.find((i) => i.label === '全选')).toEqual({ label: '全选', enabled: true, command: 'selectAll' });
 });
 
 // ---------------------------------------------------------------------------

@@ -1,7 +1,8 @@
 /**
  * 撤销、重做的随机测试：不管怎么改，撤销一步就和改之前一模一样，重做一步就和撤销之前一模一样。
  *
- * 打字、按键、改格式、开关列表、放物体、剪贴（有时再改成带格式、改回来）、撤销、重做按随机的顺序来，每一步都核对；最后一路撤销到底，再一路重做回来。
+ * 打字（有时是全选了用输入法打）、按键、改格式、开关列表、放物体、剪贴（有时再改成带格式、改回来）、撤销、重做按随机的顺序来，每一步都核对；
+ * 最后一路撤销到底，再一路重做回来。
  * 四次里有一次先选中全部文字：TipTap 对这样的选区另有一套处理（见 extensions.ts 的 ClearOnDelete）。
  *
  * 环境变量：UNDO_SEEDS（跑多少个种子，默认 100）、UNDO_ONLY（只跑这一个种子）。
@@ -12,7 +13,7 @@ import { Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model';
 import { TextSelection } from '@tiptap/pm/state';
 import { afterEach, expect, it } from 'vitest';
 import type { ChatOp, TableOp } from '../../src/shared/types';
-import { bootRenderer, levels, mulberry32, paste, pasteRich, press, selectAllText, typeText, type Rig } from './harness';
+import { bootRenderer, levels, mulberry32, paste, pasteRich, press, selectAllText, startComposing, typeText, type Rig } from './harness';
 
 let rig: Rig | undefined;
 afterEach(async () => {
@@ -52,6 +53,11 @@ it('随便怎么改：每一步都能撤销、重做，回到的和当时一模�
     let clip = editor.state.selection.content();
     const edits: Record<string, () => unknown> = {
       打字: () => typeText(controller, pick(['海边', '嗯。', 'x'])),
+      全选了组字: () => {
+        editor.commands.selectAll();
+        startComposing(r);
+        typeText(controller, '海边');
+      },
       回车: () => press(r, 'Enter'),
       退格: () => press(r, 'Backspace'),
       删除: () => press(r, 'Delete'),

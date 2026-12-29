@@ -1319,8 +1319,19 @@ export async function saveSelectedImage(): Promise<void> {
   }
 }
 
+/**
+ * 全选（⌘A、菜单、右键菜单）。在输入框、对话框里，照浏览器自己的做；别的时候选的都是正文，不管焦点在不在那里。
+ * 正文不能也交给浏览器：开头、末尾是图片时，它报给编辑器的只是一个光标，看着选中了，其实没有；焦点不在正文里时，它选的是整个窗口。
+ */
+export function selectAll(): void {
+  const { currentId, dialog, recovery, busy } = getState();
+  if (currentId && !dialog && !recovery && busy === null && !inNativeField()) controller.selectAll();
+  else document.execCommand('selectAll');
+}
+
 export async function runCommand(cmd: Command): Promise<void> {
   const s = getState();
+  if (cmd === 'selectAll') return selectAll();
   if (cmd === 'about' || cmd === 'help') {
     if (!s.dialog) openDialog({ kind: cmd });
     return;

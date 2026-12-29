@@ -1,5 +1,5 @@
 /**
- * 物体（图片、表格）在真实应用里：插入（对话框、粘贴、拖进来、HEIC 照片，放好之前的标记）、点选、题注、对齐、拖角改大小、键盘，
+ * 物体（图片、表格）在真实应用里：插入（对话框、粘贴、拖进来、HEIC 照片，放好之前的标记）、点选、题注、对齐、拖角改大小、键盘、全选，
  * 表格（Tab、表格菜单、右键菜单、拖列线、选中整个表格），复制粘贴，保存再打开（图片一字节不差），
  * 磁盘上没有明文、崩溃恢复，历史版本的预览，只读，窄窗口和放大。
  * 规则本身（放在哪儿、对齐、表格操作、异步插入的各种交错）见 tests/renderer/figures.test.ts。
@@ -9,7 +9,7 @@ import { expect, test, type Locator } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { createFile, doc, launch, openFile, save, sendCommand, writeArticle, writePng, type Running } from './helpers';
+import { createFile, doc, launch, MOD, openFile, save, sendCommand, writeArticle, writePng, type Running } from './helpers';
 
 let r: Running;
 let r2: Running | undefined;
@@ -104,10 +104,39 @@ async function center(locator: Locator): Promise<{ x: number; y: number }> {
 
 const width = async (locator: Locator): Promise<number> => Math.round((await locator.boundingBox())!.width);
 
+/** 光标在第一段里，移到它的开头。字刚打上去就按，编辑器会把光标放回来；页面报告光标挪动又慢一拍：按到编辑器自己的选区真的到了那里。 */
+async function toStart(run: Running): Promise<void> {
+  type Root = HTMLElement & { editor: { state: { selection: { from: number } } } };
+  await expect
+    .poll(async () => {
+      await run.page.keyboard.press(HOME);
+      return doc(run).evaluate((el) => (el as Root).editor.state.selection.from);
+    })
+    .toBe(1);
+}
+
 /** 从“插入图片”对话框放一张图片进来。 */
 async function insertPhoto(run: Running, path: string): Promise<void> {
   await run.queueImages([path]);
   await run.page.getByTestId('tb-image').click();
+}
+
+/** 用输入法打字：先是一串拼音（组合态），再上屏汉字。 */
+async function inputMethod(run: Running): Promise<(pinyin: string[], text: string) => Promise<void>> {
+  const cdp = await run.page.context().newCDPSession(run.page);
+  return async (pinyin, text) => {
+    for (const p of pinyin) await cdp.send('Input.imeSetComposition', { text: p, selectionStart: p.length, selectionEnd: p.length });
+    await cdp.send('Input.insertText', { text });
+  };
+}
+
+/** 复制选中的内容，看剪贴板上会是什么（不动系统的剪贴板）。 */
+function copy(run: Running): Promise<{ html: string; text: string }> {
+  return doc(run).evaluate((el) => {
+    const data = new DataTransfer();
+    el.dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true }));
+    return { html: data.getData('text/html'), text: data.getData('text/plain') };
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -314,12 +343,7 @@ test('输入法：在空着的题注、表格的空格子里组合输入，拼�
   const { path } = await photo(r);
   await insertPhoto(r, path);
   await shown(r);
-  const cdp = await page.context().newCDPSession(page);
-  /** 先是一串拼音（组合态），再上屏汉字。 */
-  const compose = async (pinyin: string[], text: string): Promise<void> => {
-    for (const p of pinyin) await cdp.send('Input.imeSetComposition', { text: p, selectionStart: p.length, selectionEnd: p.length });
-    await cdp.send('Input.insertText', { text });
-  };
+  const compose = await inputMethod(r);
 
   // 图片的题注：空着的时候显示“添加题注”，第一个拼音字母一出来提示就没了——组合输入不能因此断掉
   await doc(r).locator('.jp-image').click();
@@ -350,6 +374,56 @@ test('输入法：在空着的题注、表格的空格子里组合输入，拼�
   await page.keyboard.press(`${process.platform === 'darwin' ? 'Meta' : 'Control'}+z`);
   await expect(tableCaption).not.toHaveText(/[a-z]/);
   await expect(doc(r)).not.toContainText('xing');
+});
+
+test('全选：开头、末尾是图片、表格的，也整个选中；退格、回车清空，打中文换掉整篇，不留下拼音；撤销一步就回来', async () => {
+  const { page } = r;
+  const { keyboard } = page;
+  const { path } = await photo(r);
+  const compose = await inputMethod(r);
+  const looks: [string[], () => Promise<void>][] = [
+    [
+      ['image[]', 'p:一句话'],
+      async () => {
+        await toStart(r);
+        await insertPhoto(r, path);
+      },
+    ],
+    [
+      ['p:一句话', 'image[]'],
+      async () => {
+        await insertPhoto(r, path);
+        await expect.poll(() => blocks(r)).toEqual(['p:一句话', 'image[]', 'p:']);
+        await keyboard.press('Backspace'); // 图片下面的空行也去掉，它就是最后一样东西
+      },
+    ],
+    [
+      ['table3x3[]', 'p:一句话'],
+      async () => {
+        await toStart(r);
+        await sendCommand(r, 'insertTable');
+      },
+    ],
+  ];
+  for (const [before, build] of looks) {
+    await writeArticle(r, '全选', '一句话');
+    await build();
+    await expect.poll(() => blocks(r)).toEqual(before);
+    await page.waitForTimeout(700); // 下面每一样都另算一步撤销
+    for (const [pick, act, after] of [
+      [() => sendCommand(r, 'selectAll'), () => keyboard.press('Backspace'), 'p:'],
+      [() => keyboard.press(`${MOD}+a`), () => keyboard.press('Enter'), 'p:'],
+      [() => sendCommand(r, 'selectAll'), () => compose(['x', 'xin', 'xin de'], '新的'), 'p:新的'],
+    ] as const) {
+      await doc(r).locator('p', { hasText: '一句话' }).click();
+      await pick();
+      await expect(page.getByTestId('word-count')).toHaveText('已选 3 / 3 字');
+      await act();
+      await expect.poll(() => blocks(r)).toEqual([after]);
+      await sendCommand(r, 'undo');
+      await expect.poll(() => blocks(r)).toEqual(before);
+    }
+  }
 });
 
 test('粘贴截图：放在光标处；拖进来的图片文件：放在松开鼠标的地方；剪贴板里有文字时照常粘贴文字', async () => {
@@ -562,6 +636,24 @@ test('回收站里的文章：图片选得中、能另存为，没有把手；�
   await expect(page.getByTestId('tb-image')).toBeDisabled();
 });
 
+test('回收站里的文章也能全选了复制：开头的图片也在内；焦点还在左边的列表上也行', async () => {
+  const { page } = r;
+  await writeArticle(r, '旧照片', '一句话');
+  await toStart(r);
+  await insertPhoto(r, (await photo(r)).path);
+  await expect.poll(() => blocks(r)).toEqual(['image[]', 'p:一句话']);
+  await sendCommand(r, 'trashArticle');
+  await page.getByTestId('nav-trash').click();
+  await page.getByTestId('article-row').first().click();
+  await expect(page.getByTestId('trash-banner')).toBeVisible();
+  await page.keyboard.press(`${MOD}+a`);
+  await expect(page.getByTestId('word-count')).toHaveText('已选 3 / 3 字');
+  expect(await page.evaluate(() => getSelection()!.toString())).toContain('一句话'); // 屏幕上也标出来了
+  const { html, text } = await copy(r);
+  expect(html).toContain('data-jp-image=');
+  expect(text).toContain('一句话');
+});
+
 test('复制粘贴：这个窗口里复制的物体粘贴回来，图片还在；剪贴板里的文字是题注；别处来的图片不跟过来', async () => {
   const { page } = r;
   await writeArticle(r, '复制', '开头');
@@ -572,11 +664,7 @@ test('复制粘贴：这个窗口里复制的物体粘贴回来，图片还在�
   await doc(r).locator('figcaption').click();
   await page.keyboard.type('一张图');
   await doc(r).locator('.jp-image').click();
-  const copied = await doc(r).evaluate((el) => {
-    const data = new DataTransfer();
-    el.dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true }));
-    return { html: data.getData('text/html'), text: data.getData('text/plain') };
-  });
+  const copied = await copy(r);
   expect(copied.text).toBe('一张图');
   expect(copied.html).toContain('data-jp-image=');
   const paste = (clip: { html: string; text: string }): Promise<void> =>
@@ -587,11 +675,7 @@ test('复制粘贴：这个窗口里复制的物体粘贴回来，图片还在�
       el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
     }, clip);
   await doc(r).locator('p', { hasText: '开头' }).click();
-  await page.keyboard.press(HOME);
-  // 页面报告光标挪动要慢一拍：等编辑器自己的选区真的到了“开头”前面，再粘贴
-  await expect
-    .poll(() => doc(r).evaluate((el) => (el as unknown as { editor: { state: { selection: { empty: boolean; from: number } } } }).editor.state.selection.from))
-    .toBe(1);
+  await toStart(r);
   await paste(copied);
   await expect.poll(() => blocks(r)).toEqual(['image[一张图]', 'p:开头', 'image[一张图]', 'p:']);
   const ids = await imageIds(r);

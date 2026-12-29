@@ -9,7 +9,7 @@ import { getLang, LANGS, LANGUAGE_NAMES, languageMenuLabel, setLang, t, type Lan
 import type { ChatOp, TableOp } from '../../shared/types';
 import type { AppConfig } from './config';
 import { isAsking, pickOpenPath, pickSavePath } from './dialogs';
-import { allContexts, createWindow, refresh, requestCreate, requestOpen, sendEvent, showInfo, targetCtx, type WindowCtx } from './windows';
+import { allContexts, createWindow, focusedCtx, refresh, requestCreate, requestOpen, sendEvent, showInfo, targetCtx, type WindowCtx } from './windows';
 
 const isMac = process.platform === 'darwin';
 
@@ -19,6 +19,12 @@ function command(cmd: Command): () => void {
     // 这个窗口正开着询问框等用户回答：不在它背后执行命令（见 dialogs.ts 的 isAsking）。
     if (ctx && !isAsking(ctx.win)) sendEvent(ctx, 'command', cmd);
   };
+}
+
+/** 全选，交给界面去做（见界面的 selectAll）。最前面的不是我们的窗口，就是系统的对话框（打开、存储）：选的是它里面的，比如文件名。 */
+function selectAll(): void {
+  if (focusedCtx()) command('selectAll')();
+  else if (isMac) Menu.sendActionToFirstResponder('selectAll:');
 }
 
 /** ⌘W / Ctrl+W：有文件开着就关文件（回到欢迎页）；已经在欢迎页了，就把窗口关掉。 */
@@ -120,7 +126,7 @@ export function buildMenu(config: AppConfig): void {
       { label: m.cut, role: 'cut' },
       { label: m.copy, role: 'copy' },
       { label: m.paste, role: 'paste' },
-      { label: m.selectAll, role: 'selectAll' },
+      { label: m.selectAll, accelerator: 'CmdOrCtrl+A', click: selectAll },
       { type: 'separator' },
       // 引用另一篇文章（或其中选中的一段话）：在那一篇里“复制为引用”，回到正在写的这一篇“粘贴引用”。
       { label: m.copyCitation, accelerator: 'CmdOrCtrl+Shift+K', click: command('copyCitation') },
@@ -246,11 +252,11 @@ export function popupEditorMenu(ctx: WindowCtx, spec: ContextMenuSpec): void {
     { label: m.copy, role: 'copy', enabled: spec.copy },
     { label: m.paste, role: 'paste', enabled: spec.paste },
     { type: 'separator' },
-    { label: m.selectAll, role: 'selectAll' },
   ];
   const add = (label: string, cmd: Command, extra: MenuItemConstructorOptions = {}): void => {
     items.push({ label, click: send(cmd), command: cmd, ...extra });
   };
+  add(m.selectAll, 'selectAll');
   if (spec.note) {
     items.push({ type: 'separator' });
     add(t().note.annotate[spec.note], 'annotate');

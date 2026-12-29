@@ -938,6 +938,15 @@ export class EditorController {
     this.editor.commands.focus(position);
   }
 
+  /** 选中整篇正文，焦点也移过去：接着打字、删除，动的就是它。只读的文章也能选，好复制。 */
+  selectAll(): void {
+    const { view } = this.editor;
+    // 只读的正文拿不到焦点，编辑器也就不把选中的标在页面上：这里替它标
+    if (!view.editable) getSelection()?.selectAllChildren(view.dom);
+    view.focus();
+    this.editor.commands.selectAll();
+  }
+
   /**
    * 现在能不能改正文。工具栏在只读时本来就是灰的，但菜单和快捷键不看工具栏——
    * 所以每个会改内容的命令都在这里再把一道关。
