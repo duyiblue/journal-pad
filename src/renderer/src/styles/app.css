@@ -1433,6 +1433,7 @@ body.resizing * {
   justify-content: center;
   width: 16px;
   height: 16px;
+  padding: 0; /* 按钮默认的内边距会把里面的 × 挤成一个小点 */
   border: none;
   border-radius: 8px;
   background: none;
@@ -2290,6 +2291,7 @@ body.resizing * {
   justify-content: center;
   width: 16px;
   height: 16px;
+  padding: 0;
   border: none;
   border-radius: 8px;
   background: none;
