@@ -74,6 +74,8 @@ The first time you open the app on a computer, choose the interface language: Ch
 - A new file has no categories or tags. When you write the first entry, you’ll be asked to create a category first (for example “Diary”).
 - Every entry belongs to **exactly one** category; it can have no tags or several. Change them in the bar below the title.
 - Click a category, tag, year or month in the sidebar to filter. Hold ⌘ / Ctrl to select several tags, and toggle between “Match all” and “Match any”. Filters combine with each other and with search.
+- What is highlighted in the sidebar is what you are filtering by; click it again to remove it. With no filters, All Entries is highlighted, and clicking it clears every filter and the search. A month hidden inside a collapsed year highlights its year, and a custom date range highlights the calendar icon next to “Entry Date”.
+- Tags and dates only filter entries outside the Trash; opening the Trash clears them.
 - Deleted entries go to the Trash first and can be restored; they’re gone for good only after you choose “Delete Permanently” in the Trash (and save).
 
 ### Entry date

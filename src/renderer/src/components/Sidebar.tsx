@@ -1,7 +1,7 @@
 import { CalendarRange, ChevronDown, ChevronRight, Files, Folder, Hash, PenLine, Plus, Settings2, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { promptNewCategory, promptNewTag, setNav, setTimeSel, toggleTagFilter } from '../actions';
-import { buildCounts } from '../derive';
+import { isNarrowed, promptNewCategory, promptNewTag, setNav, setTimeSel, showWhole, toggleTagFilter } from '../actions';
+import { buildCounts, litTime } from '../derive';
 import { useT } from '../i18n';
 import { openDialog, setState, useStore } from '../store';
 
@@ -39,8 +39,10 @@ export function Sidebar(): React.JSX.Element {
   const tagFilter = useStore((s) => s.tagFilter);
   const tagMode = useStore((s) => s.tagMode);
   const timeSel = useStore((s) => s.timeSel);
+  const narrowed = useStore(isNarrowed);
   const counts = useMemo(() => buildCounts(articles.values()), [articles]);
   const [openYears, setOpenYears] = useState<Set<string>>(() => new Set());
+  const time = litTime(timeSel, counts.years, openYears);
 
   const toggleYear = (year: string): void => {
     setOpenYears((prev) => {
@@ -51,19 +53,15 @@ export function Sidebar(): React.JSX.Element {
     });
   };
 
-  const leaveTrash = (): void => {
-    if (nav.kind === 'trash') setNav({ kind: 'all' });
-  };
-
   return (
     <aside className="sidebar" data-testid="sidebar">
       <div className="side-scroll">
         <Item
-          active={nav.kind === 'all'}
+          active={!narrowed}
           icon={<Files size={15} />}
           label={t.sidebar.all}
           count={counts.total}
-          onClick={() => setNav({ kind: 'all' })}
+          onClick={() => showWhole('all')}
           testId="nav-all"
         />
         {/* 从来没写过批注的话，不多出这一项 */}
@@ -122,10 +120,7 @@ export function Sidebar(): React.JSX.Element {
             label={tag.name}
             count={counts.byTag.get(tag.id) ?? 0}
             title={t.sidebar.tagTitle(tag.name, navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl')}
-            onClick={(e) => {
-              leaveTrash();
-              toggleTagFilter(tag.id, e.metaKey || e.ctrlKey || e.shiftKey);
-            }}
+            onClick={(e) => toggleTagFilter(tag.id, e.metaKey || e.ctrlKey || e.shiftKey)}
             testId={`nav-tag-${tag.name}`}
           />
         ))}
@@ -133,12 +128,9 @@ export function Sidebar(): React.JSX.Element {
         <div className="side-head">
           <span>{t.sidebar.time}</span>
           <button
-            className="icon-btn subtle"
+            className={`icon-btn subtle ${time === 'range' ? 'on' : ''}`}
             title={t.sidebar.customRange}
-            onClick={() => {
-              leaveTrash();
-              openDialog({ kind: 'time-range' });
-            }}
+            onClick={() => openDialog({ kind: 'time-range' })}
             data-testid="time-range"
           >
             <CalendarRange size={14} />
@@ -147,7 +139,7 @@ export function Sidebar(): React.JSX.Element {
         {counts.years.length === 0 && <div className="side-empty">{t.sidebar.noArticles}</div>}
         {counts.years.map((y) => {
           const open = openYears.has(y.year);
-          const yearActive = timeSel?.kind === 'year' && timeSel.year === y.year;
+          const yearActive = time === y.year;
           return (
             <div key={y.year}>
               <div className={`side-item side-year ${yearActive ? 'active' : ''}`}>
@@ -157,10 +149,7 @@ export function Sidebar(): React.JSX.Element {
                 <button
                   className="side-year-label"
                   data-testid={`nav-year-${y.year}`}
-                  onClick={() => {
-                    leaveTrash();
-                    setTimeSel(yearActive ? null : { kind: 'year', year: y.year });
-                  }}
+                  onClick={() => setTimeSel(yearActive ? null : { kind: 'year', year: y.year })}
                 >
                   <span className="side-label">{t.time.year(Number(y.year))}</span>
                   <span className="side-count">{y.count}</span>
@@ -168,7 +157,7 @@ export function Sidebar(): React.JSX.Element {
               </div>
               {open &&
                 y.months.map((m) => {
-                  const active = timeSel?.kind === 'month' && timeSel.month === m.month;
+                  const active = time === m.month;
                   return (
                     <Item
                       key={m.month}
@@ -177,10 +166,7 @@ export function Sidebar(): React.JSX.Element {
                       label={t.time.month(Number(m.month.slice(5)))}
                       count={m.count}
                       testId={`nav-month-${m.month}`}
-                      onClick={() => {
-                        leaveTrash();
-                        setTimeSel(active ? null : { kind: 'month', month: m.month });
-                      }}
+                      onClick={() => setTimeSel(active ? null : { kind: 'month', month: m.month })}
                     />
                   );
                 })}

@@ -275,6 +275,8 @@ export function ArticleList(): React.JSX.Element {
   };
 
   const inTrash = nav.kind === 'trash';
+  // 在回收站里搜索时，列着的只是一部分，“清空回收站”清的却是整个回收站
+  const trashEmpty = useMemo(() => [...articles.values()].every((a) => a.deletedAt === null), [articles]);
   // 中栏可以拖得很窄：搜索框里的提示放不下就换成短的；排序那一排放不下，“新建文章”就只留图标。
   const searchHint = useFittingPlaceholder(searchRef, t.list.searchPlaceholder, t.list.searchPlaceholderShort);
   useTightWhenOverflowing(toolsRef, [t, inTrash, sortKey]);
@@ -358,7 +360,7 @@ export function ArticleList(): React.JSX.Element {
             <button
               className="btn small danger"
               onClick={() => void emptyTrash()}
-              disabled={sorted.length === 0 || locked}
+              disabled={trashEmpty || locked}
               data-testid="empty-trash"
               title={t.list.emptyTrash}
               aria-label={t.list.emptyTrash}
@@ -412,11 +414,9 @@ export function ArticleList(): React.JSX.Element {
                 {searching ? t.list.searching : t.list.found(sorted.length, matchesIn('count'), matchesIn('noteCount'))}
               </span>
             )}
-            {(tagFilter.length > 0 || timeSel || query) && (
-              <button className="link" onClick={clearFilters}>
-                {t.list.clearAll}
-              </button>
-            )}
+            <button className="link" onClick={clearFilters}>
+              {t.list.clearAll}
+            </button>
           </div>
         )}
       </div>

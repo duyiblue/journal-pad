@@ -261,6 +261,16 @@ These were all learned the hard way; please keep them when changing the interfac
   The row under the title cancels the zoom and stays at interface size; each of its items (category, entry date, each tag) is a single line
   that moves to the next row as a whole and, if even a whole row is too little for a long name, is shortened with an ellipsis.
 
+- **What is lit in the sidebar is what the list is narrowed by.** Which pile to look at (a category, With Notes, the Trash), the tags and the entry date are independent conditions: they combine with each other and with search,
+  each lights its own item, and clicking a lit item removes just that one. “All Entries” is lit only when nothing narrows the list (`isNarrowed` in `actions.ts`; the word count goes by the same rule when it offers “Current List”),
+  and clicking it removes everything, the search included (`showWhole`); with nothing but a search, no item is lit. It used to stand for “any category”: it stayed lit next to a year or a tag, over a list that didn’t have all entries, and clicking it did nothing.
+  A date condition always has exactly one place that is lit, even when its own row can’t be seen (`litTime` in `derive.ts`): a month inside a collapsed year, or one that no longer has any entries, lights its year;
+  a custom range, or a year that no longer has any entries, lights the calendar button. A year that stands in for its month goes out when clicked, like anything else that is lit.
+  Tags and dates only filter what is outside the Trash: entering the Trash clears them, and choosing one there leaves it. With a tag carried in, a Trash full of entries said it was empty.
+  `setNav`, `toggleTagFilter` and `setTimeSel` see to that rather than the buttons, so a custom range leaves the Trash when it is applied, not when its dialog opens. A search does work inside the Trash;
+  “Empty Trash” therefore goes by what is in the Trash, not by what is listed.
+  “Clear All” above the list removes what that row shows: category, tags, date and search. With Notes and the Trash aren’t shown there, and stay.
+
 - **With no selection, formatting changes only what is typed next; a formatting command that changes nothing leaves no trace.**
   Bold / italic / underline / strikethrough and font / size at the cursor only change the format of the text typed next
   (ProseMirror’s stored marks, which is also what the toolbar shows): the document isn’t touched, so there is no undo step and nothing to sync.
@@ -673,7 +683,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   and finally saves and reads everything back from disk to compare (including that every image the texts use is in the file). Three rhythms: `any` (typing may happen at any moment), `human` (at the pace of human hands),
   and `chaos` (adding rejected syncs, failed saves, discards, permanent deletion, emptying the Trash, restoring versions, and find and replace).
   20 seeds per rhythm by default; run more with `FUZZ_SEEDS=300 npm run test:renderer -- fuzz`, and replay one with `FUZZ_ONLY=<seed>`, which prints the whole process.
-- `npm run test:e2e`: builds first, then uses Playwright to launch the real app and exercise it step by step: formatting and undo, every branch of saving / closing, recovery after `kill -9`, interface process crashes, categories / tags / entry dates, search and replace, version history, the Trash, password changes, offline verification, performance with ten thousand entries,
+- `npm run test:e2e`: builds first, then uses Playwright to launch the real app and exercise it step by step: formatting and undo, every branch of saving / closing, recovery after `kill -9`, interface process crashes, categories / tags / entry dates, what is lit in the sidebar and what each click there leaves, search and replace, version history, the Trash, password changes, offline verification, performance with ten thousand entries,
   and resizing the columns (`layout.e2e.ts`: the column follows the pointer before the button is released, double-click restores the default, and the page matches `shownColumns` however the splitters are dragged and the window resized).
   `narrow.e2e.ts` covers what happens when a column gets narrow: it measures in the running app how much room the full controls need, then checks just above and just below that point
   (in both languages) that nothing in the list header is ever clipped, that long category names wrap and then end in an ellipsis,

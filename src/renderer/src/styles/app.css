@@ -1231,6 +1231,11 @@ body.resizing * {
 .side-head > span:first-child {
   flex: 1;
 }
+/* 自定义了时间范围：日历图标亮着，和下面亮着的行一个颜色 */
+.side-head .icon-btn.on {
+  background: var(--bg-active);
+  color: var(--accent);
+}
 .side-mode {
   padding: 0 6px;
   height: 18px;

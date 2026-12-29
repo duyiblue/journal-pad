@@ -8,7 +8,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { TextDetail } from '../../../shared/text';
 import { formatStampCompact, formatStampDate, stampYear, toLocalStamp } from '../../../shared/time';
 import type { ArticleMeta, DayWords, WordsWritten } from '../../../shared/types';
-import { isFiltered, openFromStats, visibleIds } from '../actions';
+import { isNarrowed, openFromStats, visibleIds } from '../actions';
 import { api, errorMessage } from '../api';
 import { controller } from '../editor/controller';
 import { useT } from '../i18n';
@@ -234,8 +234,7 @@ function FileStats({ dialog }: { dialog: StatsState }): React.JSX.Element {
   const articles = useStore((s) => s.articles);
   const categories = useStore((s) => s.categories);
   const tags = useStore((s) => s.tags);
-  /** 列表里是不是只列着一部分文章（选了类别、标签、时间，正在搜索，或者在看回收站）。 */
-  const narrowed = useStore((s) => s.nav.kind !== 'all') || isFiltered();
+  const narrowed = useStore(isNarrowed);
   const [basis, setBasis] = useState<Basis>('date');
   const [year, setYear] = useState(() => stampYear(toLocalStamp(Date.now())));
   const [log, setLog] = useState<DayWords[]>([]);

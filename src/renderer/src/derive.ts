@@ -119,6 +119,19 @@ export function buildCounts(articles: Iterable<ArticleMeta>): Counts {
   return { total, noted, trash, byCategory, byTag, years: [...yearMap.values()] };
 }
 
+/**
+ * 有时间条件时，左侧栏总有一处亮着，不然列表被筛过却看不出来：选中的年份（'YYYY'）、月份（'YYYY-MM'）；
+ * 月份那一行看不见（收在年份里，或者一篇都没有了）时是它的年份；没有哪一行能代表它（自定义范围，或者那一年一篇都没有了）时是日历图标（'range'）。
+ */
+export function litTime(sel: TimeSel | null, years: YearCount[], openYears: ReadonlySet<string>): string | null {
+  if (!sel) return null;
+  const chosen = sel.kind === 'year' ? sel.year : sel.kind === 'month' ? stampYear(sel.month) : null;
+  const year = years.find((y) => y.year === chosen);
+  if (!year) return 'range';
+  const monthShown = sel.kind === 'month' && openYears.has(year.year) && year.months.some((m) => m.month === sel.month);
+  return monthShown ? sel.month : year.year;
+}
+
 // ---------------------------------------------------------------------------
 // 列表行（含按月分组的小标题）
 // ---------------------------------------------------------------------------

@@ -943,7 +943,7 @@ export const en: Messages = {
         items: [
           `The search box at the top of the list does an exact match across the titles, text and notes of **all entries** ([[${mod}⇧F]]).`,
           `[[${mod}F]] finds and replaces within the **current entry**.`,
-          'The sidebar filters by category, tag, and entry date, and the filters can be combined.',
+          'The sidebar filters by category, tag, and entry date, and the filters can be combined. What is highlighted is what you are filtering by: click it again to remove it, or click All Entries to clear everything.',
         ],
       },
       {

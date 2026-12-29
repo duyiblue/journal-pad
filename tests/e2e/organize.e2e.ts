@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { addTag, answerPrompt, createFile, launch, MOD, rowTitles, save, writeArticle, type Running } from './helpers';
+import { addTag, answerPrompt, createFile, launch, MOD, rowTitles, save, sendCommand, writeArticle, type Running } from './helpers';
 
 let r: Running;
 test.beforeEach(async () => {
@@ -278,4 +278,150 @@ test('筛选条件可以叠加：类别 + 标签 + 时间', async () => {
   await page.getByTestId('nav-category-日记').click();
   await expect(page.getByTestId('article-row')).toHaveCount(0);
   await expect(page.locator('.list-empty')).toContainText('没有符合条件的文章');
+});
+
+/** 写一篇，固有时间定在 when。 */
+async function writeDated(title: string, when: string): Promise<void> {
+  const { page } = r;
+  await writeArticle(r, title, title);
+  await page.getByTestId('meta-inherent').click();
+  await page.getByTestId('inherent-input').fill(when);
+  await page.keyboard.press('Escape');
+}
+
+/** 左侧栏里亮着的各项，从上到下。“固有时间”旁边的日历图标上没有字，写它的说明。 */
+async function lit(): Promise<string[]> {
+  const on = r.page.getByTestId('sidebar').locator('.side-item.active .side-label, .icon-btn.on');
+  return on.evaluateAll((els) => els.map((el) => el.textContent || el.getAttribute('title')!));
+}
+
+test('左侧栏亮着的就是正在用的条件：“全部文章”只在什么条件都没有时亮；点它、点“全部清除”，条件一个不留', async () => {
+  const { page } = r;
+  await writeDated('日记·旧', '2025-03-15T08:30');
+  await writeDated('日记·新', '2026-06-01T10:00');
+  await addTag(r, '学校');
+  await page.getByTestId('add-category').click();
+  await answerPrompt(r, '随感');
+  await writeDated('随感·新', '2026-07-01T10:00');
+  await page.getByTestId('meta-category').selectOption({ label: '随感' });
+  const all = ['随感·新', '日记·新', '日记·旧'];
+  const chips = page.getByTestId('filter-chips');
+  const search = page.getByTestId('search-input');
+  expect(await lit()).toEqual(['全部文章']);
+
+  // 只选了时间，亮的就只是时间；类别、标签照旧可以叠上去，再点一下只取消那一个
+  await page.getByTestId('nav-year-2026').click();
+  expect(await lit()).toEqual(['2026年']);
+  expect(await rowTitles(r)).toEqual(['随感·新', '日记·新']);
+  await page.getByTestId('nav-category-日记').click();
+  await page.getByTestId('nav-tag-学校').click();
+  expect(await lit()).toEqual(['日记', '学校', '2026年']);
+  expect(await rowTitles(r)).toEqual(['日记·新']);
+  await page.getByTestId('nav-tag-学校').click();
+  await page.getByTestId('nav-category-日记').click();
+  expect(await lit()).toEqual(['2026年']);
+
+  // 搜索也算条件。点“全部文章”，列出来的就真的是全部
+  await search.fill('日记');
+  await expect.poll(() => rowTitles(r)).toEqual(['日记·新']);
+  await page.getByTestId('nav-all').click();
+  expect(await lit()).toEqual(['全部文章']);
+  expect(await rowTitles(r)).toEqual(all);
+  await expect(search).toHaveValue('');
+  await expect(chips).toHaveCount(0);
+  await search.fill('日记');
+  expect(await lit()).toEqual([]);
+
+  // “全部清除”连类别一起清；只选了一个类别时也有它
+  await page.getByTestId('nav-category-日记').click();
+  await page.getByTestId('nav-year-2025').click();
+  await expect.poll(() => rowTitles(r)).toEqual(['日记·旧']);
+  await chips.getByRole('button', { name: '全部清除' }).click();
+  expect(await lit()).toEqual(['全部文章']);
+  expect(await rowTitles(r)).toEqual(all);
+  await page.getByTestId('nav-category-日记').click();
+  await chips.getByRole('button', { name: '全部清除' }).click();
+  expect(await lit()).toEqual(['全部文章']);
+});
+
+test('时间条件在左侧栏总有一处亮着：月份收起来了是它的年份，没有哪一行能代表它时是日历图标', async () => {
+  const { page } = r;
+  const customRange = '自定义时间范围…';
+  const twisty = page.locator('.side-year', { hasText: '2025年' }).locator('.side-twisty');
+  await writeDated('六月', '2025-06-01T10:00');
+  await writeDated('三月', '2025-03-15T08:30');
+  await twisty.click();
+  await page.getByTestId('nav-month-2025-03').click();
+  expect(await lit()).toEqual(['3月']);
+  await twisty.click();
+  expect(await lit()).toEqual(['2025年']);
+  await twisty.click();
+  expect(await lit()).toEqual(['3月']);
+  // 亮着的再点一下就取消：年份是替月份亮着的，也一样
+  await twisty.click();
+  await page.getByTestId('nav-year-2025').click();
+  expect(await lit()).toEqual(['全部文章']);
+  expect(await rowTitles(r)).toEqual(['六月', '三月']);
+
+  await page.getByTestId('time-range').click();
+  await page.getByTestId('range-to').fill('2025-04-30');
+  await page.getByTestId('time-range-ok').click();
+  expect(await lit()).toEqual([customRange]);
+  expect(await rowTitles(r)).toEqual(['三月']);
+
+  // 选着的那个月、那一年一篇都没有了：那一行不在了，条件还在
+  await twisty.click();
+  await page.getByTestId('nav-month-2025-03').click();
+  await page.getByTestId('meta-inherent').click();
+  await page.getByTestId('inherent-input').fill('2024-01-01T10:00');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.list-empty')).toHaveText('没有符合条件的文章。');
+  expect(await lit()).toEqual(['2025年']);
+  await page.getByTestId('nav-year-2024').click();
+  await page.getByTestId('meta-inherent').click();
+  await page.getByTestId('inherent-input').fill('2023-01-01T10:00');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.list-empty')).toHaveText('没有符合条件的文章。');
+  expect(await lit()).toEqual([customRange]);
+});
+
+test('回收站总是整个摆出来：标签、时间不带进去；在里面选一个就到外面来，没选成就还在里面', async () => {
+  const { page } = r;
+  await writeDated('留下的', '2025-03-15T08:30');
+  await addTag(r, '学校');
+  await writeDated('删掉的', '2026-06-01T10:00');
+  await sendCommand(r, 'trashArticle');
+  await expect(page.getByTestId('nav-trash')).toContainText('1');
+
+  await page.getByTestId('nav-tag-学校').click();
+  await page.getByTestId('nav-year-2025').click();
+  await page.getByTestId('nav-trash').click();
+  expect(await lit()).toEqual(['回收站']);
+  expect(await rowTitles(r)).toEqual(['删掉的']);
+  await expect(page.getByTestId('filter-chips')).toHaveCount(0);
+
+  // 在回收站里搜索：没有找到不等于是空的，照样可以清空；“全部清除”之后还在回收站里
+  await page.getByTestId('search-input').fill('留下');
+  await expect(page.locator('.list-empty')).toHaveText('没有找到匹配的文章。');
+  await expect(page.getByTestId('empty-trash')).toBeEnabled();
+  await page.getByRole('button', { name: '全部清除' }).click();
+  expect(await lit()).toEqual(['回收站']);
+  expect(await rowTitles(r)).toEqual(['删掉的']);
+
+  // 打开自定义范围又取消：哪儿也没去。按了“筛选”才出来
+  await page.getByTestId('time-range').click();
+  await page.getByRole('button', { name: '取消' }).click();
+  expect(await lit()).toEqual(['回收站']);
+  await page.getByTestId('time-range').click();
+  await page.getByTestId('range-from').fill('2025-01-01');
+  await page.getByTestId('time-range-ok').click();
+  expect(await lit()).toEqual(['自定义时间范围…']);
+  expect(await rowTitles(r)).toEqual(['留下的']);
+
+  for (const pick of ['nav-tag-学校', 'nav-year-2025']) {
+    await page.getByTestId('nav-trash').click();
+    await page.getByTestId(pick).click();
+    expect(await lit()).toHaveLength(1);
+    expect(await rowTitles(r)).toEqual(['留下的']);
+  }
 });

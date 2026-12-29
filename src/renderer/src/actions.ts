@@ -28,6 +28,7 @@ import {
   setState,
   toast,
   useStore,
+  type AppState,
 } from './store';
 
 export const ZOOM_STEPS = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300];
@@ -577,7 +578,7 @@ export async function showUnsynced(): Promise<void> {
   if (!id) return;
   const meta = getState().articles.get(id);
   // 它可能不在当前的筛选结果里（例如在回收站）：切到看得见它的那个视图
-  if (meta) setState({ nav: meta.deletedAt !== null ? { kind: 'trash' } : { kind: 'all' }, query: '', search: null, tagFilter: [], timeSel: null });
+  if (meta) showWhole(meta.deletedAt !== null ? 'trash' : 'all');
   await selectArticle(id);
 }
 
@@ -741,8 +742,7 @@ function revealInList(id: string): void {
   const meta = s.articles.get(id);
   if (!meta) return;
   const listed = currentFilterMatches(id) && (!s.query || (s.search?.hits.some((h) => h.id === id) ?? false));
-  if (listed) return;
-  setState({ nav: meta.deletedAt !== null ? { kind: 'trash' } : { kind: 'all' }, query: '', search: null, tagFilter: [], timeSel: null });
+  if (!listed) showWhole(meta.deletedAt !== null ? 'trash' : 'all');
 }
 
 /** 顺着引用（或者“返回”）走到一篇文章。返回 false 表示没走到：被后来的操作取代了，或者没打开成。 */
@@ -1106,24 +1106,34 @@ export async function moveInList(kind: 'category' | 'tag', id: string, dir: -1 |
 // 浏览、筛选、检索
 // ---------------------------------------------------------------------------
 
-export function setNav(nav: Nav): void {
-  setState({ nav });
+/** 列表整个摆出来：全部文章，或者整个回收站。别的条件一个不留，正在搜索的也清掉。 */
+export function showWhole(kind: 'all' | 'trash'): void {
+  setState({ nav: { kind }, tagFilter: [], timeSel: null, query: '', search: null });
 }
+
+/** 标签、时间只筛回收站外面的文章：带着它们进回收站，里面的就只看得到一部分，甚至像是空的。所以进去时清掉，在里面选了一个就到外面来。 */
+export function setNav(nav: Nav): void {
+  setState(nav.kind === 'trash' ? { nav, tagFilter: [], timeSel: null } : { nav });
+}
+
+const outsideTrash = (nav: Nav): Nav => (nav.kind === 'trash' ? { kind: 'all' } : nav);
 
 export function toggleTagFilter(id: string, additive: boolean): void {
   const s = getState();
   let next: string[];
   if (s.tagFilter.includes(id)) next = s.tagFilter.filter((t) => t !== id);
   else next = additive ? [...s.tagFilter, id] : [id];
-  setState({ tagFilter: next });
+  setState({ nav: outsideTrash(s.nav), tagFilter: next });
 }
 
 export function setTimeSel(sel: TimeSel | null): void {
-  setState({ timeSel: sel });
+  setState({ nav: outsideTrash(getState().nav), timeSel: sel });
 }
 
+/** 列表上方的“全部清除”：列在那一行里的条件都去掉（类别、标签、时间、搜索）。“有批注的”、回收站不列在那里，接着看。 */
 export function clearFilters(): void {
-  setState({ tagFilter: [], timeSel: null, query: '', search: null });
+  const { nav } = getState();
+  setState({ nav: nav.kind === 'category' ? { kind: 'all' } : nav, tagFilter: [], timeSel: null, query: '', search: null });
 }
 
 let searchTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1190,9 +1200,9 @@ export async function openFromStats(id: string): Promise<void> {
   if (getState().currentId === id) revealInList(id);
 }
 
-export function isFiltered(): boolean {
-  const s = getState();
-  return s.tagFilter.length > 0 || s.timeSel !== null || s.query !== '';
+/** 列表里是不是只列着一部分文章：选了类别、标签、时间，正在搜索，或者在看“有批注的”、回收站。 */
+export function isNarrowed(s: AppState): boolean {
+  return s.nav.kind !== 'all' || s.tagFilter.length > 0 || s.timeSel !== null || s.query !== '';
 }
 
 export function currentFilterMatches(id: string): boolean {
