@@ -5,7 +5,7 @@
  *
  * 正文里也会随机放进图片：保存之后索引里必须有正文用到的每一张，崩溃恢复（文件 + 日志 + 日志旁边的图片）之后也是。
  * （图片的字节真的写进文件、搬来搬去，在 images-model.test.ts 里测。）
- * 批注也随机地写、改、删：它们要保存、要能恢复，但修改时间、历史版本只跟着标题和正文变。
+ * 批注、星也随机地写、改、去掉：它们要保存、要能恢复，但修改时间、历史版本只跟着标题和正文变。
  *
  * 重点是“空白草稿”规则：
  *   - 空白草稿（新建之后从来没有过内容、标题、批注，也没动过属性的文章）不算改动、不进恢复日志、不写进文件；
@@ -20,7 +20,7 @@ import type { ImageRecord } from '../../src/main/storage/codec';
 import { assetId, parseJournal, Vault } from '../../src/main/vault';
 import { docAssets } from '../../src/shared/assets';
 import { DEFAULT_ALIGN, hasContent } from '../../src/shared/text';
-import type { ArticleInput, DocJson, Note } from '../../src/shared/types';
+import type { ArticleInput, ArticlePatch, DocJson, Note, Stars } from '../../src/shared/types';
 import { doc, payloadOf, vaultOf } from './helpers';
 
 function mulberry32(a: number): () => number {
@@ -42,6 +42,7 @@ interface MArticle {
   editedAt: number;
   cat: string;
   tags: string[];
+  stars: Stars;
   inherent: string;
   deletedAt: number | null;
 }
@@ -62,6 +63,7 @@ const sameArticle = (a: MArticle, b: MArticle): boolean =>
   a.doc === b.doc &&
   a.notes === b.notes &&
   a.cat === b.cat &&
+  a.stars === b.stars &&
   a.inherent === b.inherent &&
   a.deletedAt === b.deletedAt &&
   JSON.stringify([...a.tags].sort()) === JSON.stringify([...b.tags].sort());
@@ -170,6 +172,7 @@ function run(seed: number, steps: number): string[] {
         editedAt: a.editedAt,
         cat: a.categoryId,
         tags: [...a.tagIds],
+        stars: a.stars,
         inherent: a.inherent,
         deletedAt: a.deletedAt,
       });
@@ -251,7 +254,7 @@ function run(seed: number, steps: number): string[] {
     saved = expectFile;
     settleTimes();
     for (const [id, a] of expectFile.articles) {
-      // 只写了批注（或者只改了类别、标签、日期）的文章，修改记录一条都不多
+      // 只写了批注（或者只改了类别、标签、星、日期）的文章，修改记录一条都不多
       const s = before.articles.get(id);
       const rewritten = !s || s.title !== a.title || s.doc !== a.doc;
       if (vault.hasArticle(id) && !rewritten && historyOf(id) !== historyBefore.get(id)) problem(`文章 ${id}：正文没变，修改记录却变了`);
@@ -294,6 +297,7 @@ function run(seed: number, steps: number): string[] {
           editedAt: meta.editedAt,
           cat,
           tags,
+          stars: 0,
           inherent: meta.inherent,
           deletedAt: null,
         });
@@ -336,19 +340,21 @@ function run(seed: number, steps: number): string[] {
       } else if (r < 0.5) {
         if (!id) return;
         const a = working.articles.get(id)!;
-        const patch: { categoryId?: string; tagIds?: string[]; inherent?: string } = {};
+        const patch: ArticlePatch = {};
         const k = rnd();
-        if (k < 0.35 && working.cats.length) patch.categoryId = pick(working.cats)[0];
-        else if (k < 0.7) patch.tagIds = working.tags.filter(() => rnd() < 0.4).map((t) => t[0]);
+        if (k < 0.25 && working.cats.length) patch.categoryId = pick(working.cats)[0];
+        else if (k < 0.5) patch.stars = pick([0, 0, 1, 2, 3]);
+        else if (k < 0.75) patch.tagIds = working.tags.filter(() => rnd() < 0.4).map((t) => t[0]);
         else patch.inherent = rnd() < 0.3 ? a.inherent : `2026-11-${String(1 + Math.floor(rnd() * 28)).padStart(2, '0')}T08:00:00`;
         trace.push(`setMeta ${id} ${JSON.stringify(patch)}`);
-        const before = JSON.stringify([a.cat, a.tags, a.inherent]);
+        const before = JSON.stringify([a.cat, a.tags, a.stars, a.inherent]);
         vault.setMeta(id, patch);
         if (patch.categoryId !== undefined) a.cat = patch.categoryId;
         if (patch.tagIds !== undefined) a.tags = patch.tagIds;
+        if (patch.stars !== undefined) a.stars = patch.stars;
         if (patch.inherent !== undefined) a.inherent = patch.inherent;
         // 标签只是换了顺序也算“动过”（vault.setMeta 的判断）
-        if (before !== JSON.stringify([a.cat, a.tags, a.inherent])) drafts.delete(id);
+        if (before !== JSON.stringify([a.cat, a.tags, a.stars, a.inherent])) drafts.delete(id);
       } else if (r < 0.56) {
         if (!id) return;
         const a = working.articles.get(id)!;

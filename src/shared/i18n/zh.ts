@@ -49,6 +49,8 @@ export const zh = {
     /** 按钮提示里带上快捷键：“加粗（⌘B）” */
     shortcut: (label: string, keys: string) => `${label}（${keys}）`,
     words,
+    /** 一篇文章标了几颗星。 */
+    stars: (n: number) => (n === 0 ? '没有星' : `${n} 颗星`),
   },
 
   time: {
@@ -272,6 +274,7 @@ export const zh = {
     tagListInvalid: '标签列表不合法',
     tagNotFound: '标签不存在',
     tooManyTags: '单篇文章的标签太多了',
+    starsInvalid: '星的数量不合法',
     inherentInvalid: '固有时间不合法',
     notesInvalid: '批注内容不合法',
     categoryNotEmpty: '这个类别下还有文章，需要先指定把它们移动到哪个类别',
@@ -311,6 +314,7 @@ export const zh = {
       articleTitle: '文章标题',
       articleCategory: '文章类别',
       articleTags: '文章标签',
+      articleStars: '文章的星',
       articleInherent: '文章固有时间',
       articleTimes: '文章时间',
       articleDeleted: '文章删除时间',
@@ -458,7 +462,10 @@ export const zh = {
     tagModeAny: '任一满足',
     newTag: '新建标签',
     noTags: '还没有标签',
-    tagTitle: (name: string, key: string) => `${name}（按住 ${key} 点击可多选）`,
+    stars: '星',
+    noStars: '还没有标过星',
+    /** 可以多选的那几样（标签、星）的提示。 */
+    severalTitle: (name: string, key: string) => `${name}（按住 ${key} 点击可多选）`,
     time: '固有时间',
     customRange: '自定义时间范围…',
     noArticles: '还没有文章',
@@ -603,6 +610,8 @@ export const zh = {
     tagFilter: '查找或新建标签…',
     createTag: (name: string) => `新建标签“${name}”`,
     noTags: '还没有标签。输入名字后回车即可新建。',
+    setStars: (n: number) => `标 ${n} 颗星`,
+    clearStars: '去掉星',
     inherentTitle: '固有时间：这篇文章写的是哪一天。默认等于创建时间，可以修改。',
     inherent: '固有时间',
     inherentNote: '这篇文章写的是哪一天、哪一刻。它独立于实际的创建和修改时间，列表默认按它排序。',
@@ -1019,7 +1028,7 @@ export const zh = {
       {
         heading: '文件与文章',
         items: [
-          `一个${APP_NAME}文件里可以存放成千上万篇独立的**文章**。每篇文章有标题、一个**类别**、任意多个**标签**。`,
+          `一个${APP_NAME}文件里可以存放成千上万篇独立的**文章**。每篇文章有标题、一个**类别**、任意多个**标签**，还可以标一到三颗**星**：标题下面点第几颗就是几颗，再点一下同一颗就去掉。`,
           '每篇文章有三种时间：**创建时间**、**历次修改时间**（自动记录），以及可以自己改的**固有时间**——它表示“这篇文章写的是哪一天”，补写前几天的日记时把它改成那一天即可。列表默认按固有时间排序。',
         ],
       },
@@ -1036,7 +1045,7 @@ export const zh = {
         items: [
           `左上方的搜索框在**所有文章**的标题、正文和批注里做精确匹配（[[${mod}⇧F]]）。`,
           `[[${mod}F]] 在**当前文章**内查找、替换。`,
-          '左侧栏可按类别、标签、固有时间筛选，条件可以叠加。亮着的就是正在用的条件，再点一下取消；点“全部文章”清掉所有条件。',
+          '左侧栏可按类别、标签、星、固有时间筛选，条件可以叠加。亮着的就是正在用的条件，再点一下取消；点“全部文章”清掉所有条件。',
         ],
       },
       {

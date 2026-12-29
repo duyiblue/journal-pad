@@ -52,6 +52,7 @@ export const en: Messages = {
     colon: (label, detail) => `${label}: ${detail}`,
     shortcut: (label, keys) => `${label} (${keys})`,
     words,
+    stars: (n) => (n === 0 ? 'No Stars' : count(n, 'star', 'stars')),
   },
 
   time: {
@@ -263,6 +264,7 @@ export const en: Messages = {
     tagListInvalid: 'Invalid tag list',
     tagNotFound: 'The tag doesn’t exist',
     tooManyTags: 'This entry has too many tags',
+    starsInvalid: 'Invalid number of stars',
     inherentInvalid: 'Invalid entry date',
     notesInvalid: 'Invalid notes',
     categoryNotEmpty: 'This category still has entries; first choose a category to move them to',
@@ -300,6 +302,7 @@ export const en: Messages = {
       articleTitle: 'entry title',
       articleCategory: 'entry category',
       articleTags: 'entry tags',
+      articleStars: 'entry stars',
       articleInherent: 'entry date',
       articleTimes: 'entry times',
       articleDeleted: 'entry deletion time',
@@ -443,7 +446,9 @@ export const en: Messages = {
     tagModeAny: 'Match any',
     newTag: 'New Tag',
     noTags: 'No tags yet',
-    tagTitle: (name, key) => `${name} (hold ${key} and click to select several)`,
+    stars: 'Stars',
+    noStars: 'No stars yet',
+    severalTitle: (name, key) => `${name} (hold ${key} and click to select several)`,
     time: 'Entry Date',
     customRange: 'Custom date range…',
     noArticles: 'No entries yet',
@@ -565,6 +570,8 @@ export const en: Messages = {
     tagFilter: 'Find or create a tag…',
     createTag: (name) => `Create tag “${name}”`,
     noTags: 'No tags yet. Type a name and press Enter to create one.',
+    setStars: (n) => `Give ${count(n, 'star', 'stars')}`,
+    clearStars: 'Remove the stars',
     inherentTitle: 'Entry date: the day this entry is about. It starts out as the creation time, and you can change it.',
     inherent: 'Entry Date',
     inherentNote: 'The day and time this entry is about. It’s independent of when the entry was actually created or modified; the list is sorted by it by default.',
@@ -944,7 +951,7 @@ export const en: Messages = {
       {
         heading: 'Files and Entries',
         items: [
-          `A ${APP_NAME_EN} file can hold thousands of separate **entries**. Each entry has a title, one **category**, and any number of **tags**.`,
+          `A ${APP_NAME_EN} file can hold thousands of separate **entries**. Each entry has a title, one **category**, and any number of **tags**, and you can give it one to three **stars**: click the first, second or third star below the title, and click the same one again to remove them.`,
           'Every entry has three kinds of time: when it was **created**, each time it was **modified** (recorded automatically), and an **entry date** you can change yourself. The entry date says “which day this entry is about”: when catching up on past days of a diary, just set it to that day. The list is sorted by entry date by default.',
         ],
       },
@@ -961,7 +968,7 @@ export const en: Messages = {
         items: [
           `The search box at the top of the list does an exact match across the titles, text and notes of **all entries** ([[${mod}⇧F]]).`,
           `[[${mod}F]] finds and replaces within the **current entry**.`,
-          'The sidebar filters by category, tag, and entry date, and the filters can be combined. What is highlighted is what you are filtering by: click it again to remove it, or click All Entries to clear everything.',
+          'The sidebar filters by category, tag, stars, and entry date, and the filters can be combined. What is highlighted is what you are filtering by: click it again to remove it, or click All Entries to clear everything.',
         ],
       },
       {

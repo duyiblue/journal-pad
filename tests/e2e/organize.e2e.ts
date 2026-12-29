@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { addTag, answerPrompt, createFile, launch, MOD, rowTitles, save, sendCommand, writeArticle, type Running } from './helpers';
+import { addTag, answerPrompt, createFile, doc, launch, MOD, openFile, rowTitles, save, sendCommand, writeArticle, type Running } from './helpers';
 
 let r: Running;
 test.beforeEach(async () => {
@@ -141,6 +141,84 @@ test('标签：可以没有、可以多个；多标签筛选的两种方式；�
   await expect(page.getByTestId('meta-tag')).toHaveCount(0);
 });
 
+test('星：点第几颗就是几颗，再点一下同一颗就没有了；左侧栏按星筛选，可以多选；标星不算修改文章，存进文件重开还在', async () => {
+  const { page } = r;
+  const star = (n: 1 | 2 | 3) => page.getByTestId(`meta-star-${n}`);
+  const on = page.getByTestId('meta-stars').locator('button.on');
+  const row = (title: string) => page.getByTestId('article-row').filter({ hasText: title });
+
+  // 新文章没有星；一颗都没标过时，左侧栏不列那几项
+  await writeArticle(r, '甲', '甲的内容');
+  await expect(on).toHaveCount(0);
+  await expect(page.locator('.side-empty', { hasText: '还没有标过星' })).toBeVisible();
+  await expect(page.getByTestId('nav-stars-3')).toHaveCount(0);
+  // 正写着，点一下标上，光标还在正文里
+  await star(2).click();
+  await expect(on).toHaveCount(2);
+  await expect(doc(r)).toBeFocused();
+  await page.keyboard.type('，接着写');
+  await expect(doc(r)).toHaveText('甲的内容，接着写');
+  // 列表里、左侧栏里跟着变；点同一颗就去掉
+  await expect(row('甲').getByRole('img', { name: '2 颗星' })).toBeVisible();
+  await expect(page.getByTestId('nav-stars-2')).toHaveText('1');
+  await star(2).click();
+  await expect(on).toHaveCount(0);
+  await expect(row('甲').locator('.stars')).toHaveCount(0);
+  // 习惯双击的人：标上就是标上了，不会又去掉（两下之间隔一会儿，第一下已经标上了）。只用键盘也行
+  await star(3).dblclick({ delay: 100 });
+  await page.waitForTimeout(200);
+  await expect(on).toHaveCount(3);
+  await star(1).focus();
+  await page.keyboard.press('Space');
+  await expect(on).toHaveCount(1);
+  await page.keyboard.press('Space');
+  await expect(on).toHaveCount(0);
+  await star(3).click();
+
+  await writeArticle(r, '乙', '乙的内容');
+  await star(1).click();
+  await writeArticle(r, '丙', '丙的内容');
+  for (const [n, count] of [[3, 1], [2, 0], [1, 1], [0, 1]] as const) await expect(page.getByTestId(`nav-stars-${n}`)).toContainText(String(count));
+
+  // 筛选：点一下只看它；按着 ⌘ / Ctrl 点是加上，两种都要
+  await page.getByTestId('nav-stars-3').click();
+  expect(await rowTitles(r)).toEqual(['甲']);
+  await page.getByTestId('nav-stars-0').click({ modifiers: [MOD] });
+  expect((await rowTitles(r)).sort()).toEqual(['丙', '甲']);
+  expect(await lit()).toEqual(['3 颗星', '没有星']);
+  // 列表上方列着这两样，可以一个个去掉
+  const chip = page.getByTestId('filter-chips').locator('.chip');
+  await expect(chip).toHaveCount(2);
+  await chip.filter({ hasText: '没有星' }).getByTitle('取消').click();
+  expect(await rowTitles(r)).toEqual(['甲']);
+  // 正按星筛着的时候新建：新文章没有星，筛选去掉，看得见它
+  await writeArticle(r, '丁', '丁的内容');
+  await expect(on).toHaveCount(0);
+  expect(await lit()).toEqual(['全部文章']);
+  await expect(page.getByTestId('article-row')).toHaveCount(4);
+
+  // 标星不算修改：保存过之后再标，没有多出一条修改记录
+  await save(r);
+  await star(2).click();
+  await expect(page.getByTestId('save-state')).toHaveClass(/dirty/);
+  await save(r);
+  await expect(page.getByTestId('open-history')).not.toContainText('共');
+
+  // 重开文件，各是几颗还是几颗
+  await r.close();
+  const again = await launch({ dir: r.dir });
+  try {
+    await openFile(again);
+    await expect(again.page.getByTestId('article-row')).toHaveCount(4);
+    for (const [title, stars] of [['甲', 3], ['乙', 1], ['丁', 2]] as const) {
+      await expect(again.page.getByTestId('article-row').filter({ hasText: title }).getByRole('img', { name: `${stars} 颗星` })).toBeVisible();
+    }
+    await expect(again.page.getByTestId('article-row').filter({ hasText: '丙' }).locator('.stars')).toHaveCount(0);
+  } finally {
+    await again.cleanup();
+  }
+});
+
 test('固有时间：默认等于创建时间，可单独修改；据此排序、分组、筛选', async () => {
   const { page } = r;
   const now = new Date();
@@ -254,22 +332,28 @@ test('不退出程序就换了时区：新文章的固有时间是当地现在�
   await expect(inherent).toHaveText(atHome);
 });
 
-test('筛选条件可以叠加：类别 + 标签 + 时间', async () => {
+test('筛选条件可以叠加：类别 + 标签 + 星 + 时间', async () => {
   const { page } = r;
   await writeArticle(r, '日记·学校', 'a');
   await addTag(r, '学校');
   await writeArticle(r, '日记·工作', 'b');
   await addTag(r, '工作');
+  await page.getByTestId('meta-star-2').click();
   await page.getByTestId('add-category').click();
   await answerPrompt(r, '随感');
   await writeArticle(r, '随感·学校', 'c');
   await page.getByTestId('meta-category').selectOption({ label: '随感' });
+  await page.getByTestId('meta-star-2').click();
   await addTag(r, '学校');
   await page.getByTestId('meta-inherent').click();
   await page.getByTestId('inherent-input').fill('2020-01-01T00:00');
   await page.keyboard.press('Escape');
 
+  await page.getByTestId('nav-stars-2').click();
+  expect((await rowTitles(r)).sort()).toEqual(['日记·工作', '随感·学校']);
   await page.getByTestId('nav-tag-学校').click();
+  expect(await rowTitles(r)).toEqual(['随感·学校']);
+  await page.getByTestId('nav-stars-2').click();
   expect((await rowTitles(r)).sort()).toEqual(['日记·学校', '随感·学校']);
   await page.getByTestId('nav-category-随感').click();
   expect(await rowTitles(r)).toEqual(['随感·学校']);
@@ -289,10 +373,10 @@ async function writeDated(title: string, when: string): Promise<void> {
   await page.keyboard.press('Escape');
 }
 
-/** 左侧栏里亮着的各项，从上到下。“固有时间”旁边的日历图标上没有字，写它的说明。 */
+/** 左侧栏里亮着的各项，从上到下。几颗星那几项、“固有时间”旁边的日历图标上没有字，写它们的说明。 */
 async function lit(): Promise<string[]> {
-  const on = r.page.getByTestId('sidebar').locator('.side-item.active .side-label, .icon-btn.on');
-  return on.evaluateAll((els) => els.map((el) => el.textContent || el.getAttribute('title')!));
+  const on = r.page.getByTestId('sidebar').locator('.side-item.active .side-label:not(:empty), .side-item.active .stars, .icon-btn.on');
+  return on.evaluateAll((els) => els.map((el) => el.textContent || (el.getAttribute('aria-label') ?? el.getAttribute('title')!)));
 }
 
 test('左侧栏亮着的就是正在用的条件：“全部文章”只在什么条件都没有时亮；点它、点“全部清除”，条件一个不留', async () => {
@@ -385,20 +469,28 @@ test('时间条件在左侧栏总有一处亮着：月份收起来了是它的�
   expect(await lit()).toEqual([customRange]);
 });
 
-test('回收站总是整个摆出来：标签、时间不带进去；在里面选一个就到外面来，没选成就还在里面', async () => {
+test('回收站总是整个摆出来：标签、星、时间不带进去；在里面选一个就到外面来，没选成就还在里面。里面的文章只看得到有几颗星，改不了', async () => {
   const { page } = r;
   await writeDated('留下的', '2025-03-15T08:30');
   await addTag(r, '学校');
+  await page.getByTestId('meta-star-1').click();
   await writeDated('删掉的', '2026-06-01T10:00');
+  await page.getByTestId('meta-star-3').click();
   await sendCommand(r, 'trashArticle');
   await expect(page.getByTestId('nav-trash')).toContainText('1');
+  // 回收站里的不算在篇数里
+  await expect(page.getByTestId('nav-stars-3')).toContainText('0');
 
   await page.getByTestId('nav-tag-学校').click();
+  await page.getByTestId('nav-stars-1').click();
   await page.getByTestId('nav-year-2025').click();
   await page.getByTestId('nav-trash').click();
   expect(await lit()).toEqual(['回收站']);
   expect(await rowTitles(r)).toEqual(['删掉的']);
   await expect(page.getByTestId('filter-chips')).toHaveCount(0);
+  await page.getByTestId('article-row').click();
+  await expect(page.getByTestId('meta-stars').getByRole('img', { name: '3 颗星' })).toBeVisible();
+  await expect(page.getByTestId('meta-stars').locator('button')).toHaveCount(0);
 
   // 在回收站里搜索：没有找到不等于是空的，照样可以清空；“全部清除”之后还在回收站里
   await page.getByTestId('search-input').fill('留下');
@@ -418,7 +510,7 @@ test('回收站总是整个摆出来：标签、时间不带进去；在里面�
   expect(await lit()).toEqual(['自定义时间范围…']);
   expect(await rowTitles(r)).toEqual(['留下的']);
 
-  for (const pick of ['nav-tag-学校', 'nav-year-2025']) {
+  for (const pick of ['nav-tag-学校', 'nav-stars-1', 'nav-year-2025']) {
     await page.getByTestId('nav-trash').click();
     await page.getByTestId(pick).click();
     expect(await lit()).toHaveLength(1);

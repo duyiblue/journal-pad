@@ -130,6 +130,31 @@ it('保存还在写盘时继续打字：这些字不在这次保存里，但也�
   expect(getState().info?.dirty).toBe(false);
 });
 
+it('字刚打完还没同步就标了星，写盘途中又改成几颗：字和星都在；存进文件的是开始写盘时的那几颗，保存完仍然标着有改动', async () => {
+  rig = await bootRenderer();
+  const { main, actions, controller, getState } = rig;
+  await actions.newArticle();
+  const a = rig.current();
+  typeText(controller, '一句话');
+  void actions.patchArticle(a, { stars: 1 });
+  const gate = holdNextFileWrite();
+  const saving = actions.saveFile();
+  await gate.arrived;
+  await actions.patchArticle(a, { stars: 3 });
+  gate.release();
+  expect(await saving).toBe(true);
+  await main.settle();
+
+  expect(await onDisk(rig, a)).toBe('一句话');
+  expect(getState().articles.get(a)).toEqual(main.vault.getMeta(a));
+  expect(getState().articles.get(a)).toMatchObject({ stars: 3, dirty: true });
+  expect(getState().info?.dirty).toBe(true);
+  // 文件里是一颗：改回一颗，就没有要保存的了
+  await actions.patchArticle(a, { stars: 1 });
+  expect(getState().articles.get(a)).toMatchObject({ stars: 1, dirty: false });
+  expect(getState().info?.dirty).toBe(false);
+});
+
 it('“放弃修改”排在一次较慢的保存后面时：这段时间页面是锁住的，文章点不回屏幕上；做完之后屏幕就是主进程里的内容，放弃掉的不会再回来', async () => {
   rig = await bootRenderer();
   const { main, actions, controller, getState } = rig;

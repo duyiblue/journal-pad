@@ -13,6 +13,7 @@ import {
   setQuery,
   setSearchOptions,
   setTimeSel,
+  toggleStarFilter,
   toggleTagFilter,
   updatePrefs,
   visibleIds,
@@ -23,6 +24,7 @@ import { useFittingPlaceholder, useTightWhenOverflowing } from '../fit';
 import { useT } from '../i18n';
 import { imeKey } from '../ime';
 import { openDialog, useStore } from '../store';
+import { StarRow } from './Stars';
 
 const HEADER_H = 30;
 const ITEM_H = 94;
@@ -92,6 +94,11 @@ const ArticleRow = memo(function ArticleRow({ meta, unsynced, hit, active, compa
             {meta.noteCount}
           </span>
         )}
+        {meta.stars > 0 && (
+          <span className="row-stars">
+            <StarRow count={meta.stars} size={12} />
+          </span>
+        )}
         {showWords && <span className="row-words">{t.common.words(meta.words)}</span>}
       </div>
       <div className="row-meta">
@@ -124,6 +131,7 @@ export function ArticleList(): React.JSX.Element {
   const nav = useStore((s) => s.nav);
   const tagFilter = useStore((s) => s.tagFilter);
   const tagMode = useStore((s) => s.tagMode);
+  const starFilter = useStore((s) => s.starFilter);
   const timeSel = useStore((s) => s.timeSel);
   const query = useStore((s) => s.query);
   const search = useStore((s) => s.search);
@@ -164,7 +172,7 @@ export function ArticleList(): React.JSX.Element {
   const searching = !!query && search === null;
 
   const sorted = useMemo(() => {
-    const filter = { nav, tagIds: tagFilter, tagMode, time: timeSel };
+    const filter = { nav, tagIds: tagFilter, tagMode, stars: starFilter, time: timeSel };
     const list: ArticleMeta[] = [];
     for (const a of articles.values()) {
       if (!matchesFilter(a, filter)) continue;
@@ -172,7 +180,7 @@ export function ArticleList(): React.JSX.Element {
       list.push(a);
     }
     return sortArticles(list, sortKey, sortDesc);
-  }, [articles, nav, tagFilter, tagMode, timeSel, hits, sortKey, sortDesc]);
+  }, [articles, nav, tagFilter, tagMode, starFilter, timeSel, hits, sortKey, sortDesc]);
 
   const rows = useMemo(() => buildRows(sorted, sortKey), [sorted, sortKey]);
   visibleIds.current = useMemo(() => sorted.map((a) => a.id), [sorted]);
@@ -282,7 +290,7 @@ export function ArticleList(): React.JSX.Element {
   useTightWhenOverflowing(toolsRef, [t, inTrash, sortKey]);
   const matchesIn = (where: 'count' | 'noteCount'): number => (hits ? sorted.reduce((n, a) => n + (hits.get(a.id)?.[where] ?? 0), 0) : 0);
   const totalWords = useMemo(() => sorted.reduce((n, a) => n + a.words, 0), [sorted]);
-  const hasChips = nav.kind === 'category' || tagFilter.length > 0 || timeSel !== null;
+  const hasChips = nav.kind === 'category' || tagFilter.length > 0 || starFilter.length > 0 || timeSel !== null;
 
   return (
     <section className="list-pane" data-testid="list-pane">
@@ -397,6 +405,14 @@ export function ArticleList(): React.JSX.Element {
               <span className="chip" key={tagId}>
                 <span className="chip-text">#{tagNames.get(tagId) ?? ''}</span>
                 <button onClick={() => toggleTagFilter(tagId, true)} title={t.list.removeFilter}>
+                  <X size={12} />
+                </button>
+              </span>
+            ))}
+            {starFilter.map((n) => (
+              <span className="chip" key={n}>
+                {n ? <StarRow count={n} size={12} /> : <span className="chip-text">{t.common.stars(n)}</span>}
+                <button onClick={() => toggleStarFilter(n, true)} title={t.list.removeFilter}>
                   <X size={12} />
                 </button>
               </span>

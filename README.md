@@ -8,18 +8,18 @@ A writing and journaling editor that runs only on your own computer, encrypts ev
 
 The Chinese name 日本 is taken from 日记本 (“diary”), the English name is Journal Pad, and the file extension is `.jp`, so the Chinese name, the English name and the extension all happen to line up.
 
-![Main window: categories, tags and entry dates on the left, the entry list in the middle, the editor on the right](docs/images/main.png)
+![Main window: categories, tags, stars and entry dates on the left, the entry list in the middle, the editor on the right](docs/images/main.png)
 
 - **Write like in Word**: fonts, font sizes, bold, italic, underline, strikethrough, bulleted and numbered lists, alignment, a format painter; undo / redo covers every change, formatting included, and each entry keeps its own complete undo history.
 - **Pasting that fits in**: pasted text takes on the look of the place it lands in; one click brings back its original formatting.
 - **Images and tables**: paste a screenshot, drop in a photo (iPhone HEIC photos included) or insert a table; align it left, center or right, drag a corner to resize it, and give it a caption that stays with it.
 - **Chats**: write a conversation down as speech bubbles, instead of pasting one chat screenshot after another. It can be any length, messages can carry their date and time, and it can be edited, searched and counted.
 - **Fonts that come with the app**: Songti, Heiti, Kaiti and Fangsong (four open-source Chinese fonts) and a monospaced font are built in, so an entry looks the same on every computer. Fonts installed on the computer can be used too.
-- **Organized by entries**: each entry has a title, **exactly one category** and any number of **tags**. You create the categories and tags yourself.
+- **Organized by entries**: each entry has a title, **exactly one category** and any number of **tags**. You create the categories and tags yourself. It can also have one to three **stars**.
 - **Three kinds of time**: when an entry was created, every time it was modified (recorded automatically), and an **entry date** you can change yourself, meaning “which day this entry is about”. When catching up on a diary for past days, just set the entry date to that day. The list is sorted by entry date by default.
 - **Citations**: cite another entry, or one passage in it, from the entry you’re writing. A citation shows the cited entry’s date or title, in parentheses or in the running text; click it to jump to the source, and jump back again. It works the other way round too: see which entries cite an entry, how many there are for each year, and which entries are cited most.
 - **Notes**: when you reread an old entry, write down what you think of it now, about a passage, a single word or the whole entry. Every note is dated, the same passage can be annotated again years later, and the original text is never touched.
-- **Search**: exact matching across the titles, text and notes of all entries; find and replace within an entry; filter by category, tag and entry date, with filters that combine.
+- **Search**: exact matching across the titles, text and notes of all entries; find and replace within an entry; filter by category, tag, stars and entry date, with filters that combine.
 - **Word count**: how many Chinese characters, punctuation marks, English words and numbers an entry has, and how many paragraphs and sentences; how much was written in each month, on each day, in each category and tag across the whole file.
 - **Manual saving**: like Word, nothing is written to the file until you press ⌘S / Ctrl+S. Close without saving and the file stays as it was when last saved; you are asked before closing.
 - **No lost work**: after a crash, a power cut or a force-quit, reopening the file offers to recover what you hadn’t saved. Every save keeps the previous version, which you can view and restore at any time. Saving is atomic and won’t corrupt the file.
@@ -68,14 +68,15 @@ npm run test:dist      # smoke test of the packaged app (run npm run dist first)
 
 The first time you open the app on a computer, choose the interface language: Chinese or English. The choice is remembered. It is stored in this computer’s application data folder and has nothing to do with your files: the same `.jp` file opens just as well on a computer set to the other language. Change it at any time from View › Language or at the bottom of the welcome page; it takes effect immediately, even in the middle of writing. Date and time input fields are system controls, so they switch to the new language’s format the next time you open the app. Categories, tags and titles are your own content and are never changed by switching languages.
 
-### Files, entries, categories and tags
+### Files, entries, categories, tags and stars
 
 - A `.jp` file is one “notebook”. When creating a file you choose where it goes and set a password; you enter the password every time you open it.
 - A new file has no categories or tags. When you write the first entry, you’ll be asked to create a category first (for example “Diary”).
 - Every entry belongs to **exactly one** category; it can have no tags or several. Change them in the bar below the title.
-- Click a category, tag, year or month in the sidebar to filter. Hold ⌘ / Ctrl to select several tags, and toggle between “Match all” and “Match any”. Filters combine with each other and with search.
+- An entry can have one, two or three stars, and a new one has none. Click the first, second or third star below the title; click the same one again to remove them. Like changing the tags, this doesn’t count as modifying the entry.
+- Click a category, tag, number of stars, year or month in the sidebar to filter. Hold ⌘ / Ctrl to select several tags, and toggle between “Match all” and “Match any”; or to select several numbers of stars, such as two and three. Filters combine with each other and with search.
 - What is highlighted in the sidebar is what you are filtering by; click it again to remove it. With no filters, All Entries is highlighted, and clicking it clears every filter and the search. A month hidden inside a collapsed year highlights its year, and a custom date range highlights the calendar icon next to “Entry Date”.
-- Tags and dates only filter entries outside the Trash; opening the Trash clears them.
+- Tags, stars and dates only filter entries outside the Trash; opening the Trash clears them.
 - Deleted entries go to the Trash first and can be restored; they’re gone for good only after you choose “Delete Permanently” in the Trash (and save).
 
 ### Entry date
@@ -93,7 +94,7 @@ The field with the calendar icon below the title. It starts out as the creation 
 | File › Discard Unsaved Changes | Goes straight back to the last saved state without closing the file. If a save is still being written at that moment, it waits for that save to finish first (and if that save fails, nothing is discarded) |
 | The app crashes, the power goes out, or it’s force-quit | The next time you open the file, you’re told unsaved changes were found and can recover or discard them. At most the last few seconds of typing are lost |
 | Change the content back to exactly how it was at the last save | The “unsaved” marker disappears by itself |
-| Create a new entry but write nothing in it | Doesn’t count as a change; when you leave it (open another entry), the blank entry disappears by itself. An entry that has had any text (even if deleted later), a title, or a changed category / tag / date isn’t blank and stays |
+| Create a new entry but write nothing in it | Doesn’t count as a change; when you leave it (open another entry), the blank entry disappears by itself. An entry that has had any text (even if deleted later), a title or stars, or a changed category / tag / date, isn’t blank and stays |
 
 The right end of the status bar always shows whether there are unsaved changes; the ● before the window title means the same.
 

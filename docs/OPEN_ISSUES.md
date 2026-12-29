@@ -83,7 +83,7 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
    (the prompt’s own buttons and the system’s copy and paste are unaffected); closing the window or quitting doesn’t proceed either: answer the prompt in front of you first. Afterwards everything works as usual.
    Likewise, if you press Save and immediately close the window, and that save fails, the window doesn’t close: you’re only told “The file couldn’t be saved”, and you need to close it again.
 4. **Restoring a version identical to the current one does nothing**, and takes no undo step.
-5. **New entries with text in them don’t disappear by themselves.** Only a new entry that has “never had any text, never had a title, and never had its category / tags / date changed” is a blank draft
+5. **New entries with text in them don’t disappear by themselves.** Only a new entry that has “never had any text, never had a title, and never had its category / tags / stars / date changed” is a blank draft
    and is removed when you leave it. One whose text was written and then deleted stays (as an empty entry); delete it yourself if you don’t want it. This is deliberate: it carries undo history,
    and the user may just want to rewrite it.
 6. **Thinning of old versions depends on the system clock.** If the clock is wrong, old versions may be thinned too much or too little (the record of modification times isn’t affected). Decided not to address this for now.
@@ -202,7 +202,7 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
   The built-in fonts have likewise been looked at only on a Mac with a high-resolution display: how they render on a low-resolution Windows screen,
   and Tinos / Arimo taking the place of Times New Roman / Arial on a computer without those two, haven’t been seen
   (the tests accept either the computer’s copy or the stand-in, and this Mac has the computer’s copy).
-- The project’s own randomized interleaving test (`tests/renderer/fuzz.test.ts`) covers: typing, changing formatting, the format painter, citations (copy, paste, restyle, follow, go to one from the list of what cites an entry, back), notes, objects (images, tables, chats), title changes, switching, creating, deleting, restoring, changing the entry date,
+- The project’s own randomized interleaving test (`tests/renderer/fuzz.test.ts`) covers: typing, changing formatting, the format painter, citations (copy, paste, restyle, follow, go to one from the list of what cites an entry, back), notes, objects (images, tables, chats), title changes, switching, creating, deleting, restoring, changing the entry date and the stars,
   undo / redo, saving (with fast and slow writes), and, in the chaos rhythm, rejected syncs, failed saves, discards, permanent deletion, emptying the Trash, restoring versions, and find and replace.
   Adding / deleting / renaming categories and tags, Save As, changing the password and closing the file aren’t included (each has dedicated tests).
   The extended versions written during the reviews add those too, plus reloading the interface, recovering from the journal after a crash, doing other things while a native confirmation is open, and failed writes;

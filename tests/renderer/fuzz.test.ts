@@ -1,6 +1,6 @@
 /**
  * 随机交错测试：把打字、粘贴（有时过一会儿改成带格式）、改格式、用格式刷、引用（复制、粘贴、点过去、从被引列表跳过去、返回）、图片、表格和聊天记录（放图片要等主进程存好，期间别的操作照常）、
- * 批注（写、再批一条、改、删、收起）、改标题、切换、新建、删除、还原、撤销、保存……按随机的顺序和间隔混在一起，
+ * 批注（写、再批一条、改、删、收起）、改标题、改日期、标星、切换、新建、删除、还原、撤销、保存……按随机的顺序和间隔混在一起，
  * 线路延迟和写盘耗时（保存要多久才写完）也各不相同，然后检查“无论怎么交错都必须成立”的几条：
  *
  *   每一步之后  界面上的“当前文章”和编辑器显示的是同一篇
@@ -47,7 +47,7 @@ import type { ConfirmOptions } from '../../src/shared/api';
 import { JournalPadError } from '../../src/shared/errors';
 import { docAssets } from '../../src/shared/assets';
 import { docToText } from '../../src/shared/text';
-import type { ArticleInput, ChatOp, DocJson, TableOp } from '../../src/shared/types';
+import type { ArticleInput, ArticlePatch, ChatOp, DocJson, Stars, TableOp } from '../../src/shared/types';
 import { bootRenderer, fromWeb, mulberry32, paste, sleep, typeText } from './harness';
 
 type Mode = 'any' | 'human' | 'chaos';
@@ -288,9 +288,10 @@ async function run(seed: number, mode: Mode, steps: number): Promise<{ problems:
         }
       } else if (r < 0.74) {
         if (cur && meta?.deletedAt === null) {
-          const day = String(1 + Math.floor(rnd() * 28)).padStart(2, '0');
-          trace.push(`date ${cur}`);
-          void actions.patchArticle(cur, { inherent: `2026-11-${day}T08:00:00` });
+          const k = Math.floor(rnd() * 56);
+          const patch: ArticlePatch = k < 28 ? { inherent: `2026-11-${String(1 + k).padStart(2, '0')}T08:00:00` } : { stars: (k % 4) as Stars };
+          trace.push(`meta ${cur} ${JSON.stringify(patch)}`);
+          void actions.patchArticle(cur, patch);
         }
       } else if (r < 0.79) {
         if (cur && mayType) {

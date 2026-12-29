@@ -120,6 +120,9 @@ describe.skipIf(!out)('生成大文件', () => {
         when,
       );
       ids.push(id);
+      // 少数几篇标了星，越多颗的越少。不用 rand()：它的先后定着后面每一篇的内容
+      const stars = i % 29 === 5 ? 3 : i % 17 === 4 ? 2 : i % 11 === 3 ? 1 : 0;
+      if (stars) s.vault.setMeta(id, { stars });
     }
     await s.save();
     await s.close('discard');

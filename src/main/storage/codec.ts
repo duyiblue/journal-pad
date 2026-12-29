@@ -2,7 +2,7 @@
  * 明文 payload 的布局（正文块解密之后看到的东西）：
  *
  *    0.. 3  魔数 "JPDB"
- *    4.. 7  payload 版本（大端 u32，目前为 5）
+ *    4.. 7  payload 版本（大端 u32，目前为 6）
  *    8..11  索引长度 L（大端 u32）
  *   12..15  保留（0）
  *   16..    索引：L 字节的 UTF-8 JSON
@@ -20,14 +20,14 @@ import { JournalPadError } from '../../shared/errors';
 import { isAssetId, isImageType, type ImageType } from '../../shared/assets';
 import { t, type Messages } from '../../shared/i18n';
 import { isValidStamp } from '../../shared/time';
-import { NOTE_MAX_CHARS, type Category, type FileSettings, type Note, type NotePassage, type Tag } from '../../shared/types';
+import { NOTE_MAX_CHARS, STARS, type Category, type FileSettings, type Note, type NotePassage, type Stars, type Tag } from '../../shared/types';
 import { FILE_PAD_BLOCK, sealedImageSize } from './container';
 
 export const PAYLOAD_MAGIC = Buffer.from('JPDB', 'latin1');
-export const PAYLOAD_VERSION = 5;
+export const PAYLOAD_VERSION = 6;
 /**
  * 能读的最早的版本。版本 4 多了批注（articles 里的 notes），版本 5 多了聊天记录里标在消息上的日期和时间（正文里 chatMessage 的 time），
- * 没有别的变化：更早的文件就是没有这两样东西的文件。
+ * 版本 6 多了星（articles 里的 stars），没有别的变化：更早的文件就是没有这几样东西的文件。
  */
 const OLDEST_PAYLOAD_VERSION = 3;
 export const PAYLOAD_HEAD_SIZE = 16;
@@ -55,6 +55,8 @@ export interface ArticleEntry {
   title: string;
   cat: string;
   tags: string[];
+  /** 几颗星；没有星就省略。 */
+  stars?: Stars;
   inherent: string;
   created: number;
   edited: number;
@@ -276,6 +278,11 @@ function checkPassage(v: unknown): NotePassage | null {
   return { quote: v.quote, before: v.before, after: v.after, at: v.at };
 }
 
+/** 是不是一个合法的星数（索引、恢复日志、界面交来的都从这里过）。 */
+export function isStars(v: unknown): v is Stars {
+  return STARS.includes(v as Stars);
+}
+
 /** 校验一份批注（索引、恢复日志、界面交来的都是同样的写法）；有一条不合法就返回 null。 */
 export function checkNotes(v: unknown): Note[] | null {
   if (!Array.isArray(v)) return null;
@@ -347,6 +354,7 @@ export function validateIndex(raw: unknown, blobAreaLen: number, imageBytes: num
     if (typeof a.title !== 'string') bad('articleTitle');
     if (typeof a.cat !== 'string' || !catIds.has(a.cat)) bad('articleCategory');
     if (!Array.isArray(a.tags) || !a.tags.every((t) => typeof t === 'string' && tagIds.has(t))) bad('articleTags');
+    if (a.stars !== undefined && !isStars(a.stars)) bad('articleStars');
     if (!isValidStamp(a.inherent)) bad('articleInherent');
     if (!isTime(a.created) || !isTime(a.edited)) bad('articleTimes');
     if (a.deleted !== null && !isTime(a.deleted)) bad('articleDeleted');
@@ -376,6 +384,7 @@ export function validateIndex(raw: unknown, blobAreaLen: number, imageBytes: num
       blob: checkBlob(a.blob, blobAreaLen),
       versions,
     };
+    if (a.stars) entry.stars = a.stars;
     const used = checkAssetList(a.assets, 'articleAssets');
     if (used) entry.assets = used;
     if (a.notes !== undefined) entry.notes = checkNotes(a.notes) ?? bad('articleNotes');

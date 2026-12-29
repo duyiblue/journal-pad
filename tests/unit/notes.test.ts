@@ -188,10 +188,10 @@ describe('文件格式', () => {
     return out;
   };
 
-  it('版本 3（还没有批注的时候存的）、版本 4 的文件照样打得开，存过之后就是现在的版本；更早、更新的都不认', () => {
+  it('早先版本（3 还没有批注，5 还没有星）的文件照样打得开，存过之后就是现在的版本；更早、更新的都不认', () => {
     const { v, id } = setup();
     const payload = payloadOf(v.savedContent('test'));
-    for (const version of [3, 4]) {
+    for (const version of [3, 4, 5]) {
       const old = vaultOf(asVersion(payload, version));
       expect(old.getNotes(id)).toEqual([]);
       expect(old.getMeta(id)).toEqual(v.getMeta(id));

@@ -3,7 +3,7 @@
 This document fully describes the on-disk format of `.jp` files. The format is public: with the password, the content can be extracted without this app.
 [`tools/decrypt.py`](../tools/decrypt.py) is a standalone Python implementation (a few hundred lines) written only from this document, and the automated tests use it to cross-check the files the app writes.
 
-Current versions: container version **2**, payload version **5**. All multi-byte integers are **big-endian**.
+Current versions: container version **2**, payload version **6**. All multi-byte integers are **big-endian**.
 
 ---
 
@@ -11,7 +11,7 @@ Current versions: container version **2**, payload version **5**. All multi-byte
 
 | Goal | Approach |
 | --- | --- |
-| Without the password, nothing can be learned except “this is a Journal Pad file” and the **approximate size** of its images and of everything else | Everything but the images (entries, titles, notes, tags, categories, times, the number of entries and of images…) is in a single ciphertext block; the images are separate ciphertexts with no visible boundaries between them. The block and every image are padded up to a multiple of 64 KiB |
+| Without the password, nothing can be learned except “this is a Journal Pad file” and the **approximate size** of its images and of everything else | Everything but the images (entries, titles, notes, tags, stars, categories, times, the number of entries and of images…) is in a single ciphertext block; the images are separate ciphertexts with no visible boundaries between them. The block and every image are padded up to a multiple of 64 KiB |
 | How long a save takes doesn’t depend on how many images the file already holds | Every image is encrypted once, with a random key of its own, and never touched again; a save rewrites only the block with the text and the index |
 | Any tampering or damage is detected | AES-256-GCM authenticated encryption, with the file header as additional authenticated data (AAD). The text is checked when the file is opened, an image whenever it is read |
 | Even weaker passwords are hard to brute-force | scrypt (N = 2¹⁸, r = 8, p = 1): each guess needs about 256 MiB of memory and half a second of CPU |
@@ -120,7 +120,7 @@ The padding makes the length of the sealed image a multiple of 65536. The key is
 ```
 offset  length  content
 0       4       magic, ASCII "JPDB"
-4       4       payload version (uint32, currently 5)
+4       4       payload version (uint32, currently 6)
 8       4       index length L (uint32)
 12      4       reserved, all zeros
 16      L       index: UTF-8 encoded JSON
@@ -129,8 +129,8 @@ offset  length  content
 
 The index holds all the metadata; the text isn’t in the index but is referenced through “content references” pointing into the content-block area. So opening a file only requires parsing the index, and text is read on demand; when saving, unchanged text is copied over as is.
 
-Version 4 added notes (section 3.3), and version 5 the time of a chat message (`time`, section 4.2). Nothing else changed, so an older file is simply one that has neither:
-this app reads versions 3 to 5 and always writes version 5. A reader must refuse any other payload version; earlier ones went with container version 1, where images were part of the payload.
+Version 4 added notes (section 3.3), version 5 the time of a chat message (`time`, section 4.2), and version 6 stars (`stars`, section 3.2). Nothing else changed, so an older file is simply one that has none of what came later:
+this app reads versions 3 to 6 and always writes version 6. A reader must refuse any other payload version; earlier ones went with container version 1, where images were part of the payload.
 
 ### 3.1 Content references
 
@@ -148,7 +148,7 @@ Files containing any other codec value are refused.
 
 ```jsonc
 {
-  "v": 5,                      // payload version
+  "v": 6,                      // payload version
   "app": "0.1.0",              // version of the app that wrote the file (for troubleshooting only)
   "fileId": "…",               // random identifier of the file, fixed after creation
   "createdAt": 1796738400000,  // when the file was created (epoch milliseconds)
@@ -166,6 +166,7 @@ Files containing any other codec value are refused.
       "title": "Title",
       "cat": "category id",                // exactly one; must exist in categories
       "tags": ["tag id", "…"],             // may be empty; each must exist in tags
+      "stars": 2,                          // optional: how many stars the entry has, 1 to 3; omitted when it has none
       "inherent": "2026-12-08T21:30:00",   // entry date: local wall-clock time without a time zone
       "created": 1796738400000,            // creation time (epoch milliseconds)
       "edited": 1796741000000,             // when the current content was last modified
@@ -191,7 +192,7 @@ Files containing any other codec value are refused.
 About these fields:
 
 - The **entry date** (`inherent`) is “which day and moment this entry is about”. The user decides it and it’s unrelated to physical time, so it’s stored as a string without a time zone; lexicographic order is chronological order.
-- **modified** is appended to on each save: an item is recorded only if the title or the text actually changed (the time is when the content was last edited). Changing only the category, tags, entry date or notes doesn’t count as a modification.
+- **modified** is appended to on each save: an item is recorded only if the title or the text actually changed (the time is when the content was last edited). Changing only the category, tags, stars, entry date or notes doesn’t count as a modification.
 - **versions** holds the “previous version” replaced at each save. To limit file size they’re thinned out automatically: all are kept within 24 hours; between 24 hours and 30 days, the last one in each whole hour is kept; beyond 30 days, the last one of each calendar day is kept. `modified` isn’t affected by thinning.
 - The order of categories and tags is the array order (the user can rearrange it).
 - **assets** lists the images. An image’s `id` is the first 16 bytes of the SHA-256 of its bytes, in base64url (22 characters), so the same image used any number of times,
@@ -211,7 +212,7 @@ When reading, the index is validated field by field (types, out-of-range referen
 **Size.** The images in a file have no total limit (the header can describe 256 TiB of them); each can be at most 50 MiB, because an image is encrypted and decrypted in one piece.
 So is the text block, which together with the header can therefore be at most 2 GiB − 64 KiB; the app refuses to write a larger one rather than write a file it couldn’t open.
 
-**Compatibility rule**: when this app saves again, it writes out only the fields it knows, and unknown fields are dropped. So from now on, adding any field whose loss would cause problems requires bumping the payload version. (That is why notes did: an app that knows only version 3 would have dropped them at its next save. The same goes for attributes in the text, see section 4.)
+**Compatibility rule**: when this app saves again, it writes out only the fields it knows, and unknown fields are dropped. So from now on, adding any field whose loss would cause problems requires bumping the payload version. (That is why notes and stars did: an app that doesn’t know them would have dropped them at its next save. The same goes for attributes in the text, see section 4.)
 
 ### 3.3 Notes
 
@@ -414,6 +415,7 @@ The plaintext is again `uint64_be(length) ‖ content ‖ padding`, with the tot
   "articles": [             // the complete current state of each changed entry
     { "id": "…", "title": "…", "cat": "…", "tags": [], "inherent": "…",
       "created": 0, "edited": 0, "deleted": null, "words": 0, "chars": 0, "excerpt": "…",
+      "stars": 2,                                        // as in the index; omitted when it has none
       "notes": [ … ],                                    // all notes on the entry, as in the index (3.3); omitted when it has none
       "doc": "{…JSON string of the document tree…}" }   // doc is omitted when the text didn’t change
   ],

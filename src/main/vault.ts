@@ -11,7 +11,7 @@
  * 历史记录（历次修改时间、可恢复的旧版本）只属于 saved 一侧，只在保存时增长。
  *
  * 批注跟着文章走，和正文分开记：写批注、改批注是没保存的改动（要存进文件、进恢复日志），但不算修改这篇文章——
- * 修改时间、修改次数、历史版本、字数都不变，恢复历史版本也不动批注。
+ * 修改时间、修改次数、历史版本、字数都不变，恢复历史版本也不动批注。类别、标签、星、固有时间也都是这样。
  *
  * 图片按内容认，每一张只存一份。正文里的图片节点只记着它的 id；这里记着有哪些图片、各用哪把密钥（ImageRecord），
  * 它们的字节不在内存里，放在哪儿由 ImageStore 管。保存时只留还用得着的图片（各篇文章和它们的历史版本里用到的）。
@@ -36,12 +36,14 @@ import type {
   Note,
   RecoveryInfo,
   Snippet,
+  Stars,
   Tag,
 } from '../shared/types';
 import {
   checkImageRecord,
   checkNotes,
   encodePayload,
+  isStars,
   packJson,
   PAYLOAD_VERSION,
   unpackJson,
@@ -184,6 +186,7 @@ export interface ArticleState {
   readonly title: string;
   readonly categoryId: string;
   readonly tagIds: readonly string[];
+  readonly stars: Stars;
   readonly inherent: string;
   readonly createdAt: number;
   readonly editedAt: number;
@@ -249,6 +252,8 @@ export interface JournalArticle {
   title: string;
   cat: string;
   tags: string[];
+  /** 几颗星；没有星就省略。 */
+  stars?: Stars;
   inherent: string;
   created: number;
   edited: number;
@@ -391,7 +396,7 @@ function sameNotes(a: readonly Note[], b: readonly Note[]): boolean {
   return a === b || (a.length === b.length && JSON.stringify(a) === JSON.stringify(b));
 }
 
-/** 标题和正文都一样。只有它们变了才算修改过文章，别的（类别、标签、日期、批注）都不算。 */
+/** 标题和正文都一样。只有它们变了才算修改过文章，别的（类别、标签、星、日期、批注）都不算。 */
 function sameText(a: ArticleState, b: ArticleState): boolean {
   return a.title === b.title && a.content.equals(b.content);
 }
@@ -399,6 +404,7 @@ function sameText(a: ArticleState, b: ArticleState): boolean {
 function sameArticle(a: ArticleState, b: ArticleState): boolean {
   return (
     a.categoryId === b.categoryId &&
+    a.stars === b.stars &&
     a.inherent === b.inherent &&
     a.deletedAt === b.deletedAt &&
     sameTagSet(a.tagIds, b.tagIds) &&
@@ -465,7 +471,7 @@ export class Vault {
   private hist: Map<string, HistoryState>;
   private readonly dirtyIds = new Set<string>();
   /**
-   * 这次打开期间新建、之后类别/标签/固有时间都没被动过的文章。
+   * 这次打开期间新建、之后类别/标签/星/固有时间都没被动过的文章。
    * 其中标题和正文也都还空着的，叫“空白草稿”：它不算改动（不提示保存、不进恢复日志、不写进文件），
    * 用户离开它时可以悄悄清掉。一旦写了字或改了属性，它就是一篇普通的新文章。
    */
@@ -547,6 +553,7 @@ export class Vault {
         title: a.title,
         categoryId: a.cat,
         tagIds: a.tags,
+        stars: a.stars ?? 0,
         inherent: a.inherent,
         createdAt: a.created,
         editedAt: a.edited,
@@ -651,6 +658,7 @@ export class Vault {
       title: a.title,
       categoryId: a.categoryId,
       tagIds: [...a.tagIds],
+      stars: a.stars,
       inherent: a.inherent,
       createdAt: a.createdAt,
       editedAt: a.editedAt,
@@ -870,6 +878,7 @@ export class Vault {
       title: cleanTitle(input.title ?? ''),
       categoryId,
       tagIds,
+      stars: 0,
       inherent,
       createdAt: now,
       editedAt: now,
@@ -921,7 +930,7 @@ export class Vault {
     return this.toMeta(rec);
   }
 
-  /** 修改类别、标签、固有时间。这些不算“修改内容”，不影响修改时间。 */
+  /** 修改类别、标签、星、固有时间。这些不算“修改内容”，不影响修改时间。 */
   setMeta(id: string, patch: ArticlePatch): ArticleMeta {
     const cur = this.getState(id);
     let next: ArticleState = cur;
@@ -931,6 +940,10 @@ export class Vault {
     if (patch.tagIds !== undefined) {
       const tagIds = this.cleanTagIds(patch.tagIds);
       if (!sameTagSet(tagIds, cur.tagIds) || tagIds.some((t, i) => t !== cur.tagIds[i])) next = { ...next, tagIds };
+    }
+    if (patch.stars !== undefined && patch.stars !== cur.stars) {
+      if (!isStars(patch.stars)) throw new JournalPadError('INVALID', t().errors.starsInvalid);
+      next = { ...next, stars: patch.stars };
     }
     if (patch.inherent !== undefined && patch.inherent !== cur.inherent) {
       if (!isValidStamp(patch.inherent)) throw new JournalPadError('INVALID', t().errors.inherentInvalid);
@@ -1272,6 +1285,7 @@ export class Vault {
         title: cur.title,
         cat: cur.categoryId,
         tags: [...cur.tagIds],
+        stars: cur.stars || undefined,
         inherent: cur.inherent,
         created: cur.createdAt,
         edited: cur.editedAt,
@@ -1342,6 +1356,7 @@ export class Vault {
         chars: cur.chars,
         excerpt: cur.excerpt,
       };
+      if (cur.stars) entry.stars = cur.stars;
       if (!saved || cur.content !== saved.content) entry.doc = cur.content.json;
       if (cur.notes.length) entry.notes = [...cur.notes];
       // 正文用到、文件里却还没有的图片：要另外存一份在日志旁边。
@@ -1413,6 +1428,7 @@ export class Vault {
       if (
         a.title !== saved.title ||
         a.cat !== saved.categoryId ||
+        (a.stars ?? 0) !== saved.stars ||
         a.inherent !== saved.inherent ||
         a.deleted !== saved.deletedAt ||
         !sameTagSet(a.tags, saved.tagIds) ||
@@ -1470,6 +1486,7 @@ export class Vault {
         title: a.title,
         categoryId: catMap.get(a.cat) ?? a.cat,
         tagIds: [...new Set(a.tags.map((t) => tagMap.get(t) ?? t))],
+        stars: a.stars ?? 0,
         inherent: a.inherent,
         createdAt: a.created,
         editedAt: a.edited,
@@ -1624,6 +1641,7 @@ export function parseJournal(raw: unknown): JournalData {
       chars: a.chars,
       excerpt: a.excerpt,
     };
+    if (a.stars !== undefined) entry.stars = isStars(a.stars) ? a.stars : fail();
     if (typeof a.doc === 'string') entry.doc = a.doc;
     if (a.notes !== undefined) entry.notes = checkNotes(a.notes) ?? fail();
     return entry;

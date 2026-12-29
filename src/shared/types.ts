@@ -67,6 +67,11 @@ export interface Tag {
   createdAt: number;
 }
 
+/** 一篇文章标了几颗星；0 是没有星，新文章都是这样。 */
+export type Stars = 0 | 1 | 2 | 3;
+/** 从多到少，没有星的在最后（左侧栏就这样排）。 */
+export const STARS: readonly Stars[] = [3, 2, 1, 0];
+
 /** 文件级设置（随文件加密保存）。目前为空，留给以后的版本。 */
 export type FileSettings = Record<string, unknown>;
 
@@ -76,6 +81,7 @@ export interface ArticleMeta {
   /** 每篇文章有且只有一个类别。 */
   categoryId: string;
   tagIds: string[];
+  stars: Stars;
   /** 固有时间：'YYYY-MM-DDTHH:mm:ss' 的本地墙上时间，默认等于创建时间，用户可改。 */
   inherent: string;
   /** 创建时间（epoch 毫秒）。 */
@@ -150,6 +156,7 @@ export interface DayWords extends WordsWritten {
 export interface ArticlePatch {
   categoryId?: string;
   tagIds?: string[];
+  stars?: Stars;
   inherent?: string;
 }
 

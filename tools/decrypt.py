@@ -126,7 +126,7 @@ def parse_payload(payload: bytes) -> dict:
     if payload[0:4] != PAYLOAD_MAGIC:
         raise FormatError("payload 魔数不对")
     version, index_len = struct.unpack(">II", payload[4:12])
-    if version not in (3, 4, 5):  # 版本 4 多了批注，版本 5 多了聊天记录里消息的日期和时间，没有别的变化
+    if version not in (3, 4, 5, 6):  # 版本 4 多了批注，版本 5 多了聊天记录里消息的日期和时间，版本 6 多了星，没有别的变化
         raise FormatError("不支持的 payload 版本")
     index = json.loads(payload[16 : 16 + index_len].decode("utf-8"))
     blob_area = payload[16 + index_len :]
@@ -306,8 +306,9 @@ def main() -> int:
         for a in articles:
             flag = "（回收站）" if a["deleted"] is not None else ""
             tag_names = "、".join(tags[t] for t in a["tags"])
+            stars = "  " + "★" * a["stars"] if a.get("stars") else ""
             notes = f'  批注{len(a["notes"])}条' if a.get("notes") else ""
-            print(f'{a["inherent"]}  [{cats[a["cat"]]}]  {a["title"] or "无标题"}{flag}  {a["words"]}字{notes}  {tag_names}')
+            print(f'{a["inherent"]}  [{cats[a["cat"]]}]  {a["title"] or "无标题"}{flag}{stars}  {a["words"]}字{notes}  {tag_names}')
         print(f"共 {len(articles)} 篇", file=sys.stderr)
     elif args.json:
         for asset in db["assets"]:
@@ -328,6 +329,7 @@ def main() -> int:
                 f'标题：{a["title"]}',
                 f'类别：{cats[a["cat"]]}',
                 f'标签：{"、".join(tags[t] for t in a["tags"])}',
+                f'星：{"★" * a.get("stars", 0)}',
                 f'固有时间：{a["inherent"]}',
                 "",
                 "",

@@ -78,7 +78,7 @@ But writing one is not modifying the entry. Only the title and the text decide a
 Versions don’t contain notes either, so restoring one leaves the notes as they are.
 
 **Blank drafts.** Pressing “New Entry” adds a record to working, but at that moment the user hasn’t written anything.
-An entry created during the current session that has **never had** a title, text or a note, and whose category / tags / entry date have never been touched, is a “blank draft”:
+An entry created during the current session that has **never had** a title, text or a note, and whose category / tags / stars / entry date have never been touched, is a “blank draft”:
 it doesn’t count as an unsaved change (no ● in the title bar, no prompt on close), doesn’t go into the recovery journal, and isn’t written to the file when saving;
 when the user leaves it (switches to another entry), the interface asks the main process to remove it. **Whether it’s blank is decided by the main process** (`Vault.isBlankDraft` /
 `discardBlankDrafts`): the word count in the interface may be stale and mustn’t be used to delete anything. Once it has a single character, a title,
@@ -247,6 +247,7 @@ These were all learned the hard way; please keep them when changing the interfac
   Anything that shows a user-written name must survive a long name in a narrow column: filter chips wrap onto two lines and then end in an ellipsis;
   in each row of the list the tags give way first (they get whatever the date and the category name leave over, and are hidden altogether
   once that is too little to show more than a sliver; a container query on `.row-tags`), and only then is the category name shortened.
+  In the line above it, the stars give way once the title is down to three characters (`.row-stars`): all of them at once, because a row with one star cut off would show the wrong number.
   A word count that doesn’t fit is left out whole, never cut short: in the month headings, and in the total below the list.
   That total never takes a second line either, because it is as high as the status bar (`--foot-h` in `app.css`): the lines above the two must meet.
   The find bar never extends beyond the editor: its two inputs share one grid column, which narrows with the editor.
@@ -265,15 +266,21 @@ These were all learned the hard way; please keep them when changing the interfac
   The row under the title cancels the zoom and stays at interface size; each of its items (category, entry date, each tag) is a single line
   that moves to the next row as a whole and, if even a whole row is too little for a long name, is shortened with an ellipsis.
 
-- **What is lit in the sidebar is what the list is narrowed by.** Which pile to look at (a category, With Notes, the Trash), the tags and the entry date are independent conditions: they combine with each other and with search,
+- **What is lit in the sidebar is what the list is narrowed by.** Which pile to look at (a category, With Notes, the Trash), the tags, the stars and the entry date are independent conditions: they combine with each other and with search,
   each lights its own item, and clicking a lit item removes just that one. “All Entries” is lit only when nothing narrows the list (`isNarrowed` in `actions.ts`; the word count goes by the same rule when it offers “Current List”),
   and clicking it removes everything, the search included (`showWhole`); with nothing but a search, no item is lit. It used to stand for “any category”: it stayed lit next to a year or a tag, over a list that didn’t have all entries, and clicking it did nothing.
   A date condition always has exactly one place that is lit, even when its own row can’t be seen (`litTime` in `derive.ts`): a month inside a collapsed year, or one that no longer has any entries, lights its year;
   a custom range, or a year that no longer has any entries, lights the calendar button. A year that stands in for its month goes out when clicked, like anything else that is lit.
-  Tags and dates only filter what is outside the Trash: entering the Trash clears them, and choosing one there leaves it. With a tag carried in, a Trash full of entries said it was empty.
-  `setNav`, `toggleTagFilter` and `setTimeSel` see to that rather than the buttons, so a custom range leaves the Trash when it is applied, not when its dialog opens. A search does work inside the Trash;
+  Tags, stars and dates only filter what is outside the Trash: entering the Trash clears them, and choosing one there leaves it. With a tag carried in, a Trash full of entries said it was empty.
+  `setNav`, `toggleTagFilter`, `toggleStarFilter` and `setTimeSel` see to that rather than the buttons, so a custom range leaves the Trash when it is applied, not when its dialog opens. A search does work inside the Trash;
   “Empty Trash” therefore goes by what is in the Trash, not by what is listed.
-  “Clear All” above the list removes what that row shows: category, tags, date and search. With Notes and the Trash aren’t shown there, and stay.
+  “Clear All” above the list removes what that row shows: category, tags, stars, date and search. With Notes and the Trash aren’t shown there, and stay.
+
+- **Stars are metadata like the tags, except that they are a judgement.** An entry has none to three (`ArticleMeta.stars`; the control is `StarPicker` in `Stars.tsx`, in the row under the title), and giving some doesn’t count as modifying it.
+  A new entry always starts without any, even when the list is filtered by three stars; that filter is dropped instead, so that the new entry can be seen. (With a tag filter it is the other way round: the new entry gets the tag.)
+  Several numbers selected in the sidebar mean any of them, since an entry has only one; there is nothing to switch between as there is for tags.
+  Clicking the star that is already the last one lit removes them all. The second click of a double-click doesn’t count, or the stars just given would be gone again,
+  and pressing the mouse button there doesn’t take the focus out of the text.
 
 - **With no selection, formatting changes only what is typed next; a formatting command that changes nothing leaves no trace.**
   Bold / italic / underline / strikethrough and font / size at the cursor only change the format of the text typed next
@@ -668,14 +675,15 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   and checks after every step that every image is still there byte for byte, and at the end that nothing was left behind: temporary files, recovery files, open files.
   Run more with `IMAGES_SEEDS=200 npx vitest run tests/unit/images-model.test.ts`, and replay one with `IMAGES_ONLY=<seed>`.
   `cite.test.ts` covers citations read backwards: which entries a text cites and where (in every kind of block), the metadata through edits, saving, a crash and a discard, and an entry whose text can’t be read.
-  `notes.test.ts` covers notes in the main process: they change neither the modification time nor the versions nor the word count, but are unsaved until saved and come back after a crash; blank drafts, the Trash, invalid input, files of payload versions 3 and 4, search, and the words written each day.
+  `notes.test.ts` covers notes in the main process: they change neither the modification time nor the versions nor the word count, but are unsaved until saved and come back after a crash; blank drafts, the Trash, invalid input, files of the earlier payload versions, search, and the words written each day.
+  `stars.test.ts` covers stars there: what counts as a change and what doesn’t, invalid numbers, crashes, and the file.
   `writing-log.test.ts` checks “how much was written each day” against a plain ledger kept alongside a hundred days of random writing, with versions being thinned along the way.
   `time-zone.test.ts` changes the time zone while the app is running: new entries, “By day written”, thinning and backups go by the new one, and existing entry dates stay. (Another thread sets `TZ`, which leaves the `Date` of the main one behind, just as a real change does.)
   `naming.test.ts` checks that the names in `package.json`, `electron-builder.yml` and `index.html` match `src/shared/brand.ts`.
   `i18n.test.ts` checks the two sets of interface strings, and that no Chinese text has slipped outside the string catalogs in the source (see section 7).
   `layout.test.ts` checks the sizing rules of the three columns (section 6): the limits are consistent with each other and with the window’s minimum width,
   and under random preferences, window widths and drags the splitters stay in order inside the window and no column goes below its minimum.
-  `vault-model.test.ts` is a model test of `Vault`: it performs random modifications (including notes, operations squeezed into the middle of a save, failed saves, discards, and texts that use images),
+  `vault-model.test.ts` is a model test of `Vault`: it performs random modifications (including notes and stars, operations squeezed into the middle of a save, failed saves, discards, and texts that use images),
   and at every step compares against a naive reference model: the content in memory, the various “changed” markers, which entries each one cites, what gets written to the file (every image a saved text uses is in it), and “if it crashed right now, could the file plus the recovery journal (and the images next to it) restore everything exactly”.
   150 seeds by default; run more with `VAULT_SEEDS=4000 VAULT_STEPS=200 npx vitest run tests/unit/vault-model.test.ts`, and replay one with `VAULT_ONLY=<seed>`, which prints the sequence of operations.
 - `npm run test:renderer`: interface-logic tests. The real `actions` / `store` / `EditorController` (with a headless TipTap)
@@ -697,16 +705,17 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   `undo.test.ts` is a random test of undo: typing, keys, formatting, lists, objects, copying and pasting (as plain text and with formatting) in random order, checking after every step that the document is valid and that undo and redo lead back to exactly what was there.
   100 seeds by default; run more with `UNDO_SEEDS=3000 npm run test:renderer -- undo`, and replay one with `UNDO_ONLY=<seed>`.
   `stats.test.ts` covers the word count: the details, the status bar and the main process agree for any selection, looking at statistics syncs nothing and changes nothing, and the sums behind the charts are right.
+  `stars.test.ts` covers filtering by stars: together with other conditions, how each filter is cleared, and creating an entry or going to one that the filter hides.
   `save-race.test.ts` holds back (or fails) the “write the .jp file” step
-  to test what happens when other operations arrive while a save is still being written (there’s also a unit test of the same name that tests the session layer). `fuzz.test.ts` is a randomized interleaving test: it mixes typing, pasting (and switching to the original formatting a moment later), formatting, the format painter, citations (copy, paste, restyle, follow, go to one from the list of what cites an entry, back), notes (on passages and entries, more on the same passage, editing, deleting, hiding), objects (images that arrive asynchronously, tables and chats and their operations, alignment, captions), title changes, switching, creating, deleting,
+  to test what happens when other operations arrive while a save is still being written (there’s also a unit test of the same name that tests the session layer). `fuzz.test.ts` is a randomized interleaving test: it mixes typing, pasting (and switching to the original formatting a moment later), formatting, the format painter, citations (copy, paste, restyle, follow, go to one from the list of what cites an entry, back), notes (on passages and entries, more on the same passage, editing, deleting, hiding), objects (images that arrive asynchronously, tables and chats and their operations, alignment, captions), title, date and star changes, switching, creating, deleting,
   undo and saving in random order and at random intervals (with varying wire latency and write times), checks invariants that should always hold, such as “the content of each entry in the main process is exactly how it last looked on screen”,
   and finally saves and reads everything back from disk to compare (including that every image the texts use is in the file). Three rhythms: `any` (typing may happen at any moment), `human` (at the pace of human hands),
   and `chaos` (adding rejected syncs, failed saves, discards, permanent deletion, emptying the Trash, restoring versions, and find and replace).
   20 seeds per rhythm by default; run more with `FUZZ_SEEDS=300 npm run test:renderer -- fuzz`, and replay one with `FUZZ_ONLY=<seed>`, which prints the whole process.
-- `npm run test:e2e`: builds first, then uses Playwright to launch the real app and exercise it step by step: formatting and undo, every branch of saving / closing, recovery after `kill -9`, interface process crashes, categories / tags / entry dates, what is lit in the sidebar and what each click there leaves, search and replace, version history, the Trash, password changes, offline verification, performance with ten thousand entries,
+- `npm run test:e2e`: builds first, then uses Playwright to launch the real app and exercise it step by step: formatting and undo, every branch of saving / closing, recovery after `kill -9`, interface process crashes, categories / tags / stars / entry dates, what is lit in the sidebar and what each click there leaves, search and replace, version history, the Trash, password changes, offline verification, performance with ten thousand entries,
   and resizing the columns (`layout.e2e.ts`: the column follows the pointer before the button is released, double-click restores the default, and the page matches `shownColumns`, with the lines above the total and the status bar level, however the splitters are dragged and the window resized).
   `narrow.e2e.ts` covers what happens when a column gets narrow: it measures in the running app how much room the full controls need, then checks just above and just below that point
-  (in both languages) that nothing in the list header is ever clipped, that long category names wrap and then end in an ellipsis,
+  (in both languages) that nothing in the list header is ever clipped, that long category names wrap and then end in an ellipsis, that the stars in a row are shown all or not at all,
   and that the find bar and every popover stay inside the narrowest editor, at any zoom, without the page reporting an error.
   `painter.e2e.ts` uses the format painter with the real mouse: click the brush and drag over text, click a word, double-click to keep it in hand, Esc,
   the menu’s Copy / Paste Formatting, painting from one entry into another, and a read-only entry that can’t be painted.

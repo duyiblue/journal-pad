@@ -14,6 +14,7 @@ import {
   type SearchResponse,
   type SessionInfo,
   type SessionState,
+  type Stars,
   type Tag,
 } from '../../shared/types';
 import type { Nav, TimeSel } from './derive';
@@ -99,6 +100,7 @@ export interface AppState {
   nav: Nav;
   tagFilter: string[];
   tagMode: 'all' | 'any';
+  starFilter: Stars[];
   timeSel: TimeSel | null;
   query: string;
   searchOptions: SearchOptions;
@@ -142,6 +144,7 @@ const emptySession = {
   nav: { kind: 'all' } as Nav,
   tagFilter: [] as string[],
   tagMode: 'all' as const,
+  starFilter: [] as Stars[],
   timeSel: null,
   query: '',
   search: null,

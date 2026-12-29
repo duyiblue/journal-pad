@@ -2,7 +2,7 @@
 
 import { t } from '../../shared/i18n';
 import { stampDay, stampMonth, stampYear, toLocalStamp } from '../../shared/time';
-import type { ArticleMeta, SortKey } from '../../shared/types';
+import type { ArticleMeta, SortKey, Stars } from '../../shared/types';
 
 /** noted：有批注的文章。 */
 export type Nav = { kind: 'all' } | { kind: 'noted' } | { kind: 'category'; id: string } | { kind: 'trash' };
@@ -17,6 +17,8 @@ export interface ViewFilter {
   tagIds: string[];
   /** 选了多个标签时：all = 同时具有全部；any = 具有任意一个。 */
   tagMode: 'all' | 'any';
+  /** 选了几种就是其中任意一种：一篇文章只有一个星数。空的是不限。 */
+  stars: Stars[];
   time: TimeSel | null;
 }
 
@@ -32,6 +34,7 @@ export function matchesFilter(a: ArticleMeta, f: ViewFilter): boolean {
     const has = (t: string): boolean => a.tagIds.includes(t);
     if (f.tagMode === 'all' ? !f.tagIds.every(has) : !f.tagIds.some(has)) return false;
   }
+  if (f.stars.length > 0 && !f.stars.includes(a.stars)) return false;
   if (f.time) {
     if (f.time.kind === 'year' && stampYear(a.inherent) !== f.time.year) return false;
     if (f.time.kind === 'month' && stampMonth(a.inherent) !== f.time.month) return false;
@@ -82,6 +85,8 @@ export interface Counts {
   trash: number;
   byCategory: Map<string, number>;
   byTag: Map<string, number>;
+  /** 没有星的、一颗、两颗、三颗的各有几篇。 */
+  byStars: number[];
   /** 按固有时间统计，新的在前。 */
   years: YearCount[];
 }
@@ -89,6 +94,7 @@ export interface Counts {
 export function buildCounts(articles: Iterable<ArticleMeta>): Counts {
   const byCategory = new Map<string, number>();
   const byTag = new Map<string, number>();
+  const byStars = [0, 0, 0, 0];
   const months = new Map<string, number>();
   let total = 0;
   let noted = 0;
@@ -102,6 +108,7 @@ export function buildCounts(articles: Iterable<ArticleMeta>): Counts {
     if (a.noteCount > 0) noted++;
     byCategory.set(a.categoryId, (byCategory.get(a.categoryId) ?? 0) + 1);
     for (const t of a.tagIds) byTag.set(t, (byTag.get(t) ?? 0) + 1);
+    byStars[a.stars]!++;
     const m = stampMonth(a.inherent);
     months.set(m, (months.get(m) ?? 0) + 1);
   }
@@ -116,7 +123,7 @@ export function buildCounts(articles: Iterable<ArticleMeta>): Counts {
     y.count += count;
     y.months.push({ month, count });
   }
-  return { total, noted, trash, byCategory, byTag, years: [...yearMap.values()] };
+  return { total, noted, trash, byCategory, byTag, byStars, years: [...yearMap.values()] };
 }
 
 /**

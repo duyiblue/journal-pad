@@ -391,6 +391,47 @@ test('类别名很长、中栏又窄：筛选标签折成两行，两行还放�
   }
 });
 
+test('标了星的文章：中栏窄、右边的记号又多时，星先让出地方，标题至少留三个字；要么整排显示，要么整排不显示，什么都不会被裁掉', async () => {
+  r = await launch({ language: 'en' });
+  await createFile(r);
+  const { page } = r;
+  await writeArticle(r, 'Walking along the boardwalk', 'the sea, the sea', 'Diary');
+  await page.getByTestId('meta-star-3').click();
+  const row = page.getByTestId('article-row');
+  await expect(row.locator('.stars')).toHaveCount(1);
+  /** 那一行：星露出来多少（1 是整排），标题有多宽，右边有没有被裁掉。 */
+  const look = (): Promise<{ stars: number; title: number; cut: boolean }> =>
+    row.evaluate((el) => {
+      const box = (selector: string): DOMRect => el.querySelector(selector)!.getBoundingClientRect();
+      const [line, room, stars] = [box('.row-title'), box('.row-stars'), box('.stars')];
+      const width = Math.max(0, Math.min(room.right, stars.right) - Math.max(room.left, stars.left));
+      const height = Math.max(0, Math.min(room.bottom, stars.bottom) - Math.max(room.top, stars.top));
+      return {
+        stars: Math.round((100 * width * height) / (stars.width * stars.height)) / 100,
+        title: box('.row-title-text').width,
+        cut: box('.row-title > :last-child').right > line.right + 0.5,
+      };
+    });
+
+  // 平时，中栏最窄也显示得下
+  await setListWidth(page, LIST_MIN);
+  expect(await look()).toMatchObject({ stars: 1, cut: false });
+  // 正在搜索，又按字数排序：右边还有命中几处和字数
+  await page.getByTestId('sort-key').selectOption('words');
+  await page.getByTestId('search-input').fill('sea');
+  await expect(row.locator('.row-hits')).toHaveText('2 matches');
+  const seen = new Set<number>();
+  for (let width = LIST_MIN; width <= DEFAULT_PREFS.listWidth; width += 4) {
+    await setListWidth(page, width);
+    const now = await look();
+    expect([0, 1], `${width}`).toContain(now.stars);
+    if (now.stars === 1) expect(now.title, `${width}`).toBeGreaterThanOrEqual(3 * 14);
+    expect(now.cut, `${width}`).toBe(false);
+    seen.add(now.stars);
+  }
+  expect(seen.size).toBe(2); // 两种情况都测到了
+});
+
 for (const language of ['zh', 'en'] as const) {
   test(`中栏最窄、窗口最小（${language}）：月份小计、底部合计放不下就不显示字数，按字数排序时标题让出地方；字数统计里什么都不会被裁掉`, async () => {
     r = await launch({ language });

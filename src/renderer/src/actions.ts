@@ -6,7 +6,7 @@ import { JournalPadError } from '../../shared/errors';
 import { getLang, setLang, t, type Lang, type Messages } from '../../shared/i18n';
 import type { SearchOptions } from '../../shared/search';
 import { formatStampDate, stampDay, stampMonth, stampYear, toLocalStamp } from '../../shared/time';
-import type { ArticlePatch, ChatOp, CiteStyle, DocJson, OpenResult, Prefs, SaveResult, SessionState, TableOp } from '../../shared/types';
+import type { ArticlePatch, ChatOp, CiteStyle, DocJson, OpenResult, Prefs, SaveResult, SessionState, Stars, TableOp } from '../../shared/types';
 import { api, bridge, errorCode, errorMessage, reportError } from './api';
 import { citedCounts, citingOf } from './cited';
 import { matchesFilter, sortArticles, type Nav, type TimeSel } from './derive';
@@ -649,6 +649,8 @@ async function createIn(categoryId: string): Promise<void> {
       search: null,
       timeSel: nowMatchesTime(s.timeSel) ? s.timeSel : null,
       tagFilter: tagIds.length ? s.tagFilter : [],
+      // 新文章总是没有星，不会因为正在看三颗星的就给它标上：那是写完之后的评价。
+      starFilter: s.starFilter.includes(0) ? s.starFilter : [],
     });
     await selectArticle(meta.id, { focus: 'title' });
   } catch (err) {
@@ -1153,34 +1155,43 @@ export async function moveInList(kind: 'category' | 'tag', id: string, dir: -1 |
 // 浏览、筛选、检索
 // ---------------------------------------------------------------------------
 
+/** 标签、星、时间一样都没选。 */
+const NOTHING_PICKED: Pick<AppState, 'tagFilter' | 'starFilter' | 'timeSel'> = { tagFilter: [], starFilter: [], timeSel: null };
+
 /** 列表整个摆出来：全部文章，或者整个回收站。别的条件一个不留，正在搜索的也清掉。 */
 export function showWhole(kind: 'all' | 'trash'): void {
-  setState({ nav: { kind }, tagFilter: [], timeSel: null, query: '', search: null });
+  setState({ nav: { kind }, ...NOTHING_PICKED, query: '', search: null });
 }
 
-/** 标签、时间只筛回收站外面的文章：带着它们进回收站，里面的就只看得到一部分，甚至像是空的。所以进去时清掉，在里面选了一个就到外面来。 */
+/** 标签、星、时间只筛回收站外面的文章：带着它们进回收站，里面的就只看得到一部分，甚至像是空的。所以进去时清掉，在里面选了一个就到外面来。 */
 export function setNav(nav: Nav): void {
-  setState(nav.kind === 'trash' ? { nav, tagFilter: [], timeSel: null } : { nav });
+  setState(nav.kind === 'trash' ? { nav, ...NOTHING_PICKED } : { nav });
 }
 
 const outsideTrash = (nav: Nav): Nav => (nav.kind === 'trash' ? { kind: 'all' } : nav);
 
+/** 可以多选的一组里点了 item：选着的就去掉；没选的，additive 时加进来，不然就只选它。 */
+function toggled<T>(chosen: readonly T[], item: T, additive: boolean): T[] {
+  if (chosen.includes(item)) return chosen.filter((x) => x !== item);
+  return additive ? [...chosen, item] : [item];
+}
+
 export function toggleTagFilter(id: string, additive: boolean): void {
-  const s = getState();
-  let next: string[];
-  if (s.tagFilter.includes(id)) next = s.tagFilter.filter((t) => t !== id);
-  else next = additive ? [...s.tagFilter, id] : [id];
-  setState({ nav: outsideTrash(s.nav), tagFilter: next });
+  setState((s) => ({ nav: outsideTrash(s.nav), tagFilter: toggled(s.tagFilter, id, additive) }));
+}
+
+export function toggleStarFilter(stars: Stars, additive: boolean): void {
+  setState((s) => ({ nav: outsideTrash(s.nav), starFilter: toggled(s.starFilter, stars, additive) }));
 }
 
 export function setTimeSel(sel: TimeSel | null): void {
   setState({ nav: outsideTrash(getState().nav), timeSel: sel });
 }
 
-/** 列表上方的“全部清除”：列在那一行里的条件都去掉（类别、标签、时间、搜索）。“有批注的”、回收站不列在那里，接着看。 */
+/** 列表上方的“全部清除”：列在那一行里的条件都去掉（类别、标签、星、时间、搜索）。“有批注的”、回收站不列在那里，接着看。 */
 export function clearFilters(): void {
   const { nav } = getState();
-  setState({ nav: nav.kind === 'category' ? { kind: 'all' } : nav, tagFilter: [], timeSel: null, query: '', search: null });
+  setState({ nav: nav.kind === 'category' ? { kind: 'all' } : nav, ...NOTHING_PICKED, query: '', search: null });
 }
 
 let searchTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1247,15 +1258,15 @@ export async function openFromStats(id: string): Promise<void> {
   if (getState().currentId === id) revealInList(id);
 }
 
-/** 列表里是不是只列着一部分文章：选了类别、标签、时间，正在搜索，或者在看“有批注的”、回收站。 */
+/** 列表里是不是只列着一部分文章：选了类别、标签、星、时间，正在搜索，或者在看“有批注的”、回收站。 */
 export function isNarrowed(s: AppState): boolean {
-  return s.nav.kind !== 'all' || s.tagFilter.length > 0 || s.timeSel !== null || s.query !== '';
+  return s.nav.kind !== 'all' || s.tagFilter.length > 0 || s.starFilter.length > 0 || s.timeSel !== null || s.query !== '';
 }
 
 export function currentFilterMatches(id: string): boolean {
   const s = getState();
   const a = s.articles.get(id);
-  return !!a && matchesFilter(a, { nav: s.nav, tagIds: s.tagFilter, tagMode: s.tagMode, time: s.timeSel });
+  return !!a && matchesFilter(a, { nav: s.nav, tagIds: s.tagFilter, tagMode: s.tagMode, stars: s.starFilter, time: s.timeSel });
 }
 
 // ---------------------------------------------------------------------------

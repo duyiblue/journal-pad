@@ -225,6 +225,7 @@ test('界面巡览', async () => {
 
   await writeArticle(r, '关于选择', '很多时候，我们以为自己在做选择，其实只是在给已经做出的决定找理由。');
   await addTag(r, '价值观');
+  await page.getByTestId('meta-star-1').click();
   await page.getByTestId('meta-inherent').click();
   await page.getByTestId('inherent-input').fill('2026-11-20T23:10');
   await page.keyboard.press('Escape');
@@ -237,6 +238,7 @@ test('界面巡览', async () => {
   await doc(r).click();
   await page.keyboard.type('风很大，海是灰蓝色的。沿着栈道走了很久，听了一下午的海浪，什么也没想。');
   await addTag(r, '旅游');
+  await page.getByTestId('meta-star-3').click();
   await page.getByTestId('meta-inherent').click();
   await page.getByTestId('inherent-input').fill('2026-12-05T18:40');
   await page.keyboard.press('Escape');
@@ -264,6 +266,7 @@ test('界面巡览', async () => {
   await page.keyboard.type('去图书馆还书');
   await addTag(r, '读书');
   await addTag(r, '生活');
+  await page.getByTestId('meta-star-2').click();
   await save(r);
   await expect(doc(r).locator('em')).toHaveText('人不是活一辈子，而是活那么几个瞬间。');
   await expect(doc(r).locator('ol > li')).toHaveCount(3);
@@ -352,6 +355,7 @@ test('界面巡览（英文界面）', async () => {
 
   await writeArticle(r, 'On Choosing', 'Most of the time, when we think we are making a choice, we are only finding reasons for a decision already made.', 'Diary');
   await addTag(r, 'values');
+  await page.getByTestId('meta-star-1').click();
   await page.getByTestId('meta-inherent').click();
   await page.getByTestId('inherent-input').fill('2026-11-20T23:10');
   await page.keyboard.press('Escape');
@@ -366,6 +370,7 @@ test('界面巡览（英文界面）', async () => {
     'The wind was strong and the sea was a grey blue. I walked along the boardwalk by the sea for a long time, listening to the waves all afternoon and thinking about nothing.',
   );
   await addTag(r, 'travel');
+  await page.getByTestId('meta-star-3').click();
   await page.getByTestId('meta-inherent').click();
   await page.getByTestId('inherent-input').fill('2026-12-05T18:40');
   await page.keyboard.press('Escape');
@@ -393,6 +398,7 @@ test('界面巡览（英文界面）', async () => {
   await page.keyboard.type('Return the books to the library');
   await addTag(r, 'reading');
   await addTag(r, 'life');
+  await page.getByTestId('meta-star-2').click();
   await save(r);
   await expect(doc(r).locator('em')).toHaveText('We don’t live a whole life so much as a handful of moments.');
   await expect(doc(r).locator('ol > li')).toHaveCount(3);

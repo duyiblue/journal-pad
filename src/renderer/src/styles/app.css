@@ -47,6 +47,8 @@
   /* 批注：朱砂的颜色。字比线深一点，长一点的也读得舒服。 */
   --note: #c2452d;
   --note-text: #8c3524;
+  /* 星：金色。再浅一点，白底上就看不清了。 */
+  --star: #bf8700;
 
   --shadow-pop: 0 8px 28px rgba(30, 25, 10, 0.18), 0 1px 3px rgba(30, 25, 10, 0.12);
   --shadow-page: 0 1px 2px rgba(30, 25, 10, 0.08), 0 4px 18px rgba(30, 25, 10, 0.07);
@@ -94,6 +96,7 @@
 
     --note: #d9705a;
     --note-text: #e9ab9b;
+    --star: #e3b341;
 
     --shadow-pop: 0 8px 28px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
     --shadow-page: 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 18px rgba(0, 0, 0, 0.25);
@@ -220,6 +223,7 @@ mark {
 }
 .btn:focus-visible,
 .icon-btn:focus-visible,
+.meta-stars > button:focus-visible,
 .tb-btn:focus-visible,
 .tb-select:focus-visible {
   outline: 2px solid var(--accent);
@@ -286,6 +290,18 @@ mark {
 }
 .link:hover {
   text-decoration: underline;
+}
+
+/* 一排实心的星（列表、左侧栏、筛选条件上）。标题下面标星的那一格见 .meta-stars。 */
+.stars {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 1px;
+  color: var(--star);
+}
+.stars > svg {
+  fill: currentColor;
 }
 
 .text-input {
@@ -1399,6 +1415,7 @@ body.resizing * {
   display: flex;
   align-items: center;
   gap: 4px;
+  min-height: 22px;
   margin: 14px 0 2px;
   padding: 0 2px 0 10px;
   font-size: 11px;
@@ -1710,7 +1727,7 @@ body.resizing * {
   line-height: 20px;
 }
 .row-title-text {
-  flex: 1;
+  flex: 1 1 3em;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1737,6 +1754,27 @@ body.resizing * {
   gap: 2px;
   font-size: 11px;
   color: var(--note);
+}
+/*
+ * 星。中栏很窄、右边的记号又多，标题只剩三个字的地方了，就由它先让：整排折到第二行去，看不见。
+ * 要么都显示，要么都不显示——截掉一颗，就数错了。让完了还不够，标题才接着缩短。
+ */
+.row-stars {
+  display: flex;
+  flex: 0 1000 auto;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  min-width: 0;
+  height: 20px;
+  overflow: hidden;
+}
+/* 前面这一格不占宽度，只占住第一行：后面的星放不下时才有地方可折。 */
+.row-stars::before {
+  content: '';
+}
+.row-stars::before,
+.row-stars > .stars {
+  height: 20px;
 }
 .row-from-note {
   margin-right: 5px;
@@ -2442,6 +2480,31 @@ body.resizing * {
 .meta-pill.meta-time.changed {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
   background: var(--accent-weak);
+}
+.meta-stars {
+  gap: 0;
+  padding: 0 6px;
+}
+.meta-stars > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 19px;
+  height: 100%;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-3);
+}
+/* 鼠标停在第几颗上，从第一颗到它的轮廓先变色：点下去就亮到这里 */
+.meta-stars > .on,
+.meta-stars > button:hover,
+.meta-stars > button:has(~ button:hover) {
+  color: var(--star);
+}
+.meta-stars > .on > svg {
+  fill: currentColor;
 }
 .meta-notes.on {
   border-color: color-mix(in srgb, var(--note) 40%, var(--border));

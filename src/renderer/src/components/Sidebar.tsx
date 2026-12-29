@@ -1,9 +1,15 @@
-import { CalendarRange, ChevronDown, ChevronRight, Files, Folder, Hash, PenLine, Plus, Settings2, Trash2 } from 'lucide-react';
+import { CalendarRange, ChevronDown, ChevronRight, Files, Folder, Hash, PenLine, Plus, Settings2, Star, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { isNarrowed, promptNewCategory, promptNewTag, setNav, setTimeSel, showWhole, toggleTagFilter } from '../actions';
+import { STARS } from '../../../shared/types';
+import { isNarrowed, promptNewCategory, promptNewTag, setNav, setTimeSel, showWhole, toggleStarFilter, toggleTagFilter } from '../actions';
 import { buildCounts, litTime } from '../derive';
 import { useT } from '../i18n';
 import { openDialog, setState, useStore } from '../store';
+import { StarRow } from './Stars';
+
+/** 按着它点可以多选（按着 ⇧ 也行）。 */
+const SEVERAL_KEY = navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl';
+const several = (e: React.MouseEvent): boolean => e.metaKey || e.ctrlKey || e.shiftKey;
 
 function Item(props: {
   active: boolean;
@@ -38,6 +44,7 @@ export function Sidebar(): React.JSX.Element {
   const nav = useStore((s) => s.nav);
   const tagFilter = useStore((s) => s.tagFilter);
   const tagMode = useStore((s) => s.tagMode);
+  const starFilter = useStore((s) => s.starFilter);
   const timeSel = useStore((s) => s.timeSel);
   const narrowed = useStore(isNarrowed);
   const counts = useMemo(() => buildCounts(articles.values()), [articles]);
@@ -119,11 +126,32 @@ export function Sidebar(): React.JSX.Element {
             icon={<Hash size={15} />}
             label={tag.name}
             count={counts.byTag.get(tag.id) ?? 0}
-            title={t.sidebar.tagTitle(tag.name, navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl')}
-            onClick={(e) => toggleTagFilter(tag.id, e.metaKey || e.ctrlKey || e.shiftKey)}
+            title={t.sidebar.severalTitle(tag.name, SEVERAL_KEY)}
+            onClick={(e) => toggleTagFilter(tag.id, several(e))}
             testId={`nav-tag-${tag.name}`}
           />
         ))}
+
+        <div className="side-head">
+          <span>{t.sidebar.stars}</span>
+        </div>
+        {/* 一颗星都没标过的话，不列出那几项 */}
+        {counts.byStars[0] === counts.total && starFilter.length === 0 ? (
+          <div className="side-empty">{t.sidebar.noStars}</div>
+        ) : (
+          STARS.map((n) => (
+            <Item
+              key={n}
+              active={starFilter.includes(n)}
+              icon={n ? <StarRow count={n} size={15} /> : <Star size={15} />}
+              label={n ? '' : t.common.stars(n)}
+              count={counts.byStars[n]}
+              title={t.sidebar.severalTitle(t.common.stars(n), SEVERAL_KEY)}
+              onClick={(e) => toggleStarFilter(n, several(e))}
+              testId={`nav-stars-${n}`}
+            />
+          ))
+        )}
 
         <div className="side-head">
           <span>{t.sidebar.time}</span>

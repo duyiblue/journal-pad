@@ -47,6 +47,7 @@ describe.skipIf(!python)('与独立的 Python 解密实现互通', () => {
     const b = s.vault.createArticle({ categoryId: diary, title: '短', doc: doc('短') }, t.clock.now).id;
     await s.save();
     s.vault.updateArticle(a, { doc: doc('改过之后的版本') }, t.clock.now + 1000);
+    s.vault.setMeta(a, { stars: 2 });
     s.vault.trash([b], t.clock.now + 2000);
     await s.save();
     await s.close('discard');
@@ -62,6 +63,7 @@ describe.skipIf(!python)('与独立的 Python 解密实现互通', () => {
         id: string;
         title: string;
         inherent: string;
+        stars?: number;
         deleted: number | null;
         doc: unknown;
         versions: { doc: unknown }[];
@@ -73,17 +75,19 @@ describe.skipIf(!python)('与独立的 Python 解密实现互通', () => {
     const pb = db.articles.find((x) => x.id === b)!;
     expect(pa.title).toBe('第一篇');
     expect(pa.inherent).toBe('2026-12-01T08:00:00');
+    expect(pa.stars).toBe(2);
     expect(pa.doc).toEqual(doc('改过之后的版本'));
     expect(pa.versions.length).toBe(1);
     expect(pa.versions[0]!.doc).toEqual(long);
     expect(pb.deleted).toBe(t.clock.now + 2000);
     expect(pb.doc).toEqual(doc('短'));
+    expect(pb).not.toHaveProperty('stars'); // 没有星就不写
 
     const listing = execFileSync(python!, [TOOL, t.file(), '--list'], {
       env: { ...process.env, JOURNAL_PAD_PASSWORD: password },
     }).toString('utf8');
-    expect(listing).toContain('第一篇');
-    expect(listing).toContain('[日记]');
+    expect(listing).toContain('[日记]  第一篇  ★★  ');
+    expect(listing).toContain('[日记]  短（回收站）  1字');
   });
 
   it('引用：Python 读到的节点一模一样；导出纯文本时写明引的是哪篇、哪段话', async () => {

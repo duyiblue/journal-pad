@@ -15,6 +15,7 @@ import { CitedPill } from './CitedDialog';
 import { DateField } from './DateField';
 import { NotesToggle } from './Notes';
 import { Popover } from './Popover';
+import { StarPicker } from './Stars';
 
 const NEW_CATEGORY = '__new__';
 
@@ -245,6 +246,7 @@ export function MetaBar({ meta, disabled }: { meta: ArticleMeta; disabled: boole
     <div className="meta-bar" data-testid="meta-bar">
       <CategorySelect meta={meta} disabled={disabled} />
       <InherentPicker meta={meta} disabled={disabled} />
+      <StarPicker meta={meta} disabled={disabled} />
       <TagPicker meta={meta} disabled={disabled} />
       <NotesToggle />
       <CitedPill id={meta.id} />

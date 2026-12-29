@@ -23,7 +23,7 @@ const whole = (...content: DocJson[]): DocJson => ({ type: 'doc', content });
 
 describe('数有几篇', () => {
   const entry = (id: string, inherent: string, cites: string[] = [], deletedAt: number | null = null): ArticleMeta => ({
-    id, title: id, categoryId: 'c', tagIds: [], inherent: `${inherent}T08:00:00`, createdAt: 0, editedAt: 0, deletedAt,
+    id, title: id, categoryId: 'c', tagIds: [], stars: 0, inherent: `${inherent}T08:00:00`, createdAt: 0, editedAt: 0, deletedAt,
     words: 0, chars: 0, excerpt: '', noteCount: 0, noteWords: 0, cites, modifiedCount: 0, versionCount: 0, dirty: false, isNew: false,
   });
   const entries = [
