@@ -1,16 +1,27 @@
-/** 星：一排实心的星（列表、左侧栏、筛选条件上），和标题下面用来标星的那一格。 */
+/** 星：一颗星的样子，一排星（列表、左侧栏、筛选条件上），和标题下面用来标星的那一格。 */
 
-import { Star } from 'lucide-react';
 import type { ArticleMeta, Stars } from '../../../shared/types';
 import { patchArticle } from '../actions';
 import { useT } from '../i18n';
 
-export function StarRow({ count, size }: { count: Stars; size: number }): React.JSX.Element {
+/**
+ * 标准的五角星：边是直的，角是尖的。点亮没点亮都是这一个形状，只差颜色。
+ * 左右两只角的上沿是一条水平线，要正好落在整像素上（y = 4），不然那条边是糊的：改大小的时候留意。
+ */
+export function Star(): React.JSX.Element {
+  return (
+    <svg className="star" width="10" height="10" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true">
+      <path d="M5 .367 6.18 4H10L6.91 6.245 8.09 9.878 5 7.633 1.91 9.878 3.09 6.245 0 4H3.82Z" />
+    </svg>
+  );
+}
+
+export function StarRow({ count }: { count: Stars }): React.JSX.Element {
   const t = useT();
   return (
     <span className="stars" role="img" aria-label={t.common.stars(count)} data-stars={count}>
       {Array.from({ length: count }, (_, i) => (
-        <Star key={i} size={size} />
+        <Star key={i} />
       ))}
     </span>
   );
@@ -23,7 +34,7 @@ export function StarPicker({ meta, disabled }: { meta: ArticleMeta; disabled: bo
     if (meta.stars === 0) return null;
     return (
       <span className="meta-pill" data-testid="meta-stars">
-        <StarRow count={meta.stars} size={15} />
+        <StarRow count={meta.stars} />
       </span>
     );
   }
@@ -47,7 +58,7 @@ export function StarPicker({ meta, disabled }: { meta: ArticleMeta; disabled: bo
             onClick={(e) => e.detail < 2 && void patchArticle(meta.id, { stars: n === meta.stars ? 0 : n })}
             data-testid={`meta-star-${n}`}
           >
-            <Star size={15} />
+            <Star />
           </button>
         );
       })}

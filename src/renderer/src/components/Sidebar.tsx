@@ -1,11 +1,11 @@
-import { CalendarRange, ChevronDown, ChevronRight, Files, Folder, Hash, PenLine, Plus, Settings2, Star, Trash2 } from 'lucide-react';
+import { CalendarRange, ChevronDown, ChevronRight, Files, Folder, Hash, PenLine, Plus, Settings2, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { STARS } from '../../../shared/types';
 import { isNarrowed, promptNewCategory, promptNewTag, setNav, setTimeSel, showWhole, toggleStarFilter, toggleTagFilter } from '../actions';
 import { buildCounts, litTime } from '../derive';
 import { useT } from '../i18n';
 import { openDialog, setState, useStore } from '../store';
-import { StarRow } from './Stars';
+import { Star, StarRow } from './Stars';
 
 /** 按着它点可以多选（按着 ⇧ 也行）。 */
 const SEVERAL_KEY = navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl';
@@ -143,7 +143,7 @@ export function Sidebar(): React.JSX.Element {
             <Item
               key={n}
               active={starFilter.includes(n)}
-              icon={n ? <StarRow count={n} size={15} /> : <Star size={15} />}
+              icon={n ? <StarRow count={n} /> : <Star />}
               label={n ? '' : t.common.stars(n)}
               count={counts.byStars[n]}
               title={t.sidebar.severalTitle(t.common.stars(n), SEVERAL_KEY)}

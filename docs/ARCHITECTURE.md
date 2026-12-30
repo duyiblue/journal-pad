@@ -283,6 +283,8 @@ These were all learned the hard way; please keep them when changing the interfac
   Several numbers selected in the sidebar mean any of them, since an entry has only one; there is nothing to switch between as there is for tags.
   Clicking the star that is already the last one lit removes them all. The second click of a double-click doesn’t count, or the stars just given would be gone again,
   and pressing the mouse button there doesn’t take the focus out of the text.
+  A star looks the same everywhere (`Star` in `Stars.tsx`): a regular one with straight edges and sharp points, as in Lightroom Classic, instead of the plump, rounded one of the icon set.
+  One that is lit is pure black, in the dark interface pure white; one that isn’t is the same shape in the same color, only faint. Its horizontal edge lies on a whole pixel, or it would be blurred.
 
 - **With no selection, formatting changes only what is typed next; a formatting command that changes nothing leaves no trace.**
   Bold / italic / underline / strikethrough and font / size at the cursor only change the format of the text typed next

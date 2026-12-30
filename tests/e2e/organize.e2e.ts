@@ -219,6 +219,30 @@ test('星：点第几颗就是几颗，再点一下同一颗就没有了；左�
   }
 });
 
+test('星的颜色：点亮的在浅色界面里是纯黑，深色界面里是纯白；鼠标停在后面的星上，亮着的不变，没亮的先深一点', async () => {
+  const { page } = r;
+  await writeArticle(r, '甲', '甲的内容');
+  await page.getByTestId('meta-star-1').click();
+  const colors = (selector: string): Promise<string[]> =>
+    page.locator(selector).evaluateAll((stars) => stars.map((star) => getComputedStyle(star).color));
+
+  for (const [colorScheme, full] of [['light', 'rgb(0, 0, 0)'], ['dark', 'rgb(255, 255, 255)']] as const) {
+    await page.emulateMedia({ colorScheme });
+    await page.getByTestId('title-input').hover();
+    // 左侧栏的三颗、两颗、一颗，列表里的一颗
+    expect(await colors('.stars > .star'), colorScheme).toEqual(Array(7).fill(full));
+    const [first, second, third] = await colors('.meta-stars .star');
+    expect(first, colorScheme).toBe(full);
+    expect(second, colorScheme).not.toBe(full);
+    expect([third, ...(await colors('.side-icon > .star'))], colorScheme).toEqual([second, second]); // 左侧栏“没有星”的那颗也一样
+    await page.getByTestId('meta-star-3').hover();
+    const hovered = await colors('.meta-stars .star');
+    expect(hovered[0], colorScheme).toBe(full);
+    expect(hovered[1], colorScheme).not.toBe(second);
+    expect(hovered[2], colorScheme).toBe(hovered[1]);
+  }
+});
+
 test('固有时间：默认等于创建时间，可单独修改；据此排序、分组、筛选', async () => {
   const { page } = r;
   const now = new Date();

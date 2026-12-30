@@ -96,7 +96,7 @@ const ArticleRow = memo(function ArticleRow({ meta, unsynced, hit, active, compa
         )}
         {meta.stars > 0 && (
           <span className="row-stars">
-            <StarRow count={meta.stars} size={12} />
+            <StarRow count={meta.stars} />
           </span>
         )}
         {showWords && <span className="row-words">{t.common.words(meta.words)}</span>}
@@ -411,7 +411,7 @@ export function ArticleList(): React.JSX.Element {
             ))}
             {starFilter.map((n) => (
               <span className="chip" key={n}>
-                {n ? <StarRow count={n} size={12} /> : <span className="chip-text">{t.common.stars(n)}</span>}
+                {n ? <StarRow count={n} /> : <span className="chip-text">{t.common.stars(n)}</span>}
                 <button onClick={() => toggleStarFilter(n, true)} title={t.list.removeFilter}>
                   <X size={12} />
                 </button>

@@ -47,8 +47,9 @@
   /* 批注：朱砂的颜色。字比线深一点，长一点的也读得舒服。 */
   --note: #c2452d;
   --note-text: #8c3524;
-  /* 星：金色。再浅一点，白底上就看不清了。 */
-  --star: #bf8700;
+  /* 星：点亮的纯黑（深色界面里纯白）；没点亮的是同一个颜色，只留淡淡一层，在选中的底色上也看得出来。 */
+  --star: #000000;
+  --star-off: color-mix(in srgb, var(--star) 25%, transparent);
 
   --shadow-pop: 0 8px 28px rgba(30, 25, 10, 0.18), 0 1px 3px rgba(30, 25, 10, 0.12);
   --shadow-page: 0 1px 2px rgba(30, 25, 10, 0.08), 0 4px 18px rgba(30, 25, 10, 0.07);
@@ -96,7 +97,7 @@
 
     --note: #d9705a;
     --note-text: #e9ab9b;
-    --star: #e3b341;
+    --star: #ffffff;
 
     --shadow-pop: 0 8px 28px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
     --shadow-page: 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 18px rgba(0, 0, 0, 0.25);
@@ -292,16 +293,13 @@ mark {
   text-decoration: underline;
 }
 
-/* 一排实心的星（列表、左侧栏、筛选条件上）。标题下面标星的那一格见 .meta-stars。 */
+/* 一排点亮的星（列表、左侧栏、筛选条件上）。标题下面标星的那一格见 .meta-stars。 */
 .stars {
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 1px;
+  gap: 2px;
   color: var(--star);
-}
-.stars > svg {
-  fill: currentColor;
 }
 
 .text-input {
@@ -1470,6 +1468,14 @@ body.resizing * {
 .side-item.active .side-icon {
   color: var(--accent);
 }
+/* 星比别的图标小（10，别的是 15）：两边补上，后面的字才和别的行对齐。不在一排里的那一颗是“没有星”。 */
+.side-icon > .star,
+.side-icon > .stars {
+  margin: 0 2.5px;
+}
+.side-icon > .star {
+  color: var(--star-off);
+}
 .side-label {
   flex: 1;
   min-width: 0;
@@ -2536,22 +2542,21 @@ body.resizing * {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 19px;
+  width: 16px;
   height: 100%;
   padding: 0;
   border: none;
   border-radius: 4px;
   background: none;
-  color: var(--text-3);
+  color: var(--star-off);
 }
-/* 鼠标停在第几颗上，从第一颗到它的轮廓先变色：点下去就亮到这里 */
-.meta-stars > .on,
-.meta-stars > button:hover,
-.meta-stars > button:has(~ button:hover) {
+.meta-stars > .on {
   color: var(--star);
 }
-.meta-stars > .on > svg {
-  fill: currentColor;
+/* 鼠标停在第几颗上，到它为止没点亮的先深一点：点下去就亮到这里 */
+.meta-stars > button:not(.on):hover,
+.meta-stars > button:not(.on):has(~ button:hover) {
+  color: color-mix(in srgb, var(--star) 55%, transparent);
 }
 .meta-notes.on {
   border-color: color-mix(in srgb, var(--note) 40%, var(--border));
