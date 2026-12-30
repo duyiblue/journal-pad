@@ -7,6 +7,7 @@ import {
   Check,
   ChevronDown,
   ImagePlus,
+  ImageUp,
   IndentDecrease,
   IndentIncrease,
   Italic,
@@ -30,7 +31,7 @@ import { Fragment, useMemo, useRef, useState, useSyncExternalStore } from 'react
 import { flushSync } from 'react-dom';
 import { citeLabel } from '../../../shared/cite';
 import { CITE_SHOWS, type ChatOp, type ChatSide, type CiteStyle, type TableOp } from '../../../shared/types';
-import { annotate, citeName, copyCitation, insertImage, pasteCitation, setCiteStyle } from '../actions';
+import { annotate, askChatShot, citeName, copyCitation, insertImage, pasteCitation, setCiteStyle } from '../actions';
 import { NEW_CHAT, otherSide } from '../editor/chat';
 import { brief } from '../editor/citation';
 import { COLOR_NAMES, COLORS, type ColorMark, type ColorName } from '../editor/color';
@@ -578,11 +579,12 @@ const CHAT_OPS: (ChatOp | null)[] = ['themAbove', 'meAbove', 'themBelow', 'meBel
 
 /**
  * 聊天记录按钮。光标在聊天记录里时，菜单里是消息的操作（插入、换人说、标日期和时间、删除）；
- * 不在里面时，是一小段预览：先排好有几条消息、各是谁说的，再插入。
+ * 不在里面时，是一小段预览：先排好有几条消息、各是谁说的，再插入；或者从聊天截图里认出来。
  */
 function ChatMenu({ snap }: { snap: EditorSnapshot }): React.JSX.Element {
   const t = useT();
   const c = t.chat;
+  const mac = useStore((s) => s.platform === 'darwin');
   const [sides, setSides] = useState(NEW_CHAT);
   const rows = useRef<HTMLDivElement>(null);
   const chat = snap.editable ? snap.chat : null;
@@ -674,6 +676,20 @@ function ChatMenu({ snap }: { snap: EditorSnapshot }): React.JSX.Element {
             >
               {c.insert(sides.length)}
             </button>
+            {/* 认图上的字用的是 macOS 自带的，别的系统上没有 */}
+            {mac && (
+              <button
+                className="btn small"
+                onClick={() => {
+                  close();
+                  askChatShot();
+                }}
+                data-testid="chat-from-shot"
+              >
+                <ImageUp size={13} />
+                {c.fromShot}
+              </button>
+            )}
           </div>
         )
       }

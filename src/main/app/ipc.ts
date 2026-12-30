@@ -15,10 +15,11 @@ import { saveResultOf, stateOf } from '../sessionView';
 import { writeFileAtomic } from '../storage/atomic';
 import type { AppConfig } from './config';
 import { ensureExtension, pickImagePaths, pickImageSavePath, pickOpenPath, pickSavePath, showMessage } from './dialogs';
-import { addImage, addImageFiles } from './images';
+import { addImage, addImageFiles, heicToJpeg } from './images';
 import { systemLanguage } from './language';
 import { logError, logWarn, scrubStack } from './log';
 import { popupEditorMenu } from './menu';
+import { readText } from './ocr';
 import {
   attachSession,
   canonicalPath,
@@ -68,6 +69,12 @@ function needEditable(ctx: WindowCtx): FileSession {
 /** 界面传来的参数必须是字符串；不是的话报哪一种“不合法”。 */
 function str(v: unknown, what: 'invalidArg' | 'invalidPath' | 'invalidQuery' = 'invalidArg'): string {
   if (typeof v !== 'string') throw new JournalPadError('INVALID', t().errors[what]);
+  return v;
+}
+
+/** 界面传来的一张图片。 */
+function imageBytes(v: unknown): Uint8Array {
+  if (!(v instanceof Uint8Array) || v.length > 4 * MAX_IMAGE_BYTES) throw new JournalPadError('INVALID', t().errors.invalidArg);
   return v;
 }
 
@@ -378,9 +385,7 @@ export function registerIpc(deps: Deps): void {
     // 放进来的图片还没被正文用上，所以这几个调用都不算修改（不写恢复日志、不刷新“未保存”）：
     // 界面把图片节点插进正文、同步过来，才算。
     addImage(ctx, bytes) {
-      const s = needEditable(ctx);
-      if (!(bytes instanceof Uint8Array) || bytes.length > 4 * MAX_IMAGE_BYTES) throw new JournalPadError('INVALID', t().errors.invalidArg);
-      return addImage(s, bytes);
+      return addImage(needEditable(ctx), imageBytes(bytes));
     },
 
     async chooseImages(ctx) {
@@ -400,6 +405,14 @@ export function registerIpc(deps: Deps): void {
       if (!path) return false;
       await writeFileAtomic(path, Buffer.from(bytes));
       return true;
+    },
+
+    readText(_ctx, image) {
+      return readText(imageBytes(image));
+    },
+
+    heicToJpeg(_ctx, photo) {
+      return heicToJpeg(imageBytes(photo));
     },
 
     // ---- 类别与标签 -----------------------------------------------------------

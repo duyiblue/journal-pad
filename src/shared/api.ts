@@ -28,6 +28,7 @@ import type {
   Snippet,
   TableOp,
   Tag,
+  TextLine,
 } from './types';
 
 export interface InvokeApi {
@@ -96,6 +97,10 @@ export interface InvokeApi {
   getImage(id: string): { type: ImageType; bytes: Uint8Array };
   /** “图片另存为…”：弹出保存对话框，把原图存出去。返回是否存了。 */
   saveImage(id: string): boolean;
+  /** 认出一张图片上的字，一行一行的（只在 macOS 上能用，在本机算，不联网）。图片不存进文件。 */
+  readText(image: Uint8Array): TextLine[];
+  /** 把一张 HEIC 照片转成浏览器能显示的 JPEG，不存进文件。 */
+  heicToJpeg(photo: Uint8Array): Uint8Array;
   /** ids 这些文章里引用 target 的每一处：它前后的一截字，和它在这一截里的位置。和 ids 一一对应，一篇里的按先后。 */
   getCitePlaces(target: string, ids: string[]): Snippet[][];
   /** ids 这些文章每天实际写了多少字（正文从历史版本推算，批注算在写它的那天），按日期从旧到新；没动笔的日子不在里面。 */
@@ -184,6 +189,7 @@ export type Command =
   | 'insertImage'
   | 'insertTable'
   | 'insertChat'
+  | 'chatFromShot'
   | 'insertLink'
   | 'editLink'
   | 'removeLink'

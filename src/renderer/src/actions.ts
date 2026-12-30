@@ -1,8 +1,7 @@
 /** 有流程的操作：打开、保存、关闭、切换文章、检索、管理类别标签…… */
 
 import type { Command } from '../../shared/api';
-import { MAX_IMAGE_BYTES, type ImageInfo } from '../../shared/assets';
-import { JournalPadError } from '../../shared/errors';
+import type { ImageInfo } from '../../shared/assets';
 import { getLang, setLang, t, type Lang, type Messages } from '../../shared/i18n';
 import { isHref, toHref } from '../../shared/link';
 import type { SearchOptions } from '../../shared/search';
@@ -11,12 +10,14 @@ import type { ArticlePatch, ChatOp, CiteStyle, DocJson, OpenResult, Prefs, SaveR
 import { api, bridge, errorCode, errorMessage, reportError } from './api';
 import { citedCounts, citingOf } from './cited';
 import { matchesFilter, sortArticles, type Nav, type TimeSel } from './derive';
+import { linesOf, type ShotRow } from './chatShot';
 import { NEW_CHAT } from './editor/chat';
 import { brief, refreshCitations, type CiteSource } from './editor/citation';
 import { controller, type ToggleCommand } from './editor/controller';
 import { measureImage } from './editor/images';
 import { fieldUndo, inNativeField } from './fieldHistory';
 import { applyDocumentLang } from './i18n';
+import { imageBytesOf } from './readShot';
 import {
   applyChange,
   citeTarget,
@@ -537,8 +538,8 @@ export async function selectArticle(id: string | null, opts: { focus?: 'title' |
         currentId: id,
         titleDraft: controller.title,
         findSeed: null,
-        // 某一篇文章的“历史版本”、要往里面写链接的对话框，不该留在另一篇文章上面。
-        dialog: (st.dialog?.kind === 'history' || st.dialog?.kind === 'link') && st.dialog.articleId !== id ? null : st.dialog,
+        // 某一篇文章的“历史版本”、要往里面写链接（聊天记录）的对话框，不该留在另一篇文章上面。
+        dialog: st.dialog && 'articleId' in st.dialog && st.dialog.articleId !== id ? null : st.dialog,
         // 自己走回了“返回”要去的那篇文章：已经回来了，这一步不用再留着。（顺着引用跳、按“返回”时由它们自己记。）
         citeTrail: !opts.viaCitation && st.citeTrail.at(-1)?.articleId === id ? st.citeTrail.slice(0, -1) : st.citeTrail,
       });
@@ -866,6 +867,33 @@ export function submitLink(url: string, name: string | null): boolean {
   // 接着写：对话框一收起，当场把焦点和光标放回正文。等到下一帧的话，紧接着用输入法打的字会落错地方
   queueMicrotask(() => controller.focus());
   return true;
+}
+
+// ---------------------------------------------------------------------------
+// 从截图里取出聊天记录
+// ---------------------------------------------------------------------------
+
+/** 打开“从截图识别聊天记录”。认图上的字用的是 macOS 自带的，别的系统上没有这一项。 */
+export function askChatShot(): void {
+  const { currentId, platform } = getState();
+  if (platform !== 'darwin' || currentId === null || controller.articleId !== currentId || !controller.getSnapshot().editable) return;
+  openDialog({ kind: 'chat-shot', articleId: currentId });
+}
+
+/** 核对好了：放进正文，独立成一步撤销。 */
+export function submitChatShot(name: string, rows: readonly ShotRow[]): void {
+  controller.insertDialogue(name.trim(), linesOf(rows));
+  closeDialog();
+  queueMicrotask(() => controller.focus()); // 为什么不等到下一帧，见 submitLink
+}
+
+/** 不要了。已经认出了消息的，先问一声：改到一半的都会丢掉。 */
+export async function leaveChatShot(started: boolean): Promise<void> {
+  if (started) {
+    const { leaveQuestion, leaveDetail, leave, stay } = t().chatShot;
+    if ((await api.confirm({ message: leaveQuestion, detail: leaveDetail, buttons: [leave, stay], defaultId: 0, cancelId: 1 })) !== 0) return;
+  }
+  if (getState().dialog?.kind === 'chat-shot') closeDialog();
 }
 
 /** 打开一处链接：软件自己不联网，交给系统的浏览器。 */
@@ -1403,14 +1431,9 @@ export async function insertImage(): Promise<void> {
 export function insertImageFiles(files: File[], at?: number): void {
   const token = controller.beginInsert(at);
   if (token === null) return;
-  const load = async (file: File): Promise<ImageInfo> => {
-    // 先看大小：很大的文件不必整个读进来、交过去，才知道放不下。
-    if (file.size > MAX_IMAGE_BYTES) throw new JournalPadError('INVALID', t().errors.imageTooLarge(MAX_IMAGE_BYTES));
-    return api.addImage(new Uint8Array(await file.arrayBuffer()));
-  };
   void placeImages(
     token,
-    files.map((file) => ({ name: file.name, load: () => load(file) })),
+    files.map((file) => ({ name: file.name, load: async () => api.addImage(await imageBytesOf(file)) })),
   );
 }
 
@@ -1536,6 +1559,9 @@ export async function runCommand(cmd: Command): Promise<void> {
       break;
     case 'insertChat':
       if (s.currentId) controller.insertChat(NEW_CHAT);
+      break;
+    case 'chatFromShot':
+      askChatShot();
       break;
     case 'saveImage':
       if (s.currentId) await saveSelectedImage();

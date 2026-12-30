@@ -152,6 +152,8 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
     all into the message the cursor is in; they aren’t sorted into bubbles, and the times that come with them stay text. Deleting a selection that runs from one person’s message into the other’s
     leaves what remains of the last message in the first one’s bubble, under the first one’s time, as deleting across two paragraphs does.
     The date and time of a message are always both shown, in full, and are only a note of the user’s: nothing checks that they are in order. They can’t be searched for.
+    Reading a chat from a screenshot exists only on macOS, and only for messages in bubbles. Emoji come out missing or as a stray character (the message is marked), a time shown inside each bubble (WhatsApp) or beside it (LINE) is dropped rather than kept as the time of the message,
+    and pictures, stickers and emoji without a bubble leave no trace. A group chat is read as if everyone on the left were one person. Two screenshots that share no more than a one-character message are joined without removing it, as it may really have been sent twice.
 24. **Notes are plain text, and have no history.** No formatting, images or citations in a note, and at most 20,000 characters. Undo in the text doesn’t touch notes, and ⌘Z while writing one undoes only the typing in that input.
     Once deleting a note has been confirmed, the only way back is to close without saving. Notes on an entry in the Trash can be read but not written, like the rest of the entry.
     While notes are hidden, Find in the entry doesn’t see them; the search across all entries does, and opening such a result shows them again.
@@ -192,6 +194,8 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
   nothing was copied in Word, Excel, Notes or a chat application themselves.
 - **Chats** were typed with keystrokes and input-method composition sent through the debugging interface, not with a real Chinese input method,
   and pasted into with plain text and the app’s own copies, not with what a chat application actually puts on the clipboard.
+- **Reading chats from screenshots** was tested with screenshots drawn to look like WeChat, QQ, LINE, iMessage and WhatsApp, not with real ones: phones of several sizes, a large font, screens taken one after another with messages cut off at both ends, the keyboard open, whole windows,
+  light and dark, compressed, with a background picture, up to 42,000 pixels tall. In tests pasting is a synthetic event; a real ⌘V of an image was checked on 2026-12-29, also with text selected behind the dialog.
 
 - **Links** were typed around with input-method composition sent through the debugging interface, not with a real Chinese input method. In tests an address is recorded instead of handed to the browser.
   In the packaged app a ⌘-click was checked on 2026-12-29 with a page served on the same computer: Chrome opened exactly the link’s address, Chinese characters and spaces included.

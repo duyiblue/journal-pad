@@ -9,7 +9,7 @@
  *   2. 启动打包好的应用并让它打开这个文件：第一次打开先选界面语言（这里选英文，顺便确认英文那套文案在包里），
  *      然后错误的密码被拒绝，正确的密码能进去；
  *   3. 新建一篇文章、加粗、保存；粘贴一张 PNG 和一张 HEIC 照片（显示 HEIC 用的 JPEG 由 macOS 自己转），都显示得出来，再保存；写一条批注，保存；
- *      确认自带的字体都在包里、读得进来；确认这期间整个进程树没有任何对外的网络连接；
+ *      从一张聊天截图里认出两条消息（认字也由 macOS 自己做），插入，再撤销；确认自带的字体都在包里、读得进来；确认这期间整个进程树没有任何对外的网络连接；
  *   4. 退出后用独立的 Python 解密工具确认改动、批注和图片确实写进了文件（两张都是原图，一字节不差），且磁盘上没有明文（图片的字节也算）；
  *   5. 再启动一次：不再问语言，仍是英文界面；从“最近打开”进入，确认内容、格式和批注都在。
  *
@@ -41,6 +41,8 @@ const TITLE = '成品验证';
 const BODY = '这一段是在打包后的应用里写下的';
 const LINE = '照片下面又写了一句';
 const NOTE = '后来再看这张照片，想法变了';
+/** 聊天截图上的两条消息：对方说的，我说的。 */
+const CHAT = ['你明天几点到虹桥', '大概下午三点二十'];
 /** 自带的字体（字体文件在应用里的那几款，见 src/renderer/src/styles/fonts.ts）。 */
 const BUNDLED_FAMILIES = ['Noto Serif SC', 'Noto Sans SC', 'LXGW WenKai', 'Zhuque Fangsong', 'Tinos', 'Arimo', 'Source Code Pro'];
 
@@ -300,6 +302,45 @@ async function main() {
     await waitFor('保存完成', async () => !/dirty/.test((await page.getByTestId('save-state').getAttribute('class')) ?? ''));
     step('选中一句话，写一条批注，保存');
 
+    // 从聊天截图里认出一段聊天记录：截图在页面里现画，认字由打包后的主进程交给 macOS 去做（放在查网络连接之前：认字也不许碰网络）
+    await page.keyboard.press('Meta+ArrowDown');
+    await page.getByTestId('tb-chat').click();
+    await page.getByTestId('chat-from-shot').click();
+    await page.getByTestId('shot-file').evaluate(async (input, [them, me]) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 1170;
+      canvas.height = 700;
+      const g = canvas.getContext('2d');
+      g.fillStyle = '#ededed';
+      g.fillRect(0, 0, 1170, 700);
+      g.font = '51px "PingFang SC"';
+      const bubble = (text, y, right, color) => {
+        const width = 72 + g.measureText(text).width;
+        const x = right ? 1170 - 174 - width : 174;
+        g.fillStyle = color;
+        g.beginPath();
+        g.roundRect(x, y, width, 126, 15);
+        g.fill();
+        g.fillStyle = '#111';
+        g.fillText(text, x + 36, y + 81);
+      };
+      bubble(them, 120, false, '#ffffff');
+      bubble(me, 320, true, '#95ec69');
+      const data = new DataTransfer();
+      data.items.add(new File([await new Promise((done) => canvas.toBlob(done))], 'chat.png', { type: 'image/png' }));
+      input.files = data.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    }, CHAT);
+    const read = () => page.getByTestId('shot-row').evaluateAll((rows) => rows.map((row) => `${row.dataset.side}:${row.querySelector('textarea').value}`));
+    await waitFor('截图上的两条消息认出来', async () => (await read()).join() === `them:${CHAT[0]},me:${CHAT[1]}`);
+    await page.getByTestId('shot-insert').click();
+    await waitFor('认出来的消息放进正文', async () => (await page.locator('.page-body .jp-doc .jp-bubble').allInnerTexts()).join() === CHAT.join());
+    await page.keyboard.press('Meta+z');
+    await waitFor('撤销以后没有了', async () => (await page.locator('.page-body .jp-doc .jp-bubble').count()) === 0);
+    await page.keyboard.press('Meta+s');
+    await waitFor('保存完成', async () => !/dirty/.test((await page.getByTestId('save-state').getAttribute('class')) ?? ''));
+    step('从一张聊天截图里认出两条消息、各是谁说的，插入正文，一步撤销');
+
     // 自带字体：每一款都读得进来（放在查网络连接之前：读字体也不许碰网络）；许可文件带在成品里
     const faces = await page.evaluate(
       (families) => Promise.all(families.map(async (family) => (await document.fonts.load(`16px "${family}"`, '永A')).map((face) => face.status))),
@@ -325,7 +366,7 @@ async function main() {
     if (after.equals(before)) fail('保存之后文件没有变化');
     if (after.length % 65536 !== 0 || after[10] !== 18) fail('保存后的文件长度或密钥派生参数不对');
     // config.json 里会有文件路径（含文件名“成品验证”），所以标题那几个字只在文件本体里检查。
-    const secrets = [BODY, LINE, NOTE, PASSWORD, '日记', '今天起得很早'].map((text) => Buffer.from(text));
+    const secrets = [BODY, LINE, NOTE, ...CHAT, PASSWORD, '日记', '今天起得很早'].map((text) => Buffer.from(text));
     // 图片也是内容：它压缩之后的那段字节不能原样出现在磁盘上
     const idat = png.subarray(png.indexOf('IDAT') + 4, png.indexOf('IDAT') + 4 + 48);
     secrets.push(idat, heic.subarray(-48));

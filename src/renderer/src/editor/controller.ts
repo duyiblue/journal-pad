@@ -33,7 +33,7 @@ import { t } from '../../../shared/i18n';
 import { stampDay } from '../../../shared/time';
 import { api, errorCode, errorMessage, reportError } from '../api';
 import { inNativeField } from '../fieldHistory';
-import { chatFigure, chatState, chatTransaction, editTime, stripTimeEdit, type ChatState } from './chat';
+import { chatFigure, chatState, chatTransaction, editTime, stripTimeEdit, type ChatLine, type ChatState } from './chat';
 import {
   citationsAt,
   dropCarried,
@@ -1655,15 +1655,21 @@ export class EditorController {
 
   /** 在光标处放一段空的聊天记录（sides：一句一句各是谁说的），光标放进对方的名字。 */
   insertChat(sides: readonly ChatSide[]): void {
-    this.insertBody(chatFigure(this.editor.schema, sides));
+    this.insertBody(chatFigure(this.editor.schema, sides.map((side) => ({ side }))));
   }
 
-  /** 在光标处放一个里面要写字的物体（独立成一步撤销），光标放进它里面第一个写字的地方。 */
-  private insertBody(figure: PMNode): void {
+  /** 在光标处放一段写好了的聊天记录（从截图里认出来的），光标到最后一条的末尾。 */
+  insertDialogue(name: string, lines: readonly ChatLine[]): void {
+    this.insertBody(chatFigure(this.editor.schema, lines, name), true);
+  }
+
+  /** 在光标处放一个里面要写字的物体（独立成一步撤销），光标放进它里面第一个（atEnd：主体里最后一个）写字的地方。 */
+  private insertBody(figure: PMNode, atEnd = false): void {
     if (!this.canEdit) return;
     const { tr, at } = insertFigures(this.editor.state, [figure]);
-    const first = Selection.findFrom(tr.doc.resolve(at + 1), 1, true);
-    if (first) tr.setSelection(first);
+    const edge = tr.doc.resolve(at + 1 + (atEnd ? figure.firstChild!.nodeSize : 0));
+    const spot = Selection.findFrom(edge, atEnd ? -1 : 1, true);
+    if (spot) tr.setSelection(spot);
     dispatchStep(this.editor.view, tr);
     this.editor.commands.focus();
   }

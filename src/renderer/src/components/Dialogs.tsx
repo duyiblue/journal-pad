@@ -33,6 +33,7 @@ import { availableLocalFonts, BUNDLED_FONTS, choiceLabel, fontLabel, namedSizes,
 import { Rich, useT } from '../i18n';
 import { imeKey } from '../ime';
 import { citeTarget, closeDialog, openDialog, useStore, type DialogState } from '../store';
+import { ChatShotDialog } from './ChatShotDialog';
 import { CitedDialog, RankingDialog } from './CitedDialog';
 import { DateField } from './DateField';
 import { LinkDialog } from './LinkDialog';
@@ -1099,6 +1100,8 @@ export function DialogHost(): React.JSX.Element | null {
       return <DeleteCategoryDialog key={dialog.id} id={dialog.id} />;
     case 'link':
       return <LinkDialog dialog={dialog} />;
+    case 'chat-shot':
+      return <ChatShotDialog />;
     case 'history':
       return <HistoryDialog key={dialog.articleId} articleId={dialog.articleId} />;
     case 'stats':

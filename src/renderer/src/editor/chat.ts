@@ -40,10 +40,20 @@ export function otherSide(side: unknown): ChatSide {
   return side === 'me' ? 'them' : 'me';
 }
 
-/** 一段空的聊天记录，放在一个物体里；sides：一句一句各是谁说的。 */
-export function chatFigure({ nodes }: Schema, sides: readonly ChatSide[]): PMNode {
-  const lines = [nodes.chatName!.create(), ...sides.map((side) => nodes.chatMessage!.create({ side }))];
-  return nodes.figure!.create(null, [nodes.chat!.create(null, lines), nodes.caption!.create()]);
+/** 一句话：谁说的，写着什么（省略就是空着），什么时候说的。 */
+export interface ChatLine {
+  side: ChatSide;
+  text?: string;
+  time?: string | null;
+}
+
+/** 一段聊天记录，放在一个物体里。name：对方的名字。 */
+export function chatFigure(schema: Schema, lines: readonly ChatLine[], name = ''): PMNode {
+  const { figure, chat, chatName, chatMessage, caption, hardBreak } = schema.nodes;
+  const inline = (text: string): PMNode[] =>
+    text.split('\n').flatMap((part, i) => [...(i ? [hardBreak!.create()] : []), ...(part ? [schema.text(part)] : [])]);
+  const messages = lines.map(({ side, text = '', time = null }) => chatMessage!.create({ side, time }, inline(text)));
+  return figure!.create(null, [chat!.create(null, [chatName!.create(null, inline(name)), ...messages]), caption!.create()]);
 }
 
 // ---------------------------------------------------------------------------

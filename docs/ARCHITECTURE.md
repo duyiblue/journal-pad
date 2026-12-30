@@ -554,7 +554,7 @@ These were all learned the hard way; please keep them when changing the interfac
   Adding a lost or damaged image again repairs it. Its text may then be exactly what is in the file already, so an entry that uses an image the file doesn’t have counts as changed whatever its text (`usesUnsavedImage`).
   *Formats.* JPEG, PNG, GIF, WebP, AVIF and HEIC are stored exactly as they came. Chromium can’t display HEIC (iPhone photos), so a JPEG for display is stored with it, in the same sealed piece; “Save Image As…” gives back the photo.
   The JPEG is at most 2560 pixels wide, enough for the text column up to about 185 % zoom on a high-resolution display: a full-size JPEG would be several times larger than the photo itself.
-  It is made by macOS’s own image library: `osascript` runs a small script that reads the photo on standard input and writes the JPEG on standard output (`main/app/images.ts`).
+  It is made by macOS’s own image library: `osascript` runs a small script that reads the photo on standard input and writes the JPEG on standard output (`main/app/images.ts`, `osascript.ts`).
   Electron can’t decode HEIC itself (`createThumbnailFromPath` stops at 1024 pixels), and `sips` writes a temporary file: either way the photo would end up unencrypted on disk.
   *Size.* There is no limit on the images of a file, only on a single one (50 MiB: it is encrypted and sent to the interface in one piece). Measured on an Apple-silicon Mac (M4 Max, random data) with 2000 photos of 5 MB (9.9 GB):
   a save after changing one character takes 0.06 s, one that adds a photo 0.05 s, opening 0.5 s (nearly all of it key derivation), and the main process’s code stays under 200 MB of memory.
@@ -601,6 +601,22 @@ These were all learned the hard way; please keep them when changing the interfac
   With the bubbles themselves as the blocks, the browser puts it in the next one.
   *Pasting* (`fitPasted` in `figure.ts`, `pasteMessages`): a copy of several messages arrives still wrapped in its `figure` and `chat`, which is how it is recognized (`partOfFigure`).
   Pasted into the text it becomes a chat of its own; pasted into a message, the messages go after it, each with its speaker. Any other text pasted into a message becomes lines of that one message, as in a caption.
+- **A chat can be read from screenshots, and the user always checks it first.** Typing a conversation again is tedious, and a screenshot of it usually exists. *The text is read by macOS* (`main/app/ocr.ts`): its Vision framework recognizes Chinese and English on the computer itself,
+  so there is no network connection, no model to ship and no native module. It is reached through `osascript`, like the HEIC conversion, and the image never touches the disk. Windows and Linux have no equivalent that could be relied on, so there the command doesn’t exist.
+  Vision has to be told which language comes first. With Chinese first it gets letters of English sentences wrong (“I’ll” becomes “|ll”), with English first it can’t read Chinese at all; so what contains English sentences is read both ways, and the two are merged (`mergeReadings`).
+  *Vision returns lines of text and their boxes; everything else is worked out from the look of the screenshot* (`chatShot.ts`, pure functions), without knowing which chat application it is from.
+  In a screenshot of a whole window only the widest column counts (`chatColumn`), found by the dividing lines that run straight from top to bottom: the list of chats beside it would be taken for messages, and left, right and center mean those of the chat.
+  Starting beside a line of text, the area of the same color is flooded: if it is a box that doesn’t span the width and doesn’t lie on a bar (the input field, the keyboard), it is a bubble, and all lines in it are one message.
+  Bubbles that clearly lean to one side belong to that speaker; for wide ones the edge they are aligned with decides, then their color.
+  A centered line that reads as a time (`stampOf`) belongs to the message below it. “Yesterday” needs to know the day of the screenshot: the file’s modification date, which the user can change.
+  A line break inside a bubble is kept only if the next word would still have fitted on the line. If most bubbles end in a clock time (WhatsApp), it is cut off.
+  *What is doubtful is shown and marked, not dropped*: a bubble that doesn’t look like that speaker’s others (a quote, a card, a voice message); one that the title bar or the input field cuts off, which shows in its corners being rounded at one end only;
+  one with an emoji, which Vision leaves out or turns into some unrelated character, found by its vivid colors; and one in which no text was read, which stays as an empty line to fill in and isn’t inserted if left empty.
+  *The interface decodes the image* (`readShot.ts`), as it needs the pixels, and decoding untrusted images belongs in the sandbox. What it examines is a reduced copy about 400 pixels wide, so even a very tall screenshot takes little memory.
+  For Vision the original is cut into pieces between lines of text (`cutRows`), because it shrinks a very tall image until nothing can be read. Now and then it finds nothing at all in a small image; a margin around it helps then, and only then: with a margin every time it makes more mistakes.
+  *Several screenshots* are joined where the end of one repeats the start of the next (`addShot`), comparing what was read, not what the user has made of it since. The same message is often read slightly differently the second time, but its bubble has the same width and position in both screenshots,
+  even where only half of it is visible; so where the bubbles agree the texts needn’t quite. Of a message that is cut off in one of them, the complete copy is kept.
+  *The dialog* (`ChatShotDialog.tsx`) puts the screenshot beside the messages, because a wrong character in a journal is unlikely ever to be noticed later. A message the user takes out stays in the list, grayed, and can be put back; the time above it goes to the next one (`linesOf`). What is inserted is an ordinary chat, in one undo step; the screenshot isn’t stored.
 - **What pops up from a date or time field is drawn by the app.** The fields themselves are the browser’s (`<input type="date">` and the like): the year, month and day are typed one after the other, in the order the language uses.
   But the calendar Chromium opens from them is a separate little window with square corners that no style sheet reaches, so it never looked like the app’s other menus.
   `addDatePicker` (`datePicker.ts`) hides Chromium’s icon, puts in one of its own, and opens a calendar, with the hours and minutes beside it, that is an ordinary `.menu`. It also takes over the keys that open Chromium’s (Space, F4, ⌥↓), which work even with the icon hidden.
@@ -654,7 +670,7 @@ The interface has Chinese and English text, both compiled into the program (the 
 - **Threat model**: someone has the app and a `.jp` file (and the application data folder) but not the password, and doesn’t control your computer while you use it.
 - Files, recovery journals (with the images next to them) and automatic backups are all ciphertext. From the outside a file shows how much of it is images, but not how many there are or how large each is; the configuration in the application data folder (interface language, paths of recently opened files, interface preferences) and the logs contain no entry content. Logs record only “when, which component, what kind of error, call stack”, never error messages (a message may contain fragments of data).
 - Renderer process: `sandbox`, `contextIsolation`, no `nodeIntegration`; CSP `default-src 'none'`, `connect-src 'none'`, images only from the app itself, `data:` and `blob:` (the images in the text are `blob:` URLs made in the page); opening new windows and navigating are forbidden (the only exception is reloading the current page).
-- Images that the user saves out (“Save Image As…”) are the only content the app writes unencrypted, and only where the user chose. HEIC photos are converted in memory, never through a temporary file.
+- Images that the user saves out (“Save Image As…”) are the only content the app writes unencrypted, and only where the user chose. HEIC photos are converted, and chat screenshots read, in memory, never through a temporary file.
 - The interface can’t choose paths to read or write on its own: it can only open / create the path the main process hands it (chosen by the user in a system dialog, double-clicked, or passed on the command line), or name a file from the recent-files list.
 - Network: startup switches turn off Chromium’s various kinds of background networking, all host name resolution fails immediately (`--host-resolver-rules`), and every non-local request is blocked at the session level. No auto-update, crash reporting or analytics.
 - Local files: the page can load only the interface’s own (`page.ts`). They are recognized by where they are, not by the text of the URL: Node and Chromium write the same path differently (`%5B` and `[`), and the app may sit in a folder of any name.
@@ -685,10 +701,12 @@ src/main/
   search.ts      cross-entry search
   timeZone.ts    makes the main process follow a change of the computer’s time zone
   app/           windows.ts · ipc.ts · menu.ts · dialogs.ts · config.ts · language.ts · log.ts ·
-                 images.ts (adding images, HEIC conversion) · page.ts (the interface’s own files)
+                 images.ts (adding images, HEIC conversion) · ocr.ts (the text in an image) ·
+                 osascript.ts · page.ts (the interface’s own files)
   index.ts       entry point: offline hardening, single instance, lifecycle
 src/preload/     the narrow bridge to the interface
-src/renderer/    the interface, with the calendar of the date and time fields (datePicker.ts);
+src/renderer/    the interface, with the calendar of the date and time fields (datePicker.ts)
+                 and reading chats from screenshots (readShot.ts, chatShot.ts);
                  src/editor/ holds the editor: the document model (extensions.ts), colors (color.ts),
                  objects (figure.ts, image.ts, table.ts, chat.ts, images.ts), citations, links, notes, describing
                  a passage and finding it again (passage.ts), find, the format painter, pasting (paste.ts)
@@ -744,6 +762,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   (and, for every cursor position, with and without formatting, that no paste splits an object, makes up an empty image or loses a character), inserting while the image is still on its way (typing meanwhile, switching entries or going away and back, the image arriving while a switch waits for its content, discarding all changes, the entry becoming read-only, the main process refusing it),
   the dialog with a file that isn’t an image, alignment, the table operations with their widths and the alignment of new cells, plain text and word counts, blank drafts and read-only entries.
   `chat.test.ts` covers chats: Enter, Tab, Backspace and Delete at every kind of place, the menu operations, the date and time of a message (one undo step, where it goes when messages are split, joined and copied, edits elsewhere while it is being filled in), what each kind of paste turns into, plain text and word counts, blank drafts and read-only entries.
+  `chat-shot.test.ts` covers reading a chat from screenshots, with screenshots painted as blocks of color: messages, speakers, times and what gets marked, line breaks, keyboards, whole windows, where a tall one is cut, how several are joined after the user has corrected some, every way of writing a time, and inserting the result.
   `undo.test.ts` is a random test of undo: typing, keys, formatting, links, lists, objects, copying and pasting (as plain text and with formatting) in random order, checking after every step that the document is valid and that undo and redo lead back to exactly what was there.
   100 seeds by default; run more with `UNDO_SEEDS=3000 npm run test:renderer -- undo`, and replay one with `UNDO_ONLY=<seed>`.
   `stats.test.ts` covers the word count: the details, the status bar and the main process agree for any selection, looking at statistics syncs nothing and changes nothing, and the sums behind the charts are right.
@@ -782,6 +801,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   the HEIC original coming back out through “Save Image As…”, no plaintext on disk, `kill -9` with an unsaved image, the history preview, a read-only entry, and a narrow window at 300 %.
   `chat.e2e.ts` does the same for chats: laying out the messages before inserting, writing one with Enter and Tab, which side the bubbles are on, a click beside a bubble, an input method, both menus, setting, changing and removing the date and time of a message and leaving halfway,
   the clipboard, saving and reopening, `kill -9`, the history preview, a read-only entry, and a narrow window at 300 %.
+  `chat-shot.e2e.ts` (macOS only) draws chat screenshots, has the system read them for real, and corrects and inserts what comes out: choosing, pasting and dropping files, two overlapping screenshots, a whole window, English, files that can’t be read, and leaving halfway.
   `date-picker.e2e.ts` covers the calendar in its three places: that it looks like the other menus in both appearances and that Chromium’s own never opens, picking days, months, years and times with the mouse and the keyboard,
   that closing it leaves the menu or dialog around it open, a double click, losing the focus, English and a language switch while it is open,
   and that it stays inside the window, at its own size and off its field, in a default-sized and in the smallest window at 50, 100 and 300 %.

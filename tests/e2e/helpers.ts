@@ -160,6 +160,57 @@ export async function writePng(path: string, width: number, height: number, pain
   return png;
 }
 
+/** 把一段网页画成一张图片（3 倍屏），存成文件：用一个不显示的窗口拍下来。网页没有画到的地方是透明的。 */
+export async function drawPage(run: Running, file: string, width: number, html: string): Promise<string> {
+  const png = await run.app.evaluate(
+    async ({ BrowserWindow }, { width, html }) => {
+      const win = new BrowserWindow({ show: false });
+      const cdp = win.webContents.debugger;
+      try {
+        await win.loadURL('about:blank');
+        cdp.attach('1.3');
+        // 先定好尺寸再放内容。放好以后再改尺寸的话，有时没等重画完就拍了，下半截是上半截的重复
+        await cdp.sendCommand('Emulation.setDeviceMetricsOverride', { width, height: 2400, deviceScaleFactor: 3, mobile: false });
+        await cdp.sendCommand('Emulation.setDefaultBackgroundColorOverride', { color: { r: 0, g: 0, b: 0, a: 0 } });
+        await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html>${html}`)}`);
+        const height = (await win.webContents.executeJavaScript('document.documentElement.offsetHeight')) as number;
+        const shot = await cdp.sendCommand('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width, height, scale: 1 } });
+        return (shot as { data: string }).data;
+      } finally {
+        win.destroy();
+      }
+    },
+    { width, html },
+  );
+  const path = run.file(file);
+  await writeFile(path, Buffer.from(png, 'base64'));
+  return path;
+}
+
+/** 聊天软件的样子：对方的在左边，我的在右边，都带着头像。 */
+export const CHAT_CSS = `*{box-sizing:border-box;margin:0}body{font:17px/1.4 system-ui,"PingFang SC"}
+.time{margin:12px 0;text-align:center;font-size:12px;color:#9c9c9c}.row{display:flex;gap:8px;margin:12px}.me{flex-direction:row-reverse}
+.face{flex:none;width:40px;height:40px;border-radius:5px;background:#667}.me .face{background:#b67}.say{max-width:258px;padding:9px 12px;border-radius:5px;background:#fff;color:#111}
+.me .say{background:#95ec69}.quote{width:fit-content;margin:4px 0 0 auto;padding:6px 10px;border-radius:4px;background:#e1e1e1;font-size:13px;color:#777}`;
+
+/** 一段对话的网页：“<”对方说的，“>”我说的（“=”后面是引用的那句），“@”时间。 */
+export function chatHtml(items: string[]): string {
+  return items
+    .map((item) => {
+      const [text, quote] = item.slice(1).split('=');
+      if (item[0] === '@') return `<div class=time>${text}</div>`;
+      return `<div class="row ${item[0] === '>' ? 'me' : ''}"><div class=face></div><div><div class=say>${text}</div>${quote ? `<div class=quote>${quote}</div>` : ''}</div></div>`;
+    })
+    .join('');
+}
+
+/** 画一张手机上的聊天截图。name：最上面写着的名字；空着就没有最上面那一截（是接着往下截的）。items 见 chatHtml。 */
+export async function drawChatShot(run: Running, file: string, name: string, items: string[]): Promise<string> {
+  const css = `body{background:#ededed;padding-bottom:40px}.bar{height:44px;padding:12px 28px;font:600 15px system-ui}.head{height:44px;line-height:44px;text-align:center;font-weight:600}`;
+  const head = name && `<div class=bar>9:41</div><div class=head>${name}</div>`;
+  return drawPage(run, file, 390, `<style>${CHAT_CSS}${css}</style>${head}${chatHtml(items)}`);
+}
+
 /** 从欢迎页新建一个文件并进入工作区。 */
 export async function createFile(r: Running, path = r.file(), password = PW): Promise<void> {
   await r.queueSave(path);

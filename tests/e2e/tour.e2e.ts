@@ -4,7 +4,7 @@
  */
 import { expect, test } from '@playwright/test';
 import { join } from 'node:path';
-import { addTag, answerPrompt, createFile, doc, DOC_END, dragOver, generateFile, launch, MOD, openFile, save, spot, writeArticle, writePng, type Running } from './helpers';
+import { addTag, answerPrompt, createFile, doc, DOC_END, dragOver, drawChatShot, generateFile, launch, MOD, openFile, save, spot, writeArticle, writePng, type Running } from './helpers';
 
 let r: Running;
 test.afterEach(async () => {
@@ -158,6 +158,24 @@ async function chatShots(name: string, words: { title: string; lead: string; who
   await page.mouse.move(700, 760);
   await page.waitForTimeout(300);
   await r.shot(`${name}-9-chat`);
+}
+
+/** 从截图识别聊天记录：把 items（见 drawChatShot）画成一张截图，认出来，停在对照着核对的地方截一张图（name-12-chat-shot），再关掉。 */
+async function shotDialog(name: string, who: string, items: string[], stop: string): Promise<void> {
+  const { page } = r;
+  await page.getByTestId('tb-chat').click();
+  await page.getByTestId('chat-from-shot').click();
+  await page.getByTestId('shot-file').setInputFiles(await drawChatShot(r, `${name}.png`, who, items));
+  await expect(page.getByTestId('shot-name')).toHaveValue(who);
+  await page.getByTestId('shot-day').fill('2026-12-13');
+  await page.getByTestId('shot-row').filter({ hasText: stop }).locator('textarea').click();
+  await expect(page.getByTestId('shot-mark')).toBeInViewport();
+  await page.mouse.move(700, 790);
+  await page.waitForTimeout(300);
+  await r.shot(`${name}-12-chat-shot`);
+  await r.queueAnswer(0);
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('dlg-chat-shot')).toHaveCount(0);
 }
 
 /**
@@ -335,6 +353,14 @@ test('界面巡览', async () => {
     caption: '出站之前',
     tail: '鸡汤很鲜，一直聊到店里打烊才走。',
   });
+  if (process.platform === 'darwin') {
+    await shotDialog(
+      'tour',
+      '小林',
+      ['@昨天 18:32', '<到了吗？', '>还有两站，地铁上人特别多，信号也不好', '<不急，我先点菜。你想吃什么？', '@昨天 18:41', '>都行！要不来个汽锅鸡', '<😋', '<好，再加一份米线'],
+      '还有两站',
+    );
+  }
 
   // 批注
   await noteShots('tour', {
@@ -478,6 +504,14 @@ test('界面巡览（英文界面）', async () => {
     caption: 'Just before my stop',
     tail: 'The broth was wonderful. We stayed until they closed.',
   });
+  if (process.platform === 'darwin') {
+    await shotDialog(
+      'tour-en',
+      'Lin',
+      ['@Yesterday 6:32 PM', '<Are you here yet?', '>Two more stops. The train is packed and I keep losing signal', '<No rush, I’ll order. What would you like?', '@Yesterday 6:41 PM', '>Anything! Maybe the steam-pot chicken?', '<😋', '<Sure, and some rice noodles'],
+      'Two more stops',
+    );
+  }
 
   // 批注
   await noteShots('tour-en', {

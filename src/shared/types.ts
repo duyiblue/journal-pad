@@ -274,6 +274,15 @@ export type TableOp =
 /** 聊天记录里的一条消息是谁说的：对方，或者我。 */
 export type ChatSide = 'them' | 'me';
 
+/** 从一张图片里认出来的一行字，和它在图上的位置（都是占整张图的几分之几，从左上角算起）。 */
+export interface TextLine {
+  text: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 /** 对光标所在的聊天记录能做的操作（工具栏的聊天记录菜单、右键菜单）。 */
 export type ChatOp = 'themAbove' | 'meAbove' | 'themBelow' | 'meBelow' | 'switchSide' | 'editTime' | 'deleteMessage' | 'deleteChat';
 

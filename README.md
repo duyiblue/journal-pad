@@ -13,7 +13,7 @@ The Chinese name 日本 is taken from 日记本 (“diary”), the English name 
 - **Write like in Word**: fonts, font sizes, text color and highlight, bold, italic, underline, strikethrough, bulleted and numbered lists, alignment, a format painter; undo / redo covers every change, formatting included, and each entry keeps its own complete undo history.
 - **Pasting that fits in**: pasted text takes on the look of the place it lands in; one click brings back its original formatting.
 - **Images and tables**: paste a screenshot, drop in a photo (iPhone HEIC photos included) or insert a table; align it left, center or right, drag a corner to resize it, and give it a caption that stays with it.
-- **Chats**: write a conversation down as speech bubbles, instead of pasting one chat screenshot after another. It can be any length, messages can carry their date and time, and it can be edited, searched and counted.
+- **Chats**: write a conversation down as speech bubbles, instead of pasting one chat screenshot after another. It can be any length, messages can carry their date and time, and it can be edited, searched and counted. Already have a screenshot? On a Mac, the app reads the messages out of it, on your computer and without a network connection.
 - **Fonts that come with the app**: Songti, Heiti, Kaiti and Fangsong (four open-source Chinese fonts) and a monospaced font are built in, so an entry looks the same on every computer. Fonts installed on the computer can be used too.
 - **Organized by entries**: each entry has a title, **exactly one category** and any number of **tags**. You create the categories and tags yourself. It can also have one to three **stars**.
 - **Three kinds of time**: when an entry was created, every time it was modified (recorded automatically), and an **entry date** you can change yourself, meaning “which day this entry is about”. When catching up on a diary for past days, just set the entry date to that day. The list is sorted by entry date by default.
@@ -180,6 +180,12 @@ An image, a table or a chat always stands on a line of its own, with text above 
 - **The date and time of a message.** Any message can say when it was sent, centered above it as in a chat app. Put the cursor in the message and choose **Add Date and Time…** from the same button (or a right-click). The date is already filled in: the same day as the last one above it, or else the entry’s date. So usually you only type the time and press Return. Click a date and time to change it, or to remove it with the ×; Backspace at the start of the message removes it too.
 
   ![An entry with a chat: the other person’s name at the top, their messages on the left, mine on the right, the date and time above two of them, and a caption](docs/images/chat.png)
+
+- **A chat from a screenshot (Mac only).** Click **From Screenshot…** at the bottom of the same panel (or Insert › Chat from Screenshot…), then choose, paste or drop a screenshot of the conversation. Screens captured one after another, long screenshots and whole windows all work; messages that two of them share are kept once. The app works out the messages, who sent each one and the times above them, and puts them next to the screenshot for you to check. Correct the words, switch the speaker or remove what isn’t a message. The message you are on is outlined in the screenshot, and clicking one in the screenshot takes you to it. “Yesterday” and “Wednesday” are worked out from the day the screenshot was taken, which you can change. Then insert the chat: from there on it is like one you typed.
+
+  The text is read by macOS itself, on your computer and without a network connection, and the screenshot isn’t stored in your file. No reading is perfect, so whatever needs a closer look is marked: messages with an emoji, which can’t be read; messages cut off at the edge of the screen; and what may be a quote, a voice message or a link card. Only chats between two people are supported.
+
+  ![A chat read from a screenshot: the screenshot on the left with one message outlined, and on the right the messages that were read, ready to be corrected](docs/images/chat-shot.png)
 
 - **Selecting.** Click an image to select it; to select a table or a chat, click the small square at its top left corner (or press an arrow key until it is selected). A selected object can be deleted, cut, copied or dragged elsewhere, always together with its caption.
 - **Alignment and size.** The alignment buttons in the toolbar align a selected object left, center or right; its caption follows. Drag any of the four corner handles to make it smaller or larger (an image keeps its proportions); double-click a handle to return to the automatic size, which is the image’s own size, the full width of the text for a table, and about the width of a phone screen for a chat. Nothing is ever wider than the text column, whatever the window size or zoom.
@@ -351,7 +357,7 @@ To change the code, start with [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 ## Not done yet
 
 - Audio, video and other kinds of objects (the existing kinds share one design, so more can join them); text flowing around an image; images inside table cells; cropping and rotating images; numbered captions.
-- Group chats, and pictures or avatars in a chat; turning text copied from a chat application into separate messages.
+- Group chats, and pictures or avatars in a chat; turning text copied from a chat application into separate messages; reading chat screenshots on Windows and Linux.
 - Heading styles, headers and footers, pagination, printing.
 - Bulk import from Word documents; export to Word / PDF (for now you can copy and paste from Word directly, and With Formatting keeps the common formatting; you can also export plain text with `tools/decrypt.py`).
 - Editing the same file on several computers at the same time.

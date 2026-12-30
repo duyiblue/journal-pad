@@ -143,6 +143,8 @@ export function buildMenu(config: AppConfig): void {
       { label: m.insertImage, click: command('insertImage') },
       { label: m.insertTable, click: command('insertTable') },
       { label: m.insertChat, click: command('insertChat') },
+      // 认图上的字要用 macOS 自带的文字识别（见 ocr.ts）
+      ...(isMac ? [{ label: m.chatFromShot, click: command('chatFromShot') }] : []),
       { label: m.insertLink, click: command('insertLink') },
       { type: 'separator' },
       // 选中了一段话，批的就是这段话；没有选中，批整篇。快捷键和 Google Docs、Windows 版 Word 的批注一样

@@ -59,6 +59,8 @@ End-to-end tests run the build in `out/`: after changing `src/`, run `npm run bu
 - **A link is content, and only the user makes one.** It is a mark on the text that holds nothing but the address (`editor/link.ts`). Addresses that are typed or pasted, and links on web pages, stay plain text.
   Nothing that deals with formatting may take a link away or carry it elsewhere (clearing, the painter, pasting as plain text): what replaces the marks of some text goes through `reformat`.
   What is typed right before or after a link isn’t part of it, with an input method too.
+- **What is read from a chat screenshot goes into an entry only after the user has checked it, and nothing doubtful is dropped silently.** The text is read by macOS on this computer (`main/app/ocr.ts`), in memory; the screenshot isn’t stored.
+  Section 6 of `docs/ARCHITECTURE.md` has the rules (`chatShot.ts`).
 - **Pasting never brings in formatting by itself.** It puts in the words as if they had been typed there (objects, citations and links copied in the app come along); the formatted version is an offer, taken by clicking.
   Both are worked out at the moment of pasting without being carried out (`editor/paste.ts`), so a plugin that handles pastes may use only the `state` of the view it is given, and must do everything in one dispatched transaction.
 - **Only the user pressing Save writes the `.jp` file**. Unsaved changes go only into the recovery journal (application data folder, encrypted). Closing without saving = the file stays as it was when last saved.
