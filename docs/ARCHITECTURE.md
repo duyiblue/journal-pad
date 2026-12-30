@@ -657,6 +657,7 @@ The interface has Chinese and English text, both compiled into the program (the 
 - Images that the user saves out (“Save Image As…”) are the only content the app writes unencrypted, and only where the user chose. HEIC photos are converted in memory, never through a temporary file.
 - The interface can’t choose paths to read or write on its own: it can only open / create the path the main process hands it (chosen by the user in a system dialog, double-clicked, or passed on the command line), or name a file from the recent-files list.
 - Network: startup switches turn off Chromium’s various kinds of background networking, all host name resolution fails immediately (`--host-resolver-rules`), and every non-local request is blocked at the session level. No auto-update, crash reporting or analytics.
+- Local files: the page can load only the interface’s own (`page.ts`). They are recognized by where they are, not by the text of the URL: Node and Chromium write the same path differently (`%5B` and `[`), and the app may sit in a folder of any name.
 - Opening a link is the only thing that reaches outside, and it is the browser that goes online, not the app: the address is handed to the system (`openLink` in `ipc.ts`). Only `http:`, `https:` and `mailto:` are accepted there, whatever the interface asks for,
   because a file, and with it a link, may come from someone else. Nothing is opened without the user’s ⌘-click or menu command, and no address goes into the logs.
 - Keys exist only in the main process’s memory and are zeroed when the file is closed. Changing the password changes the salt and the key, re-encrypts everything but the images (their keys are inside what is re-encrypted), and removes backups encrypted with the old password.
@@ -684,7 +685,7 @@ src/main/
   search.ts      cross-entry search
   timeZone.ts    makes the main process follow a change of the computer’s time zone
   app/           windows.ts · ipc.ts · menu.ts · dialogs.ts · config.ts · language.ts · log.ts ·
-                 images.ts (adding images, HEIC conversion)
+                 images.ts (adding images, HEIC conversion) · page.ts (the interface’s own files)
   index.ts       entry point: offline hardening, single instance, lifecycle
 src/preload/     the narrow bridge to the interface
 src/renderer/    the interface, with the calendar of the date and time fields (datePicker.ts);
@@ -717,6 +718,8 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   `writing-log.test.ts` checks “how much was written each day” against a plain ledger kept alongside a hundred days of random writing, with versions being thinned along the way.
   `time-zone.test.ts` changes the time zone while the app is running: new entries, “By day written”, thinning and backups go by the new one, and existing entry dates stay. (Another thread sets `TZ`, which leaves the `Date` of the main one behind, just as a real change does.)
   `naming.test.ts` checks that the names in `package.json`, `electron-builder.yml` and `index.html` match `src/shared/brand.ts`.
+  `install.test.ts` checks that `npm install` also fetches Electron itself (`postinstall`): its npm package no longer does that on its own, and without it `npm run dev` fails in a fresh clone, though not on a computer that already has it.
+  `page.test.ts` checks which files count as the interface’s own: in folders with all kinds of names, and not when a URL leads elsewhere.
   `i18n.test.ts` checks the two sets of interface strings, and that no Chinese text has slipped outside the string catalogs in the source (see section 7).
   `layout.test.ts` checks the sizing rules of the three columns (section 6): the limits are consistent with each other and with the window’s minimum width,
   and under random preferences, window widths and drags the splitters stay in order inside the window and no column goes below its minimum.
@@ -751,7 +754,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   and finally saves and reads everything back from disk to compare (including that every image the texts use is in the file). Three rhythms: `any` (typing may happen at any moment), `human` (at the pace of human hands),
   and `chaos` (adding rejected syncs, failed saves, discards, permanent deletion, emptying the Trash, restoring versions, and find and replace).
   20 seeds per rhythm by default; run more with `FUZZ_SEEDS=300 npm run test:renderer -- fuzz`, and replay one with `FUZZ_ONLY=<seed>`, which prints the whole process.
-- `npm run test:e2e`: builds first, then uses Playwright to launch the real app and exercise it step by step: formatting and undo, every branch of saving / closing, recovery after `kill -9`, interface process crashes, categories / tags / stars / entry dates, what is lit in the sidebar and what each click there leaves, search and replace, version history, the Trash, password changes, offline verification, performance with ten thousand entries,
+- `npm run test:e2e`: builds first, then uses Playwright to launch the real app and exercise it step by step: formatting and undo, every branch of saving / closing, recovery after `kill -9`, interface process crashes, categories / tags / stars / entry dates, what is lit in the sidebar and what each click there leaves, search and replace, version history, the Trash, password changes, offline verification, starting from a folder with special characters in its name, performance with ten thousand entries,
   and resizing the columns (`layout.e2e.ts`: the column follows the pointer before the button is released, double-click restores the default, and the page matches `shownColumns`, with the lines above the total and the status bar level, however the splitters are dragged and the window resized).
   `narrow.e2e.ts` covers what happens when a column gets narrow: it measures in the running app how much room the full controls need, then checks just above and just below that point
   (in both languages) that nothing in the list header is ever clipped, that long category names wrap and then end in an ellipsis, that the stars in a row are shown all or not at all,

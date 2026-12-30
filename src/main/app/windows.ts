@@ -18,6 +18,7 @@ import type { FileSession, SessionEnv } from '../fileSession';
 import type { AppConfig } from './config';
 import { isAsking, showMessage } from './dialogs';
 import { logError, logWarn } from './log';
+import { PAGE_URL } from './page';
 
 
 export interface WindowCtx {
@@ -337,7 +338,7 @@ export function createWindow(init: { openPath?: string; createPath?: string; inf
 
   const devUrl = process.env.ELECTRON_RENDERER_URL;
   if (!app.isPackaged && devUrl) void win.loadURL(devUrl);
-  else void win.loadFile(join(__dirname, '../renderer/index.html'));
+  else void win.loadURL(PAGE_URL);
 
   return ctx;
 }

@@ -152,7 +152,7 @@ function ownerOf(journal: string): string {
   return basename(journal).slice(0, basename(journal).indexOf('.'));
 }
 
-function isInside(child: string, parent: string): boolean {
+export function isInside(child: string, parent: string): boolean {
   const rel = relative(parent, child);
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }

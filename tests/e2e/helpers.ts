@@ -53,8 +53,9 @@ export async function newTempDir(): Promise<string> {
 /**
  * 启动应用。language：这台“电脑”上已经选好的界面语言——默认中文（别的测试都按中文界面写）；
  * null 表示第一次打开、还没选过（会先出现语言选择页）。应用数据目录里已经有配置时（同一个 dir 再启动一次）不去动它。
+ * root：软件放在哪个文件夹里，默认就是项目本身。
  */
-export async function launch(opts: { dir?: string; args?: string[]; language?: 'zh' | 'en' | null } = {}): Promise<Running> {
+export async function launch(opts: { dir?: string; args?: string[]; language?: 'zh' | 'en' | null; root?: string } = {}): Promise<Running> {
   const dir = opts.dir ?? (await newTempDir());
   const userData = join(dir, 'userData');
   const language = opts.language === undefined ? 'zh' : opts.language;
@@ -66,7 +67,7 @@ export async function launch(opts: { dir?: string; args?: string[]; language?: '
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && k !== 'ELECTRON_RUN_AS_NODE') env[k] = v;
   Object.assign(env, { JOURNAL_PAD_TEST: '1', JOURNAL_PAD_USER_DATA: userData, JOURNAL_PAD_KDF_LOGN: '10' });
 
-  const app = await electron.launch({ args: ['.', ...(opts.args ?? [])], cwd: ROOT, env });
+  const app = await electron.launch({ args: ['.', ...(opts.args ?? [])], cwd: opts.root ?? ROOT, env });
   const proc = app.process();
   const exited = (): boolean => proc.exitCode !== null || proc.signalCode !== null;
   const page = await app.firstWindow();

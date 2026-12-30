@@ -8,7 +8,6 @@
 import { app, session as electronSession } from 'electron';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { FILE_EXTENSION } from '../shared/brand';
 import { setLang, t } from '../shared/i18n';
 import { AppConfig } from './app/config';
@@ -17,6 +16,7 @@ import { registerIpc } from './app/ipc';
 import { flushLog, initLog, logError, logInfo, logWarn } from './app/log';
 import { chromiumLocale, startupLanguage } from './app/language';
 import { applyLanguage, buildMenu } from './app/menu';
+import { isPageFile } from './app/page';
 import {
   allContexts,
   createWindow,
@@ -82,13 +82,12 @@ function testKdf(): KdfParams | undefined {
 
 function lockDownNetwork(): void {
   const ses = electronSession.defaultSession;
-  const rendererRoot = pathToFileURL(join(__dirname, '../renderer')).href;
   const devOrigin = devUrl ? new URL(devUrl).origin : null;
   const devWs = devOrigin ? devOrigin.replace(/^http/, 'ws') : null;
 
   const allowed = (url: string): boolean => {
     if (url.startsWith('devtools://') || url.startsWith('data:') || url.startsWith('blob:')) return true;
-    if (url.startsWith('file://')) return url.startsWith(rendererRoot);
+    if (url.startsWith('file://')) return isPageFile(url);
     if (devOrigin && (url.startsWith(devOrigin) || url.startsWith(devWs!))) return true;
     return false;
   };

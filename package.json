@@ -13,6 +13,7 @@
   "homepage": "https://github.com/duyiblue/journal-pad",
   "private": true,
   "scripts": {
+    "postinstall": "install-electron",
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "start": "electron-vite preview",
