@@ -316,6 +316,12 @@ These were all learned the hard way; please keep them when changing the interfac
   `EnterOverBlocks` (`editor/extensions.ts`) therefore never joins what is left of the two: it deletes up to the last block and, separately, the selected start of that block. Enter at a cursor, or with a selection inside one paragraph, is still TipTap’s, or that of the object it is in.
   Lifting such an orphaned item instead of giving it an empty parent isn’t an option there: `liftListItem` maps a position through every step already in the transaction, so after another edit in the same one it can join the wrong items.
 
+- **Tab in a list only indents; it never types a tab character there.** Outside lists Tab types one, so that the focus doesn’t leave the text (`ExtraKeys` in `editor/extensions.ts`).
+  That handler comes last, after the list’s own, which declines whenever it can’t indent: in the first item, when the selection reaches out of the list (⇧↓ over the last item ends in the paragraph below), or when the selected items are on different levels.
+  The tab character was then typed over whatever was selected, and those words were gone. So when either end of the selection is in a list item, the handler does nothing, and still counts the key as handled.
+  Which items the list commands act on is left to TipTap (see the format painter below, and item 9 of `docs/OPEN_ISSUES.md`): this only keeps our own fallback out of lists.
+  `format.test.ts` covers it for every such kind of selection, `editing.e2e.ts` with the real keys.
+
 - **Select All always selects the text, unless the focus is in an input or a dialog is open; and the editor does the selecting, not the browser.** ⌘A, the Edit menu and the right-click menu all come to `selectAll` in `actions.ts`.
   In an input or a dialog it runs the browser’s own command, which knows how to select a whole date field, or the old version in the history preview. Otherwise the editor selects the entry and takes the focus, wherever that was, so that typing and Backspace act on what is highlighted.
   The menu items used to be Electron’s `selectAll` role. Then the browser selects and the editor has to find out what, from what the page is told, and that is wrong at objects: with an image first or last in the text everything looked selected, but `getSelection()` gave a mere cursor,
@@ -372,7 +378,8 @@ These were all learned the hard way; please keep them when changing the interfac
   the selection ends in the next paragraph, while what the user sees selected is the one before it. A paragraph counts as selected whole when all of its text is,
   even if a manual line break at its end isn’t. The alignment buttons and Clear Formatting ask the same function which paragraphs are selected (`alignTargets` in `extensions.ts`,
   which also decides which button is lit), so the three can’t disagree; when nothing but the break between two paragraphs is selected, the buttons act on the paragraph before it.
-  The list buttons still go by what the selection touches.
+  The list commands (bullets, numbering, indenting) don’t: they are TipTap’s own and go by where the two ends of the selection are. That was kept on purpose (2026-12-30):
+  following this rule there would mean narrowing the selection before handing it to the library and putting it back afterwards, a layer of our own that depends on how its commands call one another, for results that are only laid out differently.
   The picked-up format and “the brush is in hand” live in `EditorController`, not in the editor state: editor states are stashed per entry,
   so a brush kept there would come back in hand whenever an old entry was reopened. Kept in the controller, the brush just stays in hand across entries
   (that is how a format is carried from one entry to another) and is dropped when the session is replaced (`reset`).

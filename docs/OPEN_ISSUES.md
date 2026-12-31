@@ -1,6 +1,6 @@
 # Known limitations and things not yet verified
 
-Updated 2026-12-29.
+Updated 2026-12-30.
 
 The 16 issues recorded here from the 2026-12-08 code review (“editor ↔ main-process syncing, switching entries, the close flow”) **have all been fixed**.
 Two more independent reviews followed (2026-12-09, archived locally in `.review-repros/round3` and `round4`, not in the repository), and the issues they found were fixed as well; each one is guarded by automated tests.
@@ -101,7 +101,9 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
    (no selection, a whole paragraph selected, or text selected in more than one paragraph: the stand-in for Word’s “the selection includes the paragraph mark”); a click paints the word under the cursor.
    The rule was kept on purpose (2026-12-30): it is consistent in itself, even though pasting with formatting treats a fragment like its whole paragraph.
    One difference: a paragraph that the selection only reaches into, with nothing in it selected, doesn’t count, even if its line break is inside the selection, because nothing on the screen shows that.
-   The alignment buttons and Clear Formatting go by the same rule. The list buttons don’t yet: after ⇧↓ over one paragraph, the next one becomes a list item too.
+   The alignment buttons and Clear Formatting go by the same rule. The list commands (bullets, numbering, indenting, also with Tab and ⇧Tab) don’t, and that was kept on purpose (2026-12-30):
+   they are the editor library’s own and go by where the two ends of the selection are. So after ⇧↓ over one paragraph the next one becomes a list item too, and a selection that reaches out of a list or across levels changes more than what is selected.
+   Nothing is lost and one undo takes it back; laying our rule over the library’s was judged not worth the extra code. The one thing that did lose words is fixed: Tab in a list only indents, and no longer types a tab character over a selection the list can’t indent.
    Bullets and numbering are not carried: here a list is document structure, not a paragraph property.
    Another difference: a double or triple click with the brush is one stroke and paints what it selects (a word, without the alignment; a whole paragraph, with it).
    That holds for a one-shot brush too, which Word uses up on the first click.

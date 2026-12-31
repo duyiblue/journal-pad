@@ -735,6 +735,62 @@ test('标题：回车跳到正文；标题里的撤销是输入框自己的撤�
   await expect(doc(r)).toHaveText('正文');
 });
 
+test('列表里选中了字按 Tab：缩进不了的（选区从最后一项伸到了下一段、选中第一项的字）什么都不做，选中的字不会被一个制表符顶替；缩进得了的照常缩进', async () => {
+  const { page } = r;
+  const { keyboard } = page;
+  await writeArticle(r, '列表里的 Tab', '前一段');
+  await keyboard.press('Enter');
+  await keyboard.type('- 苹果');
+  await keyboard.press('Enter');
+  await keyboard.type('香蕉');
+  await keyboard.press('Enter');
+  await keyboard.type('橘子');
+  await keyboard.press('Enter');
+  await keyboard.press('Enter');
+  await keyboard.type('后一段');
+  const lines = doc(r).locator('p');
+  const all = ['前一段', '苹果', '香蕉', '橘子', '后一段'];
+  const count = page.getByTestId('word-count');
+  await expect(lines).toHaveText(all);
+  await expect(doc(r).locator('ul > li')).toHaveCount(3);
+  const unchanged = async (selected: string): Promise<void> => {
+    await expect(lines).toHaveText(all);
+    await expect(doc(r).locator('ul > li')).toHaveCount(3);
+    await expect(doc(r).locator('ul ul')).toHaveCount(0);
+    await expect(doc(r)).toBeFocused();
+    await expect(count).toHaveText(selected); // 还选着
+  };
+
+  // 从“后一段”的开头 ⇧↑：选中的是最后一项，选区的另一头还留在“后一段”的开头，伸出了列表
+  const after = await spot(r, '后一段');
+  await page.mouse.click(after.left - 1, after.y);
+  await keyboard.press('Shift+ArrowUp');
+  await expect(count).toHaveText('已选 2 / 12 字');
+  await keyboard.press('Tab');
+  await unchanged('已选 2 / 12 字');
+
+  // 从最后一项的开头 ⇧↓：列表缩进着，光标落在“后一段”的字中间，两边都选中了字
+  const last = await spot(r, '橘子');
+  await page.mouse.click(last.left - 1, last.y);
+  await keyboard.press('Shift+ArrowDown');
+  await expect(count).toHaveText(/^已选 [345] \/ 12 字$/);
+  const both = (await count.textContent())!;
+  await keyboard.press('Tab');
+  await unchanged(both);
+
+  // 选中第一项的字：它前面没有可以让它当下级的一项，缩进不了
+  await dragOver(r, '苹果');
+  await expect(count).toHaveText('已选 2 / 12 字');
+  await keyboard.press('Tab');
+  await unchanged('已选 2 / 12 字');
+
+  // 选中第二项的字：照常缩进
+  await dragOver(r, '香蕉');
+  await keyboard.press('Tab');
+  await expect(doc(r).locator('ul ul > li')).toHaveText('香蕉');
+  await expect(lines).toHaveText(all);
+});
+
 test('Tab 在列表外插入制表符而不是跳走焦点；中文输入法组合输入', async () => {
   const { page } = r;
   await writeArticle(r, '输入', '');

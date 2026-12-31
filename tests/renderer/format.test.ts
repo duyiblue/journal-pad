@@ -1,3 +1,4 @@
+import { undoDepth } from '@tiptap/pm/history';
 import { Fragment, Slice, type Mark, type Node as PMNode } from '@tiptap/pm/model';
 import { TextSelection } from '@tiptap/pm/state';
 import { afterEach, expect, it } from 'vitest';
@@ -457,6 +458,64 @@ it('不管从哪儿选到哪儿，按回车：选中的字没了，剩下的每�
       });
     }
   }
+});
+
+// ---------------------------------------------------------------------------
+// 列表里按 Tab
+// ---------------------------------------------------------------------------
+
+it('列表里按 Tab 只管缩进：缩进不了的（第一项、选区伸出了列表、选中的几项不同级）什么都不做，选中的字不会被一个制表符顶替；列表外照旧打制表符', async () => {
+  const { r } = await blank();
+  const { controller, main } = r;
+  const { editor } = controller;
+  const numbered = (text: string): string => text.replaceAll('•', '#');
+
+  // 选区有一头在列表里，列表又缩进不了：什么都不做
+  const still: string[][] = [
+    ['前文', '•甲 •乙 •[丙', ']后文'], // ⇧↓ 选中最后一项：选区停在下一段的开头
+    ['前文', '•甲 •[乙 •丙', ']后文'], // ⇧↓ 两次
+    ['前文', '•甲 •乙[丙丁', '后]文'], // 从列表里选到列表外
+    ['[前文', '•]甲 •乙'], // ⇧↓ 选中列表前面那一段：选区停在第一项的开头
+    ['前[文', '•甲] •乙'],
+    ['•[甲]乙 •丙'], // 第一项：前面没有可以让它当下级的一项
+    ['•[]甲乙 •丙'], // 只有光标也一样，不往字里打制表符
+    ['•甲 ••[]子一 ••子二'], // 下一级的第一项
+    ['•甲 ••子一 ••[子二 •乙]丙'], // 选中的两项不同级
+    ['•甲 ••子一 ••[子二 •]乙'],
+  ];
+  for (const blocks of still) {
+    for (const swap of [(text: string) => text, numbered]) {
+      write(r, blocks.map(swap));
+      const { doc, selection } = editor.state;
+      const steps = undoDepth(editor.state);
+      const where = blocks.map(swap).join(' / ');
+      expect(press(r, 'Tab'), where).toBe(true); // 算处理过了：浏览器不会把焦点移出正文
+      expect(editor.state.doc.eq(doc), where).toBe(true);
+      expect(editor.state.selection.eq(selection), where).toBe(true);
+      expect(undoDepth(editor.state), where).toBe(steps); // 不占撤销的一步
+    }
+  }
+
+  // 照旧的：列表缩进得了就缩进；选区两头都不在列表里，打一个制表符（选中的字像打字那样被它顶替）
+  const moved: [before: string[], after: string[]][] = [
+    [['•甲 •[乙] •丙'], ['•甲 ••|乙 •丙']],
+    [['•甲 •乙[]丙'], ['•甲 ••乙|丙']],
+    [['[]前文', '•甲'], ['\t|前文', '•甲']],
+    [['前[文]', '•甲'], ['前\t|', '•甲']],
+    [['[前文', '•甲 •乙', '后]文'], ['\t|文']],
+  ];
+  for (const [before, after] of moved) {
+    for (const swap of [(text: string) => text, numbered]) {
+      write(r, before.map(swap));
+      const { doc } = editor.state;
+      expect(press(r, 'Tab')).toBe(true);
+      expect(read(r)).toEqual(after.map(swap));
+      controller.undo();
+      expect(editor.state.doc.eq(doc)).toBe(true);
+    }
+  }
+  await main.settle();
+  expect(main.reported).toEqual([]);
 });
 
 // ---------------------------------------------------------------------------

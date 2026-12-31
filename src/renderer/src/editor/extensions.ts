@@ -15,7 +15,7 @@ import TextAlign from '@tiptap/extension-text-align';
 import { TextStyle } from '@tiptap/extension-text-style';
 import { Placeholder } from '@tiptap/extensions';
 import { isHistoryTransaction } from '@tiptap/pm/history';
-import { Fragment, Slice, type Mark, type Node as PMNode, type TagParseRule } from '@tiptap/pm/model';
+import { Fragment, Slice, type Mark, type Node as PMNode, type ResolvedPos, type TagParseRule } from '@tiptap/pm/model';
 import { AllSelection, NodeSelection, Plugin, PluginKey, Selection, TextSelection, type Transaction } from '@tiptap/pm/state';
 import { Mapping } from '@tiptap/pm/transform';
 import StarterKit from '@tiptap/starter-kit';
@@ -521,6 +521,12 @@ const AlignExtension = TextAlign.extend({
 // 键盘
 // ---------------------------------------------------------------------------
 
+/** 这个位置在不在列表里（第几级都算）。 */
+function inList($pos: ResolvedPos): boolean {
+  for (let depth = $pos.depth; depth > 0; depth--) if ($pos.node(depth).type.name === 'listItem') return true;
+  return false;
+}
+
 const ExtraKeys = Extension.create({
   name: 'jpExtraKeys',
   // 比列表的按键处理优先级低：列表里的 Tab 先由列表处理（缩进/取消缩进）。
@@ -533,7 +539,12 @@ const ExtraKeys = Extension.create({
       'Ctrl-Shift-z': () => this.editor.commands.redo(),
       'Mod-y': () => this.editor.commands.redo(),
       // 列表之外，Tab 插入一个制表符，而不是把焦点移出编辑区。
-      Tab: () => this.editor.commands.insertContent({ type: 'text', text: '\t' }),
+      // 选区有一头在列表里的，Tab 只管缩进：列表缩进不了（第一项、选区伸出了列表、选中的几项不同级），就什么都不做。
+      // 轮到这里打制表符的话，它会把选中的字顶替掉。
+      Tab: () => {
+        const { $from, $to } = this.editor.state.selection;
+        return inList($from) || inList($to) || this.editor.commands.insertContent({ type: 'text', text: '\t' });
+      },
       'Shift-Tab': () => true,
     };
   },
