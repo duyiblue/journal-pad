@@ -136,8 +136,8 @@ function start(): void {
   lockDownNetwork();
 
   started = true;
-  const first = launchPaths.shift() ?? fileArg(process.argv) ?? undefined;
-  createWindow({ openPath: first });
+  const first = launchPaths.shift() ?? fileArg(process.argv);
+  createWindow(first ? { offer: { kind: 'open', path: resolve(first) } } : {});
   // 一次要求打开好几个文件：每个文件各用一个窗口输入密码。
   for (const path of launchPaths.splice(0)) requestOpen(path);
 

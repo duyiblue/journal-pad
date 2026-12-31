@@ -104,11 +104,10 @@ describe('崩溃恢复', () => {
 describe('文件格式', () => {
   it('没有星的文章不写这一项；数目不合法的文件不打开，并说明是哪里不对', () => {
     const { v, id } = setup();
-    const starsIn = (payload: Buffer): unknown[] => decodePayload(payload, 0).index.articles.map((a) => ('stars' in a ? a.stars : '没有写'));
-    expect(starsIn(save(v, T0 + 1))).toEqual(['没有写']);
+    expect(save(v, T0 + 1).includes('"stars"')).toBe(false);
     v.setMeta(id, { stars: 3 });
     const payload = save(v, T0 + 2);
-    expect(starsIn(payload)).toEqual([3]);
+    expect(decodePayload(payload, 0).index.articles.map((a) => a.stars)).toEqual([3]);
     const broken = Buffer.from(payload.toString('latin1').replace('"stars":3', '"stars":4'), 'latin1');
     expect(() => vaultOf(broken)).toThrow('文章的星');
   });

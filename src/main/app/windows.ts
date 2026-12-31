@@ -8,13 +8,13 @@
  */
 
 import { app, BrowserWindow, Menu, screen, type MenuItemConstructorOptions, type WebContents } from 'electron';
-import { realpathSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { join, resolve } from 'node:path';
 import { IPC_EVENT, type EventMap, type EventName } from '../../shared/api';
 import { toErrorInfo, JournalPadError } from '../../shared/errors';
 import { t } from '../../shared/i18n';
 import { WINDOW_MIN_WIDTH } from '../../shared/layout';
-import type { FileSession, SessionEnv } from '../fileSession';
+import type { Offer } from '../../shared/types';
+import { canonicalPath, isInAppData, type FileSession, type SessionEnv } from '../fileSession';
 import type { AppConfig } from './config';
 import { isAsking, showMessage } from './dialogs';
 import { logError, logWarn } from './log';
@@ -30,15 +30,13 @@ export interface WindowCtx {
   allowClose: boolean;
   /** 界面已经启动完毕（调用过 boot）。 */
   ready: boolean;
-  pendingOpenPath: string | null;
-  pendingCreatePath: string | null;
   pendingInfo: 'about' | 'help' | null;
   /**
-   * 主进程交给这个窗口去打开 / 新建的路径（来自系统的文件对话框、最近打开列表、双击文件）。
+   * 主进程交给这个窗口去打开 / 新建的文件（来自系统的文件对话框、最近打开列表、双击文件），正等用户输密码
+   *（界面重新加载之后，接着等它的密码）。
    * 界面只能打开、新建这里记着的路径：就算界面进程被攻破，也不能让它随便指一个路径来读写。
    */
-  offeredOpen: string | null;
-  offeredCreate: string | null;
+  offer: Offer | null;
   flushSeq: number;
   flushWaiters: Map<number, (result: FlushResult) => void>;
 }
@@ -192,7 +190,7 @@ function initialBounds(): { width: number; height: number; x?: number; y?: numbe
 // 创建窗口
 // ---------------------------------------------------------------------------
 
-export function createWindow(init: { openPath?: string; createPath?: string; info?: 'about' | 'help' } = {}): WindowCtx {
+export function createWindow(init: { offer?: Offer; info?: 'about' | 'help' } = {}): WindowCtx {
   const b = initialBounds();
   const win = new BrowserWindow({
     width: b.width,
@@ -218,9 +216,6 @@ export function createWindow(init: { openPath?: string; createPath?: string; inf
   if (b.maximized) win.maximize();
 
   const wc = win.webContents;
-  // 一律用绝对路径：界面交回来的路径要和这里记下的逐字相等才给开。
-  const openPath = init.openPath ? resolve(init.openPath) : null;
-  const createPath = !openPath && init.createPath ? resolve(init.createPath) : null;
   const ctx: WindowCtx = {
     id: wc.id,
     win,
@@ -228,11 +223,8 @@ export function createWindow(init: { openPath?: string; createPath?: string; inf
     busy: false,
     allowClose: false,
     ready: false,
-    pendingOpenPath: openPath,
-    pendingCreatePath: createPath,
     pendingInfo: init.info ?? null,
-    offeredOpen: openPath,
-    offeredCreate: createPath,
+    offer: init.offer ?? null,
     flushSeq: 0,
     flushWaiters: new Map(),
   };
@@ -253,9 +245,6 @@ export function createWindow(init: { openPath?: string; createPath?: string; inf
   // 所以不会出现“界面明明还在、主进程却以为它没准备好”的情况。
   wc.on('did-navigate', () => {
     ctx.ready = false;
-    // 之前显示着的密码框随旧页面一起没了；新页面只会为“还没送达”的那个路径显示密码框。
-    ctx.offeredOpen = ctx.pendingOpenPath;
-    ctx.offeredCreate = ctx.pendingCreatePath;
     resolveAllFlushWaiters(ctx);
   });
 
@@ -386,8 +375,7 @@ export function flushDone(ctx: WindowCtx, token: unknown, unsynced: boolean): vo
 
 export function attachSession(ctx: WindowCtx, session: FileSession): void {
   ctx.session = session;
-  ctx.offeredOpen = null;
-  ctx.offeredCreate = null;
+  ctx.offer = null;
   deps.config.addRecent(session.path, Date.now());
   refresh(ctx);
 }
@@ -544,29 +532,6 @@ export async function closeFileFlow(ctx: WindowCtx): Promise<boolean> {
 // 打开 / 新建 的路由：决定在哪个窗口里进行
 // ---------------------------------------------------------------------------
 
-export function canonicalPath(path: string): string {
-  const full = resolve(path);
-  try {
-    return realpathSync(full);
-  } catch {
-    // 文件本身不存在时，至少把它所在的目录规范化（和 FileSession 里的做法一致）。
-    try {
-      return join(realpathSync(dirname(full)), basename(full));
-    } catch {
-      return full;
-    }
-  }
-}
-
-/** 路径是否落在应用自己存放自动备份 / 恢复数据的目录里。 */
-function insideAppData(path: string): boolean {
-  const real = canonicalPath(path);
-  return [deps.baseEnv.backupRoot, deps.baseEnv.recoveryDir].some((root) => {
-    const rel = relative(canonicalPath(root), real);
-    return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
-  });
-}
-
 export function findCtxByPath(path: string): WindowCtx | null {
   const target = canonicalPath(path);
   for (const ctx of contexts.values()) {
@@ -585,25 +550,23 @@ export function findCtxByPath(path: string): WindowCtx | null {
 function idleCtx(own?: WindowCtx | null): WindowCtx | null {
   const free = (c: WindowCtx): boolean => !c.session && !c.busy && !c.win.isDestroyed();
   if (own && free(own)) return own;
-  return [...contexts.values()].find((c) => free(c) && c.offeredOpen === null && c.offeredCreate === null) ?? null;
+  return [...contexts.values()].find((c) => free(c) && c.offer === null) ?? null;
 }
 
 /** 界面告诉主进程：这个密码框被用户关掉了（或者根本没显示出来），窗口又空出来了。 */
-export function releaseOffer(ctx: WindowCtx, kind: 'open' | 'create', path: string): void {
-  if (kind === 'open' && ctx.offeredOpen === path) ctx.offeredOpen = null;
-  if (kind === 'create' && ctx.offeredCreate === path) ctx.offeredCreate = null;
+export function releaseOffer(ctx: WindowCtx, { kind, path }: Offer): void {
+  if (ctx.offer?.kind === kind && ctx.offer.path === path) ctx.offer = null;
 }
 
-/** 让这个窗口为某个路径显示密码框（界面还没准备好就先记着，等它启动时取走）。 */
-function offer(target: WindowCtx, kind: 'open' | 'create', full: string): void {
+/** 让 target（没有就新开一个窗口）为这个文件显示密码框。界面还没准备好的话，它启动时会来取（见 ipc.ts 的 boot）。 */
+function makeOffer(target: WindowCtx | null, offer: Offer): void {
+  if (!target) {
+    createWindow({ offer });
+    return;
+  }
   focusWindow(target.win);
-  target.offeredOpen = kind === 'open' ? full : null;
-  target.offeredCreate = kind === 'create' ? full : null;
-  target.pendingOpenPath = null;
-  target.pendingCreatePath = null;
-  if (target.ready) sendEvent(target, kind === 'open' ? 'request-open' : 'request-create', full);
-  else if (kind === 'open') target.pendingOpenPath = full;
-  else target.pendingCreatePath = full;
+  target.offer = offer;
+  if (target.ready) sendEvent(target, 'offer', offer);
 }
 
 /**
@@ -617,7 +580,7 @@ export function requestOpen(path: string, own?: WindowCtx | null): void {
     focusWindow(existing.win);
     return;
   }
-  if (insideAppData(full)) {
+  if (isInAppData(full, deps.baseEnv)) {
     // 不必等用户输完密码才告诉他（FileSession 里还有一道同样的检查兜底）。
     void showMessage(own && !own.win.isDestroyed() ? own.win : null, {
       type: 'info',
@@ -628,23 +591,12 @@ export function requestOpen(path: string, own?: WindowCtx | null): void {
     return;
   }
   // 已经有窗口在等用户输入这个文件的密码：切到它那里（顺便再提醒它一次），不开第二个密码框。
-  const waiting = [...contexts.values()].find((c) => !c.session && !c.busy && !c.win.isDestroyed() && c.offeredOpen === full);
-  const target = waiting ?? idleCtx(own);
-  if (!target) {
-    createWindow({ openPath: full });
-    return;
-  }
-  offer(target, 'open', full);
+  const waiting = [...contexts.values()].find((c) => !c.session && !c.busy && !c.win.isDestroyed() && c.offer?.kind === 'open' && c.offer.path === full);
+  makeOffer(waiting ?? idleCtx(own), { kind: 'open', path: full });
 }
 
 export function requestCreate(path: string, own?: WindowCtx | null): void {
-  const full = resolve(path);
-  const target = idleCtx(own);
-  if (!target) {
-    createWindow({ createPath: full });
-    return;
-  }
-  offer(target, 'create', full);
+  makeOffer(idleCtx(own), { kind: 'create', path: resolve(path) });
 }
 
 /** 程序即将结束：尽力把所有窗口里未保存的改动留在恢复数据里。 */

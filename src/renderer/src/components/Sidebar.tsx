@@ -1,7 +1,7 @@
 import { CalendarRange, ChevronDown, ChevronRight, Files, Folder, Hash, PenLine, Plus, Settings2, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { STARS } from '../../../shared/types';
-import { isNarrowed, promptNewCategory, promptNewTag, setNav, setTimeSel, showWhole, toggleStarFilter, toggleTagFilter } from '../actions';
+import { isNarrowed, promptNew, setNav, setTimeSel, showWhole, toggleStarFilter, toggleTagFilter } from '../actions';
 import { buildCounts, litTime } from '../derive';
 import { useT } from '../i18n';
 import { openDialog, setState, useStore } from '../store';
@@ -85,8 +85,8 @@ export function Sidebar(): React.JSX.Element {
 
         <div className="side-head">
           <span>{t.sidebar.categories}</span>
-          <button className="icon-btn subtle" title={t.sidebar.newCategory} onClick={() => promptNewCategory()} data-testid="add-category">
-            <Plus size={14} />
+          <button className="icon-btn subtle" title={t.sidebar.newCategory} onClick={() => promptNew('newCategory')} data-testid="add-category">
+            <Plus />
           </button>
         </div>
         {categories.length === 0 && <div className="side-empty">{t.sidebar.noCategories}</div>}
@@ -114,8 +114,8 @@ export function Sidebar(): React.JSX.Element {
               {tagMode === 'all' ? t.sidebar.tagModeAll : t.sidebar.tagModeAny}
             </button>
           )}
-          <button className="icon-btn subtle" title={t.sidebar.newTag} onClick={() => promptNewTag()} data-testid="add-tag">
-            <Plus size={14} />
+          <button className="icon-btn subtle" title={t.sidebar.newTag} onClick={() => promptNew('newTag')} data-testid="add-tag">
+            <Plus />
           </button>
         </div>
         {tags.length === 0 && <div className="side-empty">{t.sidebar.noTags}</div>}
@@ -161,7 +161,7 @@ export function Sidebar(): React.JSX.Element {
             onClick={() => openDialog({ kind: 'time-range' })}
             data-testid="time-range"
           >
-            <CalendarRange size={14} />
+            <CalendarRange />
           </button>
         </div>
         {counts.years.length === 0 && <div className="side-empty">{t.sidebar.noArticles}</div>}
@@ -172,7 +172,7 @@ export function Sidebar(): React.JSX.Element {
             <div key={y.year}>
               <div className={`side-item side-year ${yearActive ? 'active' : ''}`}>
                 <button className="side-twisty" onClick={() => toggleYear(y.year)} title={open ? t.sidebar.collapse : t.sidebar.expand}>
-                  {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                  {open ? <ChevronDown /> : <ChevronRight />}
                 </button>
                 <button
                   className="side-year-label"

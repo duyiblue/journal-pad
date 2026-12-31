@@ -66,18 +66,18 @@ test('保存、退出、用密码重新打开：内容和格式都在；磁盘�
   await p2.getByTestId('pw-submit').click();
   await expect(p2.getByTestId('pw-error')).toContainText('密码不正确');
   await expect(p2.getByTestId('workspace')).toHaveCount(0);
-  // 连着错几次之后，多给一点提示
+  // 输错的密码选中着，接着打字就是重输。连着错几次之后，多给一点提示
   await expect(p2.getByTestId('pw-hint')).toHaveCount(0);
   for (const guess of ['still-wrong', 'wrong-again']) {
-    await p2.getByTestId('pw-input').fill(guess);
-    await p2.getByTestId('pw-input').press('Enter');
-    await expect(p2.getByTestId('pw-submit')).toHaveText('打开');
+    await p2.keyboard.type(guess);
+    await p2.keyboard.press('Enter');
+    await expect(p2.getByTestId('pw-error')).toContainText('密码不正确');
   }
   await expect(p2.getByTestId('pw-hint')).toContainText('自动备份');
 
   // 密码正确
-  await p2.getByTestId('pw-input').fill(PW);
-  await p2.getByTestId('pw-input').press('Enter');
+  await p2.keyboard.type(PW);
+  await p2.keyboard.press('Enter');
   await expect(p2.getByTestId('workspace')).toBeVisible();
   await expect(p2.getByTestId('dlg-recovery')).toHaveCount(0);
   await expect(p2.getByTestId('title-input')).toHaveValue('我的第一篇');

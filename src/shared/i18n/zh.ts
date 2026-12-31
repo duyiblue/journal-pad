@@ -224,7 +224,6 @@ export const zh = {
     noSession: '当前没有打开的文件',
     decideRecoveryFirst: '请先决定是否恢复上次未保存的内容',
     invalidArg: '参数不合法',
-    invalidPath: '路径不合法',
     invalidQuery: '搜索内容不合法',
     alreadyOpening: '这个文件正在打开中',
     notInRecent: '这个文件不在最近打开的列表里',

@@ -50,7 +50,8 @@ export interface VersionEntry {
   assets?: string[];
 }
 
-export interface ArticleEntry {
+/** 一篇文章除了正文、历史以外的那几项。索引、恢复日志里写法一样。 */
+export interface ArticleFields {
   id: string;
   title: string;
   cat: string;
@@ -64,6 +65,11 @@ export interface ArticleEntry {
   words: number;
   chars: number;
   excerpt: string;
+  /** 批注，按写的先后；没有就省略。 */
+  notes?: Note[];
+}
+
+export interface ArticleEntry extends ArticleFields {
   modified: number[];
   blob: BlobRef;
   /**
@@ -71,8 +77,6 @@ export interface ArticleEntry {
    * 正文里有的就写上，哪怕文件里没有那张图（找不到了）：以后把它重新放进来，才知道这里也用着它。
    */
   assets?: string[];
-  /** 批注，按写的先后；没有就省略。 */
-  notes?: Note[];
   versions: VersionEntry[];
 }
 
@@ -162,61 +166,24 @@ export function encodePayload(index: IndexJson, blobs: readonly Buffer[]): Buffe
   return [head, indexBuf, ...blobs];
 }
 
-/** imageBytes：文件的图片区有多长（在文件头里），索引里的图片都得落在里面。 */
+/** 认出版本，解析并校验索引。imageBytes：文件的图片区有多长（在文件头里），索引里的图片都得落在里面。 */
 export function decodePayload(payload: Buffer, imageBytes: number): { index: IndexJson; blobArea: Buffer } {
-  const end = PAYLOAD_HEAD_SIZE + (payload.length >= PAYLOAD_HEAD_SIZE ? payload.readUInt32BE(8) : 0);
-  const blobArea = payload.subarray(Math.min(end, payload.length));
-  return { index: readIndex(payload.subarray(0, end), blobArea.length, imageBytes), blobArea };
-}
-
-/**
- * encodePayload 的结果（还没拼成一整块）读回来：保存前自检用，不必为此再拼出一份同样大的内存。
- * blob(ref)：内容块区里 ref 指的那一段。
- */
-export function decodeParts(parts: readonly Buffer[], imageBytes: number): { index: IndexJson; blob: (ref: BlobRef) => Buffer } {
-  const [head, indexBuf, ...blobs] = parts;
-  const starts: number[] = [];
-  let areaLen = 0;
-  for (const b of blobs) {
-    starts.push(areaLen);
-    areaLen += b.length;
-  }
-  const index = readIndex(Buffer.concat([head ?? Buffer.alloc(0), indexBuf ?? Buffer.alloc(0)]), areaLen, imageBytes);
-  const blob = (ref: BlobRef): Buffer => {
-    if (blobs.length === 0) return Buffer.alloc(0);
-    // 正文是一块一块放进去的：找到 ref 开始的那一块（二分查找）。跨了块的 ref 取出来会短一截，比对时自然对不上。
-    let lo = 0;
-    let hi = starts.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1;
-      if (starts[mid]! <= ref[0]) lo = mid;
-      else hi = mid - 1;
-    }
-    const at = ref[0] - starts[lo]!;
-    return blobs[lo]!.subarray(at, at + ref[1]);
-  };
-  return { index, blob };
-}
-
-/** payload 开头的 16 字节加上索引：认出版本，解析并校验索引。blobAreaLen 是后面的内容块区有多长，imageBytes 是文件的图片区有多长。 */
-function readIndex(start: Buffer, blobAreaLen: number, imageBytes: number): IndexJson {
-  if (start.length < PAYLOAD_HEAD_SIZE || !start.subarray(0, 4).equals(PAYLOAD_MAGIC)) {
+  if (payload.length < PAYLOAD_HEAD_SIZE || !payload.subarray(0, 4).equals(PAYLOAD_MAGIC)) {
     throw new JournalPadError('CORRUPT', t().errors.payloadUnrecognized);
   }
-  const version = start.readUInt32BE(4);
-  if (version > PAYLOAD_VERSION) {
-    throw new JournalPadError('TOO_NEW', t().errors.tooNew);
-  }
+  const version = payload.readUInt32BE(4);
+  if (version > PAYLOAD_VERSION) throw new JournalPadError('TOO_NEW', t().errors.tooNew);
   if (version < OLDEST_PAYLOAD_VERSION) throw new JournalPadError('CORRUPT', t().errors.payloadVersionUnknown);
-  const indexLen = start.readUInt32BE(8);
-  if (PAYLOAD_HEAD_SIZE + indexLen > start.length) throw new JournalPadError('CORRUPT', t().errors.indexIncomplete);
+  const indexEnd = PAYLOAD_HEAD_SIZE + payload.readUInt32BE(8);
+  if (indexEnd > payload.length) throw new JournalPadError('CORRUPT', t().errors.indexIncomplete);
   let parsed: unknown;
   try {
-    parsed = JSON.parse(start.toString('utf8', PAYLOAD_HEAD_SIZE, PAYLOAD_HEAD_SIZE + indexLen));
+    parsed = JSON.parse(payload.toString('utf8', PAYLOAD_HEAD_SIZE, indexEnd));
   } catch {
     throw new JournalPadError('CORRUPT', t().errors.indexUnparsable);
   }
-  return validateIndex(parsed, blobAreaLen, imageBytes);
+  const blobArea = payload.subarray(indexEnd);
+  return { index: validateIndex(parsed, blobArea.length, imageBytes), blobArea };
 }
 
 // ---------------------------------------------------------------------------
@@ -238,19 +205,19 @@ function bad(part: IndexPart): never {
   throw new JournalPadError('CORRUPT', e.indexInvalid(e.indexPart[part]));
 }
 
-function isObj(v: unknown): v is Record<string, unknown> {
+export function isObj(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-function isTime(v: unknown): v is number {
+export function isTime(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v) && v >= 0;
 }
 
-function isCount(v: unknown): v is number {
+export function isCount(v: unknown): v is number {
   return typeof v === 'number' && Number.isInteger(v) && v >= 0;
 }
 
-function isId(v: unknown): v is string {
+export function isId(v: unknown): v is string {
   return typeof v === 'string' && ID_RE.test(v);
 }
 
@@ -324,9 +291,38 @@ function checkAssetList(v: unknown, part: IndexPart): string[] | undefined {
   return [...new Set(v as string[])];
 }
 
-function checkNamed(v: unknown, what: 'category' | 'tag'): Category {
-  if (!isObj(v) || !isId(v.id) || typeof v.name !== 'string' || v.name.length === 0 || !isTime(v.createdAt)) bad(what);
-  return { id: v.id as string, name: v.name as string, createdAt: v.createdAt as number };
+/** 校验一个类别、标签（索引、恢复日志里都有）；不合法就返回 null。 */
+export function checkNamed(v: unknown): Category | null {
+  if (!isObj(v) || !isId(v.id) || typeof v.name !== 'string' || v.name === '' || !isTime(v.createdAt)) return null;
+  return { id: v.id, name: v.name, createdAt: v.createdAt };
+}
+
+/** 校验一篇文章除了正文、历史以外的那几项（索引、恢复日志里都有）；哪一项不合法，就交给 fail。 */
+export function checkFields(v: unknown, fail: (part: IndexPart) => never): ArticleFields {
+  if (!isObj(v) || !isId(v.id)) return fail('article');
+  if (typeof v.title !== 'string') return fail('articleTitle');
+  if (!isId(v.cat)) return fail('articleCategory');
+  if (!Array.isArray(v.tags) || !v.tags.every(isId)) return fail('articleTags');
+  if (v.stars !== undefined && !isStars(v.stars)) return fail('articleStars');
+  if (!isValidStamp(v.inherent)) return fail('articleInherent');
+  if (!isTime(v.created) || !isTime(v.edited)) return fail('articleTimes');
+  if (v.deleted !== null && !isTime(v.deleted)) return fail('articleDeleted');
+  if (!isCount(v.words) || !isCount(v.chars) || typeof v.excerpt !== 'string') return fail('articleStats');
+  return {
+    id: v.id,
+    title: v.title,
+    cat: v.cat,
+    tags: [...new Set(v.tags)],
+    stars: v.stars || undefined,
+    inherent: v.inherent,
+    created: v.created,
+    edited: v.edited,
+    deleted: v.deleted,
+    words: v.words,
+    chars: v.chars,
+    excerpt: v.excerpt,
+    notes: v.notes === undefined ? undefined : (checkNotes(v.notes) ?? fail('articleNotes')),
+  };
 }
 
 export function validateIndex(raw: unknown, blobAreaLen: number, imageBytes: number): IndexJson {
@@ -339,56 +335,32 @@ export function validateIndex(raw: unknown, blobAreaLen: number, imageBytes: num
 
   const assets = checkAssets(raw.assets, imageBytes);
 
-  const categories = raw.categories.map((c) => checkNamed(c, 'category'));
-  const tags: Tag[] = raw.tags.map((t) => checkNamed(t, 'tag'));
+  const categories = raw.categories.map((c) => checkNamed(c) ?? bad('category'));
+  const tags = raw.tags.map((t) => checkNamed(t) ?? bad('tag'));
   const catIds = new Set(categories.map((c) => c.id));
   const tagIds = new Set(tags.map((t) => t.id));
   if (catIds.size !== categories.length) bad('duplicateCategory');
   if (tagIds.size !== tags.length) bad('duplicateTag');
 
   const seen = new Set<string>();
-  const articles: ArticleEntry[] = raw.articles.map((a) => {
-    if (!isObj(a) || !isId(a.id)) bad('article');
-    if (seen.has(a.id as string)) bad('duplicateArticle');
-    seen.add(a.id as string);
-    if (typeof a.title !== 'string') bad('articleTitle');
-    if (typeof a.cat !== 'string' || !catIds.has(a.cat)) bad('articleCategory');
-    if (!Array.isArray(a.tags) || !a.tags.every((t) => typeof t === 'string' && tagIds.has(t))) bad('articleTags');
-    if (a.stars !== undefined && !isStars(a.stars)) bad('articleStars');
-    if (!isValidStamp(a.inherent)) bad('articleInherent');
-    if (!isTime(a.created) || !isTime(a.edited)) bad('articleTimes');
-    if (a.deleted !== null && !isTime(a.deleted)) bad('articleDeleted');
-    if (!isCount(a.words) || !isCount(a.chars) || typeof a.excerpt !== 'string') bad('articleStats');
+  const articles = raw.articles.map((a: Record<string, unknown>): ArticleEntry => {
+    const fields = checkFields(a, bad);
+    if (seen.has(fields.id)) bad('duplicateArticle');
+    seen.add(fields.id);
+    if (!catIds.has(fields.cat)) bad('articleCategory');
+    if (!fields.tags.every((t) => tagIds.has(t))) bad('articleTags');
     if (!Array.isArray(a.modified) || !a.modified.every(isTime)) bad('articleModified');
     if (!Array.isArray(a.versions)) bad('articleVersions');
-    const versions: VersionEntry[] = a.versions.map((v) => {
-      if (!isObj(v) || !isTime(v.t) || typeof v.title !== 'string' || !isCount(v.words)) bad('versionEntry');
-      const entry: VersionEntry = { t: v.t as number, title: v.title as string, words: v.words as number, blob: checkBlob(v.blob, blobAreaLen) };
-      const used = checkAssetList(v.assets, 'versionEntry');
-      if (used) entry.assets = used;
-      return entry;
-    });
-    const entry: ArticleEntry = {
-      id: a.id as string,
-      title: a.title as string,
-      cat: a.cat as string,
-      tags: [...new Set(a.tags as string[])],
-      inherent: a.inherent as string,
-      created: a.created as number,
-      edited: a.edited as number,
-      deleted: (a.deleted as number | null) ?? null,
-      words: a.words as number,
-      chars: a.chars as number,
-      excerpt: a.excerpt as string,
-      modified: a.modified as number[],
+    return {
+      ...fields,
+      modified: a.modified,
       blob: checkBlob(a.blob, blobAreaLen),
-      versions,
+      assets: checkAssetList(a.assets, 'articleAssets'),
+      versions: a.versions.map((v): VersionEntry => {
+        if (!isObj(v) || !isTime(v.t) || typeof v.title !== 'string' || !isCount(v.words)) bad('versionEntry');
+        return { t: v.t, title: v.title, words: v.words, blob: checkBlob(v.blob, blobAreaLen), assets: checkAssetList(v.assets, 'versionEntry') };
+      }),
     };
-    if (a.stars) entry.stars = a.stars;
-    const used = checkAssetList(a.assets, 'articleAssets');
-    if (used) entry.assets = used;
-    if (a.notes !== undefined) entry.notes = checkNotes(a.notes) ?? bad('articleNotes');
-    return entry;
   });
 
   const index: IndexJson = {

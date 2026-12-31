@@ -311,54 +311,6 @@ export function sealFile(parts: readonly Buffer[], km: KeyMaterial, imageBytes =
   return seal(km.keys.fileKey, buildFileHeader(km, nonce, imageBytes), nonce, parts, FILE_PAD_BLOCK);
 }
 
-/**
- * 封装好的文件头 ‖ 正文块解开之后，是不是正好就是 parts 这份 payload（连同长度前缀和填充），认证标签也对。
- * 一块一块解密、一块一块比：不必再占一份同样大的内存（保存前自检用，见 FileSession）。
- */
-export function opensTo(file: Buffer, keys: Keys, parts: readonly Buffer[]): boolean {
-  const header = parseFileHeader(file);
-  if (!checkKeys(header, keys)) return false;
-  let payloadLen = 0;
-  for (const p of parts) payloadLen += p.length;
-  const lenBuf = Buffer.alloc(LEN_PREFIX);
-  lenBuf.writeBigUInt64BE(BigInt(payloadLen));
-  const expected = [lenBuf, ...parts];
-  const decipher = createDecipheriv('aes-256-gcm', keys.fileKey, header.nonce);
-  decipher.setAAD(file.subarray(0, FILE_HEADER_SIZE));
-  decipher.setAuthTag(file.subarray(file.length - TAG_SIZE));
-  const ct = file.subarray(FILE_HEADER_SIZE, file.length - TAG_SIZE);
-  /** 期望的明文读到哪儿了：第几段、段里第几个字节。所有段之后是填充，全是 0。 */
-  let part = 0;
-  let inPart = 0;
-  for (let at = 0; at < ct.length; at += CHECK_CHUNK) {
-    const plain = decipher.update(ct.subarray(at, at + CHECK_CHUNK));
-    for (let i = 0; i < plain.length; ) {
-      const cur = expected[part];
-      if (!cur) {
-        if (plain.subarray(i).some((b) => b !== 0)) return false;
-        break;
-      }
-      const n = Math.min(cur.length - inPart, plain.length - i);
-      if (!plain.subarray(i, i + n).equals(cur.subarray(inPart, inPart + n))) return false;
-      i += n;
-      inPart += n;
-      if (inPart === cur.length) {
-        part++;
-        inPart = 0;
-      }
-    }
-  }
-  try {
-    decipher.final();
-  } catch {
-    return false;
-  }
-  return part === expected.length;
-}
-
-/** opensTo 一次解密、比对多少字节。 */
-const CHECK_CHUNK = 16 * 1024 * 1024;
-
 /** 用头部里的校验值判断密码（密钥）对不对，不需要解密正文。 */
 export function checkKeys(header: FileHeader, keys: Keys): boolean {
   return timingSafeEqual(header.kcv, keyCheckValue(keys));

@@ -331,6 +331,12 @@ export const DEFAULT_PREFS: Prefs = {
   showNotes: true,
 };
 
+/** 主进程交给界面、等用户输密码的一个文件：打开它，或者新建它。 */
+export interface Offer {
+  kind: 'open' | 'create';
+  path: string;
+}
+
 export interface BootState {
   platform: 'darwin' | 'win32' | 'linux';
   appVersion: string;
@@ -344,10 +350,8 @@ export interface BootState {
   session: SessionState | null;
   /** 该文件有尚未处理的崩溃恢复数据。 */
   recovery: RecoveryInfo | null;
-  /** 启动时要求为这个路径新建文件。 */
-  pendingCreatePath: string | null;
-  /** 启动时要求直接打开的文件（双击文件、拖到图标上）。 */
-  pendingOpenPath: string | null;
+  /** 窗口一出现就要显示密码框的文件（双击了文件、拖到了图标上，没有窗口时从菜单选了新建、打开）。 */
+  offer: Offer | null;
   /** 窗口一出现就要显示的对话框（没有任何窗口时从菜单点了“关于”或“使用说明”）。 */
   pendingInfo: 'about' | 'help' | null;
   /** 自动化测试模式。 */

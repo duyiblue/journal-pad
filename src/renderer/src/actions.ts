@@ -1,15 +1,15 @@
 /** 有流程的操作：打开、保存、关闭、切换文章、检索、管理类别标签…… */
 
-import type { Command } from '../../shared/api';
+import type { Command, ConfirmOptions } from '../../shared/api';
 import type { ImageInfo } from '../../shared/assets';
 import { getLang, setLang, t, type Lang, type Messages } from '../../shared/i18n';
 import { isHref, toHref } from '../../shared/link';
 import type { SearchOptions } from '../../shared/search';
-import { formatStampDate, stampDay, stampMonth, stampYear, toLocalStamp } from '../../shared/time';
-import type { ArticlePatch, ChatOp, CiteStyle, DocJson, OpenResult, Prefs, SaveResult, SessionState, Stars, TableOp } from '../../shared/types';
+import { formatStampDate, toLocalStamp } from '../../shared/time';
+import type { ArticlePatch, Change, ChatOp, CiteStyle, DocJson, Offer, OpenResult, Prefs, SaveResult, SessionState, Stars, TableOp } from '../../shared/types';
 import { api, bridge, errorCode, errorMessage, reportError } from './api';
 import { citedCounts, citingOf } from './cited';
-import { matchesFilter, sortArticles, type Nav, type TimeSel } from './derive';
+import { matchesFilter, matchesTime, sortArticles, type Nav, type TimeSel } from './derive';
 import { linesOf, type ShotRow } from './chatShot';
 import { NEW_CHAT } from './editor/chat';
 import { brief, refreshCitations, type CiteSource } from './editor/citation';
@@ -33,6 +33,7 @@ import {
   useStore,
   type AppState,
   type CitedList,
+  type PromptText,
 } from './store';
 
 export const ZOOM_STEPS = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300];
@@ -40,15 +41,18 @@ export const ZOOM_STEPS = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250
 /** 文章列表当前显示的顺序（由列表组件维护），用来在删除后选中相邻的一篇。 */
 export const visibleIds: { current: string[] } = { current: [] };
 
-/** 请求把输入焦点放到标题或正文（由编辑区组件响应）。 */
-export const focusRequest: { target: 'title' | 'body' | null; listeners: Set<() => void> } = {
-  target: null,
-  listeners: new Set(),
-};
+/** 标题框、“搜索所有文章”的输入框：画出它们的组件挂在这里。 */
+export const titleInput: { current: HTMLInputElement | null } = { current: null };
+export const searchInput: { current: HTMLInputElement | null } = { current: null };
 
+function focusInput({ current }: typeof titleInput): void {
+  current?.focus();
+  current?.select();
+}
+
+/** 把输入焦点放到标题或正文。等到下一帧：刚打开的文章这时才画好。 */
 function requestFocus(target: 'title' | 'body'): void {
-  focusRequest.target = target;
-  for (const fn of [...focusRequest.listeners]) fn();
+  requestAnimationFrame(() => (target === 'title' ? focusInput(titleInput) : controller.focus()));
 }
 
 /** 操作失败：提示条写“某某失败：原因”（what 指明是哪一种操作，见 i18n 的 actions.failed）。 */
@@ -57,6 +61,12 @@ function fail(what: keyof Messages['actions']['failed'], err: unknown): void {
   if (errorCode(err) === null) reportError('action', err);
   const m = t();
   toast(m.common.colon(m.actions.failed[what], errorMessage(err)), 'error');
+}
+
+/** 问一句“确定吗”。yes 是照办的那个按钮上写的字；默认停在“取消”上，直接按回车等于没答应。 */
+async function ask(message: string, detail: string, yes: string, opts: Pick<ConfirmOptions, 'type' | 'defaultId'> = {}): Promise<boolean> {
+  const buttons = [yes, t().common.cancel];
+  return (await api.confirm({ type: 'warning', message, detail, buttons, defaultId: 1, cancelId: 1, ...opts })) === 0;
 }
 
 /** “无标题”文章在提示里的叫法。 */
@@ -93,8 +103,7 @@ export async function bootApp(): Promise<void> {
   });
 
   bridge.on('command', (cmd) => void runCommand(cmd));
-  bridge.on('request-open', (path) => askOpen(path));
-  bridge.on('request-create', (path) => askCreate(path));
+  bridge.on('offer', askPassword);
   bridge.on('session-info', (info) => {
     if (getState().info) setState({ info });
   });
@@ -127,8 +136,7 @@ export async function bootApp(): Promise<void> {
     return;
   }
   setState({ phase: 'welcome' });
-  if (boot.pendingOpenPath) askOpen(boot.pendingOpenPath);
-  else if (boot.pendingCreatePath) askCreate(boot.pendingCreatePath);
+  if (boot.offer) askPassword(boot.offer);
   else if (boot.pendingInfo) openDialog({ kind: boot.pendingInfo });
 }
 
@@ -190,20 +198,12 @@ export function updatePrefs(patch: Partial<Prefs>): void {
 // 打开 / 新建 / 关闭文件
 // ---------------------------------------------------------------------------
 
-function askOpen(path: string): void {
+function askPassword(offer: Offer): void {
   if (getState().phase === 'workspace') {
-    void api.releaseOffer('open', path).catch(() => undefined); // 这个窗口已经开着文件：不接
+    void api.releaseOffer(offer).catch(() => undefined); // 这个窗口已经开着文件：不接
     return;
   }
-  openDialog({ kind: 'password-open', path });
-}
-
-function askCreate(path: string): void {
-  if (getState().phase === 'workspace') {
-    void api.releaseOffer('create', path).catch(() => undefined);
-    return;
-  }
-  openDialog({ kind: 'password-create', path });
+  openDialog({ kind: `password-${offer.kind}`, path: offer.path });
 }
 
 async function enterSession(result: OpenResult): Promise<void> {
@@ -270,17 +270,8 @@ async function confirmSaveWithoutUnsynced(): Promise<boolean> {
   if (!controller.hasUnsynced) return true;
   const ids = controller.unsyncedIds();
   const first = getState().articles.get(ids[0] ?? '');
-  const m = t();
-  const which = m.actions.unsyncedWhich(titleOf(first?.title), ids.length);
-  const choice = await api.confirm({
-    type: 'warning',
-    message: m.actions.unsyncedSave,
-    detail: m.actions.unsyncedSaveDetail(which),
-    buttons: [m.actions.saveTheRest, m.common.cancel],
-    defaultId: 1,
-    cancelId: 1,
-  });
-  return choice === 0;
+  const m = t().actions;
+  return ask(m.unsyncedSave, m.unsyncedSaveDetail(m.unsyncedWhich(titleOf(first?.title), ids.length)), m.saveTheRest);
 }
 
 /** 保存进行中又按了一次保存：等这一次存完，紧接着再存一次，把期间新写的也存进去。 */
@@ -331,7 +322,7 @@ async function runSave(): Promise<boolean> {
   }
 }
 
-export async function saveFileAs(): Promise<void> {
+async function saveFileAs(): Promise<void> {
   const s = getState();
   if (!s.info || s.saving || s.recovery) return;
   await trackSave(runSaveAs());
@@ -367,16 +358,8 @@ export async function revertFile(): Promise<void> {
     toast(t().actions.nothingToRevert);
     return;
   }
-  const m = t();
-  const choice = await api.confirm({
-    type: 'warning',
-    message: m.actions.revertQuestion,
-    detail: m.actions.revertDetail,
-    buttons: [m.actions.revertButton, m.common.cancel],
-    defaultId: 1,
-    cancelId: 1,
-  });
-  if (choice !== 0) return;
+  const m = t().actions;
+  if (!(await ask(m.revertQuestion, m.revertDetail, m.revertButton))) return;
   if (getState().busy !== null || !getState().info) return;
   // 先把屏幕清空、整个页面锁住，再去请主进程还原。这一来一回可能不短（主进程会等正在进行的保存写完），
   // 期间不能留着可以打字的东西，也不能让人把哪篇文章点回屏幕上——那时取到的还是“还原之前”的内容：
@@ -452,16 +435,8 @@ export async function applyRecovery(): Promise<void> {
 }
 
 export async function discardRecovery(): Promise<void> {
-  const m = t();
-  const choice = await api.confirm({
-    type: 'warning',
-    message: m.actions.discardRecoveryQuestion,
-    detail: m.actions.discardRecoveryDetail,
-    buttons: [m.actions.discard, m.common.cancel],
-    defaultId: 1,
-    cancelId: 1,
-  });
-  if (choice !== 0) return;
+  const m = t().actions;
+  if (!(await ask(m.discardRecoveryQuestion, m.discardRecoveryDetail, m.discard))) return;
   try {
     await api.discardRecovery();
     setState({ recovery: null, dialog: null });
@@ -608,15 +583,6 @@ export function restoreVersion(articleId: string, version: { title: string; doc:
   return true;
 }
 
-function nowMatchesTime(sel: TimeSel | null): boolean {
-  if (!sel) return true;
-  const stamp = toLocalStamp(Date.now());
-  if (sel.kind === 'year') return stampYear(stamp) === sel.year;
-  if (sel.kind === 'month') return stampMonth(stamp) === sel.month;
-  const day = stampDay(stamp);
-  return (!sel.from || day >= sel.from) && (!sel.to || day <= sel.to);
-}
-
 /** 把输入焦点从它现在所在的输入框 / 编辑器上拿走。 */
 function releaseFocus(): void {
   if (typeof document === 'undefined') return;
@@ -650,7 +616,7 @@ async function createIn(categoryId: string): Promise<void> {
       nav,
       query: '',
       search: null,
-      timeSel: nowMatchesTime(s.timeSel) ? s.timeSel : null,
+      timeSel: matchesTime(toLocalStamp(Date.now()), s.timeSel) ? s.timeSel : null,
       tagFilter: tagIds.length ? s.tagFilter : [],
       // 新文章总是没有星，不会因为正在看三颗星的就给它标上：那是写完之后的评价。
       starFilter: s.starFilter.includes(0) ? s.starFilter : [],
@@ -680,22 +646,7 @@ export async function newArticle(): Promise<void> {
     return;
   }
   // 文件里还没有任何类别：每篇文章必须属于一个类别，所以先建一个。
-  openDialog({
-    kind: 'prompt',
-    text: 'firstCategory',
-    initial: '',
-    submit: async (value) => {
-      try {
-        const result = await api.addCategory(value);
-        applyChange(result);
-        closeDialog();
-        await createIn(result.created.id);
-        return null;
-      } catch (err) {
-        return errorMessage(err);
-      }
-    },
-  });
+  promptNew('firstCategory', (id) => void createIn(id));
 }
 
 // ---------------------------------------------------------------------------
@@ -928,16 +879,9 @@ export async function deleteNote(id: string): Promise<void> {
   const text = controller.noteText(id);
   if (text === null) return;
   const m = t();
-  const choice = await api.confirm({
-    type: 'warning',
-    message: m.note.deleteQuestion,
-    detail: m.note.deleteDetail(brief(text, 100)),
-    buttons: [m.common.delete, m.common.cancel],
-    defaultId: 1,
-    cancelId: 1,
-  });
+  if (!(await ask(m.note.deleteQuestion, m.note.deleteDetail(brief(text, 100)), m.common.delete))) return;
   // 问的时候屏幕上换了一篇文章：不能再动
-  if (choice === 0 && controller.articleId === articleId) controller.removeNote(id);
+  if (controller.articleId === articleId) controller.removeNote(id);
 }
 
 // ---------------------------------------------------------------------------
@@ -1020,15 +964,8 @@ export async function purgeArticle(id: string): Promise<void> {
   if (!meta) return;
   const m = t();
   const citedBy = citedCounts(getState().articles.values()).get(id);
-  const choice = await api.confirm({
-    type: 'warning',
-    message: m.actions.purgeQuestion(titleOf(meta.title)),
-    detail: m.actions.purgeDetail + (citedBy ? `\n\n${m.cited.purgeWarning(citedBy)}` : ''),
-    buttons: [m.actions.purge, m.common.cancel],
-    defaultId: 1,
-    cancelId: 1,
-  });
-  if (choice !== 0) return;
+  const detail = m.actions.purgeDetail + (citedBy ? `\n\n${m.cited.purgeWarning(citedBy)}` : '');
+  if (!(await ask(m.actions.purgeQuestion(titleOf(meta.title)), detail, m.actions.purge))) return;
   try {
     const onScreen = controller.articleId === id;
     const next = onScreen ? neighborOf(id) : null;
@@ -1054,15 +991,8 @@ export async function emptyTrash(): Promise<void> {
   const m = t();
   const counts = citedCounts(getState().articles.values());
   const cited = ids.filter((id) => counts.has(id)).length;
-  const choice = await api.confirm({
-    type: 'warning',
-    message: m.actions.emptyTrashQuestion(ids.length),
-    detail: m.actions.emptyTrashDetail + (cited ? `\n\n${m.cited.emptyTrashWarning(cited)}` : ''),
-    buttons: [m.actions.emptyTrash, m.common.cancel],
-    defaultId: 1,
-    cancelId: 1,
-  });
-  if (choice !== 0) return;
+  const detail = m.actions.emptyTrashDetail + (cited ? `\n\n${m.cited.emptyTrashWarning(cited)}` : '');
+  if (!(await ask(m.actions.emptyTrashQuestion(ids.length), detail, m.actions.emptyTrash))) return;
   try {
     // 要删的就是提问时列出来的那几篇（确认框上写着篇数），不多：这期间才进回收站的不算在内。
     // 也不会少删错删：主进程只删其中此刻确实还在回收站里的——“还原”的回话还没到界面时，界面以为它还在。
@@ -1078,36 +1008,17 @@ export async function emptyTrash(): Promise<void> {
 // 类别与标签
 // ---------------------------------------------------------------------------
 
-export function promptNewCategory(after?: (id: string) => void): void {
+/** 填个名字，新建一个类别（标签）。after：建好了接着做什么。 */
+export function promptNew(text: PromptText, after?: (id: string) => void): void {
   openDialog({
     kind: 'prompt',
-    text: 'newCategory',
-    initial: '',
-    submit: async (value) => {
+    text,
+    submit: async (name) => {
       try {
-        const result = await api.addCategory(value);
-        applyChange(result);
+        const change = await (text === 'newTag' ? api.addTag(name) : api.addCategory(name));
+        applyChange(change);
         closeDialog();
-        after?.(result.created.id);
-        return null;
-      } catch (err) {
-        return errorMessage(err);
-      }
-    },
-  });
-}
-
-export function promptNewTag(after?: (id: string) => void): void {
-  openDialog({
-    kind: 'prompt',
-    text: 'newTag',
-    initial: '',
-    submit: async (value) => {
-      try {
-        const result = await api.addTag(value);
-        applyChange(result);
-        closeDialog();
-        after?.(result.created.id);
+        after?.(change.created.id);
         return null;
       } catch (err) {
         return errorMessage(err);
@@ -1128,23 +1039,20 @@ export async function createTag(name: string): Promise<string | null> {
   }
 }
 
-export async function renameCategory(id: string, name: string): Promise<string | null> {
+/** 等主进程改好，并进来。返回为什么没改成，由发起的地方写出来；改成了是 null。 */
+async function reasonFailed(change: Promise<Change>): Promise<string | null> {
   try {
-    applyChange(await api.renameCategory(id, name));
+    applyChange(await change);
     return null;
   } catch (err) {
     return errorMessage(err);
   }
 }
 
-export async function renameTag(id: string, name: string): Promise<string | null> {
-  try {
-    applyChange(await api.renameTag(id, name));
-    return null;
-  } catch (err) {
-    return errorMessage(err);
-  }
-}
+export const renameCategory = (id: string, name: string): Promise<string | null> => reasonFailed(api.renameCategory(id, name));
+export const renameTag = (id: string, name: string): Promise<string | null> => reasonFailed(api.renameTag(id, name));
+/** 删掉一个还有文章的类别，文章都改到 to 里。 */
+export const deleteCategoryMoving = (id: string, to: string): Promise<string | null> => reasonFailed(api.deleteCategory(id, to));
 
 export async function deleteCategory(id: string): Promise<void> {
   const s = getState();
@@ -1156,28 +1064,11 @@ export async function deleteCategory(id: string): Promise<void> {
     return;
   }
   const m = t();
-  const choice = await api.confirm({
-    type: 'question',
-    message: m.actions.deleteCategoryQuestion(cat.name),
-    detail: m.actions.deleteCategoryDetail,
-    buttons: [m.common.delete, m.common.cancel],
-    defaultId: 0,
-    cancelId: 1,
-  });
-  if (choice !== 0) return;
+  if (!(await ask(m.actions.deleteCategoryQuestion(cat.name), m.actions.deleteCategoryDetail, m.common.delete, { type: 'question', defaultId: 0 }))) return;
   try {
     applyChange(await api.deleteCategory(id));
   } catch (err) {
     fail('deleteCategory', err);
-  }
-}
-
-export async function deleteCategoryMoving(id: string, reassignTo: string): Promise<string | null> {
-  try {
-    applyChange(await api.deleteCategory(id, reassignTo));
-    return null;
-  } catch (err) {
-    return errorMessage(err);
   }
 }
 
@@ -1187,15 +1078,7 @@ export async function deleteTag(id: string): Promise<void> {
   if (!tag) return;
   const used = [...s.articles.values()].filter((a) => a.tagIds.includes(id)).length;
   const m = t();
-  const choice = await api.confirm({
-    type: 'question',
-    message: m.actions.deleteTagQuestion(tag.name),
-    detail: m.actions.deleteTagDetail(used),
-    buttons: [m.common.delete, m.common.cancel],
-    defaultId: used > 0 ? 1 : 0,
-    cancelId: 1,
-  });
-  if (choice !== 0) return;
+  if (!(await ask(m.actions.deleteTagQuestion(tag.name), m.actions.deleteTagDetail(used), m.common.delete, { type: 'question', defaultId: used > 0 ? 1 : 0 }))) return;
   try {
     applyChange(await api.deleteTag(id));
   } catch (err) {
@@ -1364,13 +1247,6 @@ export function closeFind(): void {
   setState({ findOpen: false, findSeed: null });
 }
 
-/** 请求把焦点放到“搜索所有文章”的输入框。 */
-export const searchFocus: { listeners: Set<() => void> } = { listeners: new Set() };
-
-// ---------------------------------------------------------------------------
-// 菜单命令
-// ---------------------------------------------------------------------------
-
 // ---------------------------------------------------------------------------
 // 图片、表格
 // ---------------------------------------------------------------------------
@@ -1448,11 +1324,15 @@ export async function saveSelectedImage(): Promise<void> {
   }
 }
 
+// ---------------------------------------------------------------------------
+// 菜单命令、快捷键
+// ---------------------------------------------------------------------------
+
 /**
  * 全选（⌘A、菜单、右键菜单）。在输入框、对话框里，照浏览器自己的做；别的时候选的都是正文，不管焦点在不在那里。
  * 正文不能也交给浏览器：开头、末尾是图片时，它报给编辑器的只是一个光标，看着选中了，其实没有；焦点不在正文里时，它选的是整个窗口。
  */
-export function selectAll(): void {
+function selectAll(): void {
   const { currentId, dialog, recovery, busy } = getState();
   if (currentId && !dialog && !recovery && busy === null && !inNativeField()) controller.selectAll();
   else document.execCommand('selectAll');
@@ -1516,7 +1396,7 @@ export async function runCommand(cmd: Command): Promise<void> {
       openFind();
       break;
     case 'searchAll':
-      for (const fn of [...searchFocus.listeners]) fn();
+      focusInput(searchInput);
       break;
     case 'bold':
     case 'italic':

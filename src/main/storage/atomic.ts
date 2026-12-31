@@ -9,7 +9,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { constants as FS } from 'node:fs';
-import { copyFile, mkdir, open, readdir, rename, stat, unlink } from 'node:fs/promises';
+import { copyFile, mkdir, open, readdir, readFile, rename, stat, unlink } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { FILE_EXTENSION } from '../../shared/brand';
 import { JournalPadError } from '../../shared/errors';
@@ -102,26 +102,10 @@ export async function writeFileAtomic(target: string, data: Buffer, opts: Atomic
       } finally {
         await handle.close();
       }
-      if (opts.verify !== false && !(await sameContent(tmp, data))) throw new JournalPadError('IO', t().errors.verifyFailed);
+      if (opts.verify !== false && !(await readFile(tmp)).equals(data)) throw new JournalPadError('IO', t().errors.verifyFailed);
     },
     opts,
   );
-}
-
-/** 磁盘上的 path 是不是正好就是 data。一块一块读回来比：大文件不必再占一份同样大的内存。 */
-async function sameContent(path: string, data: Buffer): Promise<boolean> {
-  const handle = await open(path, 'r');
-  try {
-    const chunk = Buffer.allocUnsafe(Math.max(1, Math.min(data.length, 8 * 1024 * 1024)));
-    for (let pos = 0; ; ) {
-      const { bytesRead } = await handle.read(chunk, 0, chunk.length, pos);
-      if (bytesRead === 0) return pos === data.length;
-      if (!chunk.subarray(0, bytesRead).equals(data.subarray(pos, pos + bytesRead))) return false;
-      pos += bytesRead;
-    }
-  } finally {
-    await handle.close();
-  }
 }
 
 /** 清理上次异常退出时残留的临时文件（只删属于同一个目标文件、且已经放了一阵子的）。 */

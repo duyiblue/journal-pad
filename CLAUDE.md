@@ -36,6 +36,15 @@ npm run test:dist   # smoke test of the packaged app (run dist first; about 15 s
 
 End-to-end tests run the build in `out/`: after changing `src/`, run `npm run build` first (the `test:e2e` script already does).
 
+## Keep it simple
+
+The code should stay short and easy to follow. Three rules:
+
+- **Say what it costs before building around the editor library or the browser.** If a request can only be met exactly by replacing something they already do, or by drawing something of our own in place of theirs,
+  tell the user roughly how much code that takes and what the plain version would look like, and start once they have chosen.
+- **Small flaws noticed along the way are reported, not fixed**, unless words or images can get lost or the app freezes. Every fix brings its own code and tests to look after.
+- **A rule is written in one place.** Before adding a function, a dialog or a style, look for one that already does it. Two copies that must agree are one too many, even with a test that compares them.
+
 ## Invariants that must hold
 
 - **The real content of an entry lives in the main process** (the saved / working states in `src/main/vault.ts`). The interface is only a view; what the editor shows must equal the content in the main process (lagging by at most one sync).
@@ -49,7 +58,7 @@ End-to-end tests run the build in `out/`: after changing `src/`, run `npm run bu
 - **As long as any change hasn’t reached the main process, the interface must not show “Saved”**, whether or not that entry is on screen (`saveStatus` in `derive.ts`).
 - **Dialogs are modal**, with the background `inert`; before acting on an entry, check that it’s exactly the one on screen. These interface rules are in section 6 of `docs/ARCHITECTURE.md`.
 - **The three columns always fit in the window and the two splitters never cross**: every column keeps its minimum width, whatever the preferences hold and however the splitters are dragged or the window resized.
-  The rule is `shownColumns` in `src/shared/layout.ts`, and the style sheet lays the page out with the same arithmetic (`.workspace` in `app.css`); change the two together (`tests/e2e/layout.e2e.ts` checks that they agree).
+  The rule is only in the style sheet (`.workspace` in `app.css`), with the numbers from `src/shared/layout.ts` (`tests/e2e/layout.e2e.ts` checks it in the running app).
 - **Citing never changes the cited entry, and what a citation displays is never stored**: a citation node (`editor/citation.ts`) holds who is cited and how to show it;
   the words on screen are looked up from the cited entry’s current title and date. Following one is a switch of entries through `actions.selectArticle`
   and is not an edit: neither entry may become “unsaved” because of it. Who cites an entry isn’t stored either: it is worked out from the current texts (`ArticleMeta.cites`),

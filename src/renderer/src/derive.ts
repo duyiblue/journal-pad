@@ -35,16 +35,16 @@ export function matchesFilter(a: ArticleMeta, f: ViewFilter): boolean {
     if (f.tagMode === 'all' ? !f.tagIds.every(has) : !f.tagIds.some(has)) return false;
   }
   if (f.stars.length > 0 && !f.stars.includes(a.stars)) return false;
-  if (f.time) {
-    if (f.time.kind === 'year' && stampYear(a.inherent) !== f.time.year) return false;
-    if (f.time.kind === 'month' && stampMonth(a.inherent) !== f.time.month) return false;
-    if (f.time.kind === 'range') {
-      const day = stampDay(a.inherent);
-      if (f.time.from && day < f.time.from) return false;
-      if (f.time.to && day > f.time.to) return false;
-    }
-  }
-  return true;
+  return matchesTime(a.inherent, f.time);
+}
+
+/** 一个日期时间在不在选定的时间范围里。 */
+export function matchesTime(stamp: string, sel: TimeSel | null): boolean {
+  if (!sel) return true;
+  if (sel.kind === 'year') return stampYear(stamp) === sel.year;
+  if (sel.kind === 'month') return stampMonth(stamp) === sel.month;
+  const day = stampDay(stamp);
+  return (!sel.from || day >= sel.from) && (!sel.to || day <= sel.to);
 }
 
 const collator = new Intl.Collator('zh-Hans-CN', { numeric: true, sensitivity: 'base' });

@@ -94,13 +94,13 @@ export function StatusBar({ meta }: { meta: ArticleMeta | null }): React.JSX.Ele
       </button>
       <span className="zoom">
         <button className="icon-btn subtle" title={t.status.zoomOut} onClick={() => zoomBy(-1)} data-testid="zoom-out">
-          <Minus size={13} />
+          <Minus />
         </button>
         <button className="zoom-value" title={t.status.zoomReset} onClick={() => zoomBy(0)} data-testid="zoom-value">
           {zoom}%
         </button>
         <button className="icon-btn subtle" title={t.status.zoomIn} onClick={() => zoomBy(1)} data-testid="zoom-in">
-          <Plus size={13} />
+          <Plus />
         </button>
       </span>
     </div>

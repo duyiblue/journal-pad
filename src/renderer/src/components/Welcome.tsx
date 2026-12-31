@@ -59,7 +59,7 @@ export function Welcome(): React.JSX.Element {
                     <span className="recent-time">{r.openedAt ? formatInstant(r.openedAt) : ''}</span>
                   </button>
                   <button className="icon-btn subtle" title={t.welcome.removeRecent} onClick={() => void removeRecent(r.path)}>
-                    <X size={14} />
+                    <X />
                   </button>
                 </li>
               ))}

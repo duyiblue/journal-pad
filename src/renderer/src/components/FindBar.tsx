@@ -66,7 +66,7 @@ export function FindBar(): React.JSX.Element {
       }}
     >
       <button className="icon-btn subtle" title={showReplace ? t.find.hideReplace : t.find.showReplace} onClick={() => setShowReplace((v) => !v)} data-testid="find-toggle-replace">
-        {showReplace ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+        {showReplace ? <ChevronDown /> : <ChevronRight />}
       </button>
       <div className="find-rows">
         <div className="find-row">
@@ -94,23 +94,23 @@ export function FindBar(): React.JSX.Element {
               title={t.find.matchCase}
               onClick={() => apply(query, { ...options, caseSensitive: !options.caseSensitive })}
             >
-              <CaseSensitive size={16} />
+              <CaseSensitive />
             </button>
             <button
               className={`icon-btn toggle ${options.wholeWord ? 'on' : ''}`}
               title={t.find.wholeWord}
               onClick={() => apply(query, { ...options, wholeWord: !options.wholeWord })}
             >
-              <WholeWord size={16} />
+              <WholeWord />
             </button>
             <button className="icon-btn" title={t.common.shortcut(t.find.previous, '⇧Enter')} disabled={snap.findCount === 0} onClick={() => controller.findStep(-1)} data-testid="find-prev">
-              <ChevronUp size={16} />
+              <ChevronUp />
             </button>
             <button className="icon-btn" title={t.common.shortcut(t.find.next, 'Enter')} disabled={snap.findCount === 0} onClick={() => controller.findStep(1)} data-testid="find-next">
-              <ChevronDown size={16} />
+              <ChevronDown />
             </button>
             <button className="icon-btn" title={t.common.shortcut(t.common.close, 'Esc')} onClick={closeFind} data-testid="find-close">
-              <X size={16} />
+              <X />
             </button>
           </div>
         </div>

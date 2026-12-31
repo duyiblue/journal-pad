@@ -12,7 +12,7 @@ export function Toasts(): React.JSX.Element | null {
         <div key={toast.id} className={`toast toast-${toast.level}`}>
           <span>{toast.message}</span>
           <button className="icon-btn subtle" onClick={() => dismissToast(toast.id)} title={t.common.close}>
-            <X size={14} />
+            <X />
           </button>
         </div>
       ))}

@@ -7,101 +7,53 @@
 
   --ui-font: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', 'Noto Sans CJK SC', sans-serif;
 
-  --bg-canvas: #ebe8e2;
-  --bg-side: #f2f0eb;
-  --bg-list: #faf9f6;
-  --bg-page: #ffffff;
-  --bg-elev: #ffffff;
-  --bg-hover: rgba(40, 34, 20, 0.06);
-  --bg-active: #dde6f3;
-  --bg-input: #ffffff;
+  --bg-canvas: light-dark(#ebe8e2, #1b1b1d);
+  --bg-side: light-dark(#f2f0eb, #222224);
+  --bg-list: light-dark(#faf9f6, #262628);
+  --bg-page: light-dark(#ffffff, #2c2c2f);
+  --bg-elev: light-dark(#ffffff, #323236);
+  --bg-hover: light-dark(rgba(40, 34, 20, 0.06), rgba(255, 255, 255, 0.07));
+  --bg-active: light-dark(#dde6f3, #33435c);
+  --bg-input: light-dark(#ffffff, #1f1f21);
 
-  --border: #dcd8cf;
-  --border-strong: #c6c1b6;
+  --border: light-dark(#dcd8cf, #3a3a3e);
+  --border-strong: light-dark(#c6c1b6, #4c4c52);
 
-  --text: #25231e;
-  --text-2: #68645a;
-  --text-3: #9b968b;
-  --text-doc: #1d1c19;
+  --text: light-dark(#25231e, #e8e6e1);
+  --text-2: light-dark(#68645a, #a9a6a0);
+  --text-3: light-dark(#9b968b, #77746f);
+  --text-doc: light-dark(#1d1c19, #eceae5);
 
-  --accent: #35588f;
-  --accent-hover: #2b4a7a;
-  --accent-weak: #e3eaf5;
-  --accent-text: #ffffff;
+  --accent: light-dark(#35588f, #7ea6e0);
+  --accent-hover: light-dark(#2b4a7a, #93b6e8);
+  --accent-weak: light-dark(#e3eaf5, #2c3a50);
+  --accent-text: light-dark(#ffffff, #10151d);
 
-  --danger: #b23b2a;
-  --danger-weak: #fbe9e5;
-  --warn-bg: #fdf5e2;
-  --warn-border: #ead08f;
-  --warn-text: #74560f;
-  --ok: #3d7d4f;
-  --dirty: #d2792a;
+  --danger: light-dark(#b23b2a, #e0786a);
+  --danger-weak: light-dark(#fbe9e5, #4a2a26);
+  --warn-bg: light-dark(#fdf5e2, #3d3420);
+  --warn-border: light-dark(#ead08f, #6b5a2a);
+  --warn-text: light-dark(#74560f, #e8cf8a);
+  --ok: light-dark(#3d7d4f, #7cc08e);
+  --dirty: light-dark(#d2792a, #e8974a);
 
-  --mark: #ffe58a;
-  --mark-active: #ffab3d;
+  --mark: light-dark(#ffe58a, #7a6412);
+  --mark-active: light-dark(#ffab3d, #b06a10);
 
-  --chat-bg: #ededeb;
-  --chat-them: #ffffff;
-  --chat-me: #95ec69;
+  --chat-bg: light-dark(#ededeb, #1e1e20);
+  --chat-them: light-dark(#ffffff, #3a3a3e);
+  --chat-me: light-dark(#95ec69, #2f6a42);
 
   /* 批注：朱砂的颜色。字比线深一点，长一点的也读得舒服。 */
-  --note: #c2452d;
-  --note-text: #8c3524;
+  --note: light-dark(#c2452d, #d9705a);
+  --note-text: light-dark(#8c3524, #e9ab9b);
   /* 星：点亮的纯黑（深色界面里纯白）；没点亮的是同一个颜色，只留淡淡一层，在选中的底色上也看得出来。 */
-  --star: #000000;
+  --star: light-dark(#000000, #ffffff);
   --star-off: color-mix(in srgb, var(--star) 25%, transparent);
 
-  --shadow-pop: 0 8px 28px rgba(30, 25, 10, 0.18), 0 1px 3px rgba(30, 25, 10, 0.12);
-  --shadow-page: 0 1px 2px rgba(30, 25, 10, 0.08), 0 4px 18px rgba(30, 25, 10, 0.07);
+  --shadow-pop: 0 8px 28px light-dark(rgba(30, 25, 10, 0.18), rgba(0, 0, 0, 0.5)), 0 1px 3px light-dark(rgba(30, 25, 10, 0.12), rgba(0, 0, 0, 0.4));
+  --shadow-page: 0 1px 2px light-dark(rgba(30, 25, 10, 0.08), rgba(0, 0, 0, 0.3)), 0 4px 18px light-dark(rgba(30, 25, 10, 0.07), rgba(0, 0, 0, 0.25));
   --radius: 6px;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg-canvas: #1b1b1d;
-    --bg-side: #222224;
-    --bg-list: #262628;
-    --bg-page: #2c2c2f;
-    --bg-elev: #323236;
-    --bg-hover: rgba(255, 255, 255, 0.07);
-    --bg-active: #33435c;
-    --bg-input: #1f1f21;
-
-    --border: #3a3a3e;
-    --border-strong: #4c4c52;
-
-    --text: #e8e6e1;
-    --text-2: #a9a6a0;
-    --text-3: #77746f;
-    --text-doc: #eceae5;
-
-    --accent: #7ea6e0;
-    --accent-hover: #93b6e8;
-    --accent-weak: #2c3a50;
-    --accent-text: #10151d;
-
-    --danger: #e0786a;
-    --danger-weak: #4a2a26;
-    --warn-bg: #3d3420;
-    --warn-border: #6b5a2a;
-    --warn-text: #e8cf8a;
-    --ok: #7cc08e;
-    --dirty: #e8974a;
-
-    --mark: #7a6412;
-    --mark-active: #b06a10;
-
-    --chat-bg: #1e1e20;
-    --chat-them: #3a3a3e;
-    --chat-me: #2f6a42;
-
-    --note: #d9705a;
-    --note-text: #e9ab9b;
-    --star: #ffffff;
-
-    --shadow-pop: 0 8px 28px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
-    --shadow-page: 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 18px rgba(0, 0, 0, 0.25);
-  }
 }
 
 * {
@@ -145,8 +97,11 @@ textarea {
   color: inherit;
 }
 
+/* 按钮默认什么都不画，要边框、底色、内边距的自己加。（不清掉的话，浏览器给的内边距会把里面的图标挤小。） */
 button {
-  cursor: default;
+  padding: 0;
+  border: none;
+  background: none;
 }
 
 h1,
@@ -222,14 +177,6 @@ mark {
 .btn:disabled {
   opacity: 0.45;
 }
-.btn:focus-visible,
-.icon-btn:focus-visible,
-.meta-stars > button:focus-visible,
-.tb-btn:focus-visible,
-.tb-select:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
 .btn.primary {
   background: var(--accent);
   border-color: var(--accent);
@@ -254,15 +201,10 @@ mark {
 }
 
 .icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   width: 26px;
   height: 26px;
   flex: none;
-  border: none;
   border-radius: 5px;
-  background: transparent;
   color: var(--text-2);
 }
 .icon-btn:hover:not(:disabled) {
@@ -277,15 +219,7 @@ mark {
   height: 22px;
   color: var(--text-3);
 }
-.icon-btn.toggle.on {
-  background: var(--accent-weak);
-  color: var(--accent);
-}
-
 .link {
-  border: none;
-  background: none;
-  padding: 0;
   color: var(--accent);
   font-size: 12px;
 }
@@ -311,7 +245,9 @@ mark {
   background: var(--bg-input);
   outline: none;
 }
-.text-input:focus {
+.text-input:focus,
+.pw-input:focus-within,
+.search-box:focus-within {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-weak);
 }
@@ -349,7 +285,8 @@ mark {
   line-height: 1.65;
   color: var(--text-2);
 }
-.callout.warn {
+.callout.warn,
+.banner.warn {
   background: var(--warn-bg);
   border-color: var(--warn-border);
   color: var(--warn-text);
@@ -359,7 +296,121 @@ mark {
   padding: 18px 8px;
   color: var(--text-3);
   text-align: center;
-  line-height: 1.7;
+}
+
+/* ---- 好几处共用的样子 ---------------------------------------------------- */
+
+/* 只放得下一行的字：放不下时末尾用省略号。 */
+.recent-name,
+.recent-path,
+.dialog-path,
+.manage-name,
+.stats-longest-title,
+.cited-title,
+.side-label,
+.row-title-text,
+.row-cat,
+.row-tags,
+.tb-select-label,
+.cite-menu .menu-note,
+.cite-example,
+.cite-back > span,
+.meta-pill > span,
+.tag-chip-name,
+.status-link-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 这几种按钮里只有一个图标（一个字）：图标在正中间，多大也在这里定，组件里不写。 */
+.icon-btn,
+.tb-btn,
+.side-twisty,
+.chip button,
+.tag-chip button,
+.color-cell,
+.meta-stars > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.icon-btn > svg {
+  width: 15px;
+  height: 15px;
+}
+.tb-btn > svg {
+  width: 13px;
+  height: 13px;
+}
+.icon-btn.subtle > svg,
+.side-twisty > svg,
+.chip button > svg,
+.tag-chip button > svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* 平时什么都不画的按钮：指针停在上面时衬一层底色。 */
+.tb-btn:hover:not(:disabled),
+.date-title:hover:not(:disabled),
+.recent-item:hover,
+.history-item:hover,
+.stats-choice button:hover,
+.stats-longest button:hover,
+.cited-entry:hover,
+.cited-list button:hover,
+.cited-ranking button:hover,
+.side-item:hover,
+.side-twisty:hover,
+.article-row:hover,
+.menu-item:hover,
+.color-cell:hover,
+.date-cell:hover,
+.cite-back:hover,
+.paste-options > button:hover,
+.save-state.dirty:hover,
+.zoom-value:hover {
+  background: var(--bg-hover);
+}
+
+/* 开着的、选着的那一个。 */
+.icon-btn.toggle.on,
+.tb-btn.on,
+.menu-item.on,
+.stats-choice button.on,
+.paste-options > button.on {
+  background: var(--accent-weak);
+  color: var(--accent);
+}
+
+/* 列表里正显示着的那一行。 */
+.history-item.active,
+.side-item.active,
+.article-row.active {
+  background: var(--bg-active);
+}
+
+/* 用键盘走到的那个按钮。 */
+.btn:focus-visible,
+.icon-btn:focus-visible,
+.meta-stars > button:focus-visible,
+.tb-btn:focus-visible,
+.tb-select:focus-visible,
+.cite-back:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* 浮在上面的框。 */
+.menu,
+.paste-options,
+.findbar {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elev);
+  box-shadow: var(--shadow-pop);
 }
 
 /* ---- 欢迎页 -------------------------------------------------------------- */
@@ -471,20 +522,12 @@ mark {
   grid-template-areas: 'name time' 'path path';
   column-gap: 12px;
   padding: 7px 10px;
-  border: none;
   border-radius: 7px;
-  background: none;
   text-align: left;
-}
-.recent-item:hover {
-  background: var(--bg-hover);
 }
 .recent-name {
   grid-area: name;
   font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .recent-time {
   grid-area: time;
@@ -495,11 +538,7 @@ mark {
   grid-area: path;
   color: var(--text-3);
   font-size: 12px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   direction: rtl;
-  text-align: left;
 }
 .welcome-foot {
   margin-top: 18px;
@@ -623,9 +662,6 @@ mark {
   margin: 2px 0 14px !important;
   color: var(--text-3);
   font-size: 12px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .pw-input {
@@ -636,10 +672,6 @@ mark {
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
   background: var(--bg-input);
-}
-.pw-input:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-weak);
 }
 .pw-input input {
   flex: 1;
@@ -663,9 +695,7 @@ mark {
 }
 .tabs button {
   padding: 6px 12px;
-  border: none;
   border-bottom: 2px solid transparent;
-  background: none;
   color: var(--text-2);
 }
 .tabs button.active {
@@ -695,10 +725,6 @@ mark {
 }
 .manage-name {
   flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .manage-count {
   margin-right: 6px;
@@ -780,16 +806,8 @@ mark {
   flex-direction: column;
   width: 100%;
   padding: 6px 10px;
-  border: none;
   border-radius: 5px;
-  background: none;
   text-align: left;
-}
-.history-item:hover {
-  background: var(--bg-hover);
-}
-.history-item.active {
-  background: var(--bg-active);
 }
 .history-item.thinned .history-time {
   color: var(--text-3);
@@ -900,20 +918,11 @@ mark {
 .stats-choice button {
   height: 24px;
   padding: 0 10px;
-  border: none;
-  background: none;
   color: var(--text-2);
   font-size: 12px;
 }
 .stats-choice button + button {
   border-left: 1px solid var(--border-strong);
-}
-.stats-choice button:hover {
-  background: var(--bg-hover);
-}
-.stats-choice button.on {
-  background: var(--accent-weak);
-  color: var(--accent);
 }
 
 .stats-totals {
@@ -962,25 +971,33 @@ mark {
   column-gap: var(--gap);
   margin-left: var(--side);
 }
-.stats-month {
+.stats-month,
+.cited-year {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: flex-end;
+}
+.stats-month {
   height: 104px;
 }
-.stats-month-words {
+.stats-month-words,
+.cited-year-count {
   font-size: 11px;
   line-height: 16px;
   color: var(--text-2);
   white-space: nowrap;
 }
-.stats-month i {
-  width: 24px;
+.stats-month i,
+.cited-year i {
   border-radius: 4px 4px 0 0;
   background: var(--accent);
 }
-.stats-month:hover i {
+.stats-month i {
+  width: 24px;
+}
+.stats-month:hover i,
+.cited-year:hover:not(:disabled) i {
   background: var(--accent-hover);
 }
 .stats-month .stats-tick {
@@ -1071,14 +1088,9 @@ mark {
   width: calc(100% + 12px);
   margin: 0 -6px;
   padding: 2px 6px;
-  border: none;
   border-radius: 5px;
-  background: none;
   text-align: left;
   font-variant-numeric: tabular-nums;
-}
-.stats-longest button:hover {
-  background: var(--bg-hover);
 }
 .stats-longest button > span {
   flex: none;
@@ -1091,10 +1103,6 @@ mark {
 }
 .stats-longest button > .stats-longest-title {
   flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   color: var(--text);
 }
 
@@ -1116,27 +1124,14 @@ mark {
   width: calc(100% + 16px);
   margin: 0 -8px;
   padding: 5px 8px;
-  border: none;
   border-radius: 6px;
-  background: none;
   text-align: left;
-}
-.cited-entry:hover,
-.cited-list button:hover,
-.cited-ranking button:hover {
-  background: var(--bg-hover);
 }
 /* 从这一行去了别处、又回来：看得出刚才点的是它。 */
 .cited-list button:focus,
 .cited-ranking button:focus {
   outline: none;
   background: var(--bg-active);
-}
-.cited-title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .cited-date {
   flex: none;
@@ -1176,27 +1171,10 @@ mark {
   flex: 1 0 34px;
   max-width: 60px;
   height: 132px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-end;
-  padding: 0;
-  border: none;
-  background: none;
   font-variant-numeric: tabular-nums;
-}
-.cited-year-count {
-  font-size: 11px;
-  line-height: 16px;
-  color: var(--text-2);
 }
 .cited-year i {
   width: 26px;
-  border-radius: 4px 4px 0 0;
-  background: var(--accent);
-}
-.cited-year:hover:not(:disabled) i {
-  background: var(--accent-hover);
 }
 /* 选了一年：别的年份淡下去。 */
 .cited-years:has(.on) .cited-year:not(.on) i {
@@ -1293,7 +1271,6 @@ mark {
   padding: 12px 20px;
   border-radius: 10px;
   background: var(--bg-elev);
-  color: var(--text);
   box-shadow: var(--shadow-pop);
 }
 @keyframes busy-in {
@@ -1354,15 +1331,16 @@ mark {
   height: 100%;
   display: grid;
   /*
-   * 左栏、中栏的宽度：想要的宽度（--sidebar-w、--list-w：来自偏好，拖分隔线时直接改）先过一道“窗口放得下”。
-   * 谁也不窄过自己的最小宽度；地方不够时先收右栏，右栏到了最小宽度再收中栏，最后才收左栏。
-   * 这样两条分隔线永远一左一右、都在窗口里，哪一栏都不会被挤没——不管偏好里存的是什么、窗口被拉成多窄。
-   * 和 src/shared/layout.ts 的 shownColumns 是同一个算法（各个最小宽度也是它经 Workspace 传进来的）：改一边就要改另一边。
+   * 左栏、中栏想要多宽就多宽（--sidebar-w、--list-w：来自偏好，拖分隔线时直接改），但要窗口放得下：三栏谁也不窄过自己的最小宽度，
+   * 地方不够时先收右栏，右栏到了最窄再收中栏，最后才收左栏。这样两条分隔线永远一左一右、都在窗口里，哪一栏都不会被挤没。
+   * 这条规则只写在这里，各个数字来自 src/shared/layout.ts。
    */
-  --columns-room: calc(100% - 2 * var(--splitter-w) - var(--editor-min));
-  --sidebar-shown: max(var(--sidebar-min), min(var(--sidebar-w), var(--columns-room) - var(--list-min)));
-  --list-shown: max(var(--list-min), min(var(--list-w), var(--columns-room) - var(--sidebar-shown)));
-  grid-template-columns: var(--sidebar-shown) var(--splitter-w) var(--list-shown) var(--splitter-w) minmax(0, 1fr);
+  grid-template-columns:
+    clamp(var(--sidebar-min), var(--sidebar-w), 100% - var(--list-min) - var(--editor-min) - 2 * var(--splitter-w))
+    var(--splitter-w)
+    minmax(var(--list-min), var(--list-w))
+    var(--splitter-w)
+    minmax(var(--editor-min), 1fr);
   /* 行高必须被限制在窗口高度内，否则内容一多，各栏会被撑开而不是各自滚动。 */
   grid-template-rows: minmax(0, 1fr);
   /* 中栏底部的合计（.list-foot）和右栏底部的状态栏（.statusbar）一样高，上沿的两条线才对得齐。 */
@@ -1383,10 +1361,6 @@ mark {
   bottom: 0;
   left: -3px;
   right: -3px;
-}
-body.resizing,
-body.resizing * {
-  cursor: col-resize !important;
 }
 
 /* ---- 侧边栏 -------------------------------------------------------------- */
@@ -1434,8 +1408,6 @@ body.resizing * {
   height: 18px;
   border: 1px solid var(--border-strong);
   border-radius: 9px;
-  background: none;
-  font-size: 11px;
   color: var(--text-2);
 }
 .side-empty {
@@ -1450,16 +1422,8 @@ body.resizing * {
   width: 100%;
   height: 28px;
   padding: 0 8px 0 10px;
-  border: none;
   border-radius: 6px;
-  background: none;
   text-align: left;
-}
-.side-item:hover {
-  background: var(--bg-hover);
-}
-.side-item.active {
-  background: var(--bg-active);
 }
 .side-icon {
   display: inline-flex;
@@ -1478,10 +1442,6 @@ body.resizing * {
 }
 .side-label {
   flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .side-count {
   font-size: 11px;
@@ -1493,18 +1453,10 @@ body.resizing * {
   gap: 0;
 }
 .side-twisty {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   width: 22px;
   height: 22px;
-  border: none;
   border-radius: 4px;
-  background: none;
   color: var(--text-3);
-}
-.side-twisty:hover {
-  background: var(--bg-hover);
 }
 .side-year-label {
   flex: 1;
@@ -1513,10 +1465,7 @@ body.resizing * {
   align-items: center;
   gap: 7px;
   height: 100%;
-  border: none;
-  background: none;
   text-align: left;
-  padding: 0;
 }
 
 /* ---- 文章列表 ------------------------------------------------------------ */
@@ -1543,10 +1492,6 @@ body.resizing * {
   border: 1px solid var(--border-strong);
   border-radius: 7px;
   background: var(--bg-input);
-}
-.search-box:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-weak);
 }
 .search-icon {
   color: var(--text-3);
@@ -1581,7 +1526,6 @@ body.resizing * {
 }
 /* 连方形按钮都放不下（字体特别宽的系统上）：排序方式那一格再让一点。 */
 .list-tools[data-tight] .mini-select {
-  flex: 0 1 auto;
   min-width: 0;
   text-overflow: ellipsis;
 }
@@ -1627,18 +1571,12 @@ body.resizing * {
   overflow: hidden;
   overflow-wrap: anywhere;
 }
-.chip button {
+.chip button,
+.tag-chip button {
   flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   width: 16px;
   height: 16px;
-  padding: 0; /* 按钮默认的内边距会把里面的 × 挤成一个小点 */
-  border: none;
   border-radius: 8px;
-  background: none;
-  color: inherit;
 }
 .chip button:hover {
   background: color-mix(in srgb, var(--accent) 20%, transparent);
@@ -1664,9 +1602,7 @@ body.resizing * {
   flex: none;
   height: var(--foot-h);
   padding: 0 12px;
-  border: none;
   border-top: 1px solid var(--border);
-  background: none;
   font-size: 11px;
   line-height: calc(var(--foot-h) - 1px);
   color: var(--text-3);
@@ -1712,17 +1648,9 @@ body.resizing * {
   height: calc(100% - 4px);
   margin: 2px 6px;
   padding: 8px 10px;
-  border: none;
   border-radius: 7px;
-  background: none;
   text-align: left;
   overflow: hidden;
-}
-.article-row:hover {
-  background: var(--bg-hover);
-}
-.article-row.active {
-  background: var(--bg-active);
 }
 .row-title {
   display: flex;
@@ -1734,10 +1662,6 @@ body.resizing * {
 }
 .row-title-text {
   flex: 1 1 3em;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .row-title-text.untitled {
   color: var(--text-3);
@@ -1827,22 +1751,15 @@ body.resizing * {
  * 剩下的地方连两三个字都显示不下，标签就干脆不显示（不然只会露出半截省略号）。标签让完了，类别名才缩短，同样用省略号。
  */
 .row-cat {
-  flex: 0 1 auto;
-  min-width: 0;
   padding: 0 6px;
   border-radius: 4px;
   background: var(--bg-hover);
   font-size: 11px;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .row-tags {
   flex: 1 1 0;
-  min-width: 0;
   container: row-tags / inline-size;
   font-size: 11px;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .row-tag {
   color: var(--accent);
@@ -1901,23 +1818,10 @@ body.resizing * {
   background: var(--border);
 }
 .tb-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   /* 比高窄一点：默认大小的窗口里，整排按钮（连同图片、表格、聊天记录、引用、批注）要排得下一行；编辑区最窄时要排得下两行 */
   width: 23px;
   height: 28px;
-  border: none;
   border-radius: 5px;
-  background: transparent;
-  color: var(--text);
-}
-.tb-btn:hover:not(:disabled) {
-  background: var(--bg-hover);
-}
-.tb-btn.on {
-  background: var(--accent-weak);
-  color: var(--accent);
 }
 /* 格式刷一直拿着（双击按钮）：多一圈边框，和“刷一次就放下”区分开。 */
 .tb-btn.on[data-mode='sticky'] {
@@ -1948,10 +1852,6 @@ body.resizing * {
 }
 .tb-select-label {
   flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   text-align: left;
 }
 .tb-select-label.is-default {
@@ -1968,33 +1868,30 @@ body.resizing * {
   left: 0;
   z-index: 50;
 }
-.popover.right {
-  left: auto;
-  right: 0;
-}
 .menu {
   min-width: 180px;
   padding: 5px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-elev);
-  box-shadow: var(--shadow-pop);
 }
 .menu-scroll {
   max-height: 340px;
   overflow-y: auto;
 }
-.menu-filter {
+.menu-filter,
+.find-input {
   width: 100%;
-  height: 28px;
-  margin-bottom: 5px;
+  min-width: 0;
   padding: 0 8px;
   border: 1px solid var(--border-strong);
   border-radius: 5px;
   background: var(--bg-input);
   outline: none;
 }
-.menu-filter:focus {
+.menu-filter {
+  height: 28px;
+  margin-bottom: 5px;
+}
+.menu-filter:focus,
+.find-input:focus {
   border-color: var(--accent);
 }
 .menu-item {
@@ -2004,18 +1901,9 @@ body.resizing * {
   width: 100%;
   min-height: 28px;
   padding: 3px 10px;
-  border: none;
   border-radius: 5px;
-  background: none;
   text-align: left;
   white-space: nowrap;
-}
-.menu-item:hover {
-  background: var(--bg-hover);
-}
-.menu-item.on {
-  background: var(--accent-weak);
-  color: var(--accent);
 }
 .menu-item.muted {
   color: var(--text-2);
@@ -2041,15 +1929,13 @@ body.resizing * {
 .menu-empty {
   padding: 10px;
   color: var(--text-3);
-  font-size: 12px;
-  white-space: normal;
 }
 .menu-title {
   padding: 2px 4px 0;
   font-weight: 600;
 }
 .menu-note {
-  margin: 4px 4px 8px !important;
+  margin: 4px 4px 8px;
   font-size: 12px;
   line-height: 1.55;
   color: var(--text-2);
@@ -2080,7 +1966,7 @@ body.resizing * {
 /* 字的颜色和底色。菜单里的每一格是一个画成那样的 A；工具栏按钮上的那个，下面多一道字的颜色的横线。 */
 .tb-color .tb-btn > span,
 .color-cell > span {
-  width: 18px;
+  width: 16px;
   padding-block: 0;
   border-radius: 4px;
   font-size: 14px;
@@ -2104,22 +1990,13 @@ body.resizing * {
   padding: 2px 5px 5px;
 }
 .color-cell {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   width: 28px;
   height: 28px;
-  padding: 0;
-  border: none;
   border-radius: 6px;
-  background: none;
 }
 .color-cell > span {
   width: 22px;
   line-height: 22px;
-}
-.color-cell:hover {
-  background: var(--bg-hover);
 }
 .color-cell.on {
   box-shadow: inset 0 0 0 1.5px var(--accent);
@@ -2128,24 +2005,15 @@ body.resizing * {
 .cite-menu {
   width: 300px;
 }
-.cite-menu .menu-item:disabled {
-  opacity: 0.4;
-}
 .cite-menu .menu-note {
-  margin: 2px 10px 4px !important;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  margin: 2px 10px 4px;
 }
 .cite-menu .cite-style-title {
-  margin-top: 6px !important;
+  margin-top: 6px;
   color: var(--text-3);
 }
 .cite-example {
-  min-width: 0;
   max-width: 62%;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .check-item .check-box {
   display: inline-flex;
@@ -2212,12 +2080,11 @@ body.resizing * {
   inset: 0 5px 0 auto;
   margin: auto;
 }
-.date-field .icon-btn {
-  padding: 0;
-}
-.date-field svg {
+.date-field .icon-btn > svg {
   width: 14px;
   height: 14px;
+}
+.date-field svg {
   fill: none;
   stroke: currentColor;
   stroke-width: 2;
@@ -2225,12 +2092,10 @@ body.resizing * {
   stroke-linejoin: round;
 }
 .date-picker {
-  position: fixed;
   position-anchor: --date-field;
   position-area: bottom span-right;
   position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline, --date-right, --date-left;
   position-visibility: anchors-visible;
-  inset: auto;
   margin: 4px 0;
   display: flex;
   gap: 8px;
@@ -2249,13 +2114,8 @@ body.resizing * {
 .date-title {
   height: 24px;
   padding: 0 8px;
-  border: none;
   border-radius: 5px;
-  background: none;
   font-weight: 600;
-}
-.date-title:hover:not(:disabled) {
-  background: var(--bg-hover);
 }
 /* 三种页面（日子、月份、年份）一样大：换来换去，框的大小不变。 */
 .date-grid {
@@ -2276,18 +2136,12 @@ body.resizing * {
   color: var(--text-3);
 }
 .date-cell {
-  padding: 0;
-  border: none;
   border-radius: 5px;
-  background: none;
   font-variant-numeric: tabular-nums;
 }
 .date-grid:not(.days) > .date-cell {
   height: 32px;
   margin: auto 3px;
-}
-.date-cell:hover {
-  background: var(--bg-hover);
 }
 .date-cell.outside {
   color: var(--text-3);
@@ -2361,25 +2215,11 @@ body.resizing * {
   min-width: 0;
   height: 24px;
   padding: 0 8px 0 6px;
-  border: none;
   border-radius: 5px;
-  background: none;
   color: var(--accent);
 }
 .cite-back > svg {
   flex: none;
-}
-.cite-back > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.cite-back:hover {
-  background: var(--bg-hover);
-}
-.cite-back:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
 }
 .cite-trail .icon-btn {
   margin-left: auto;
@@ -2424,11 +2264,6 @@ body.resizing * {
 }
 .banner > span {
   flex: 1 1 16em;
-}
-.banner.warn {
-  background: var(--warn-bg);
-  border-color: var(--warn-border);
-  color: var(--warn-text);
 }
 
 .page {
@@ -2505,12 +2340,6 @@ body.resizing * {
 .tag-chip > svg {
   flex: none;
 }
-.meta-pill > span,
-.tag-chip-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .meta-pill:hover:not(:disabled) {
   border-color: var(--border-strong);
 }
@@ -2521,7 +2350,6 @@ body.resizing * {
   background: none;
   color: var(--text);
   max-width: 180px;
-  font-size: 12px;
   text-overflow: ellipsis;
 }
 .meta-pill.meta-time {
@@ -2539,15 +2367,9 @@ body.resizing * {
   padding: 0 6px;
 }
 .meta-stars > button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   width: 16px;
   height: 100%;
-  padding: 0;
-  border: none;
   border-radius: 4px;
-  background: none;
   color: var(--star-off);
 }
 .meta-stars > .on {
@@ -2581,17 +2403,6 @@ body.resizing * {
   white-space: nowrap;
 }
 .tag-chip button {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  padding: 0;
-  border: none;
-  border-radius: 8px;
-  background: none;
-  color: inherit;
   opacity: 0.6;
 }
 .tag-chip button:hover {
@@ -2607,7 +2418,6 @@ body.resizing * {
   white-space: nowrap;
   border: 1px dashed var(--border-strong);
   border-radius: 12px;
-  background: none;
   color: var(--text-2);
 }
 .meta-add:hover {
@@ -2632,27 +2442,14 @@ body.resizing * {
   display: flex;
   gap: 2px;
   padding: 3px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-elev);
-  box-shadow: var(--shadow-pop);
   font-size: 12px;
 }
 .paste-options > button {
   height: 22px;
   padding: 0 9px;
-  border: none;
   border-radius: 5px;
-  background: none;
   color: var(--text-2);
   white-space: nowrap;
-}
-.paste-options > button:hover {
-  background: var(--bg-hover);
-}
-.paste-options > button.on {
-  background: var(--accent-weak);
-  color: var(--accent);
 }
 
 /* 查找条 */
@@ -2667,17 +2464,12 @@ body.resizing * {
   align-items: flex-start;
   gap: 2px;
   padding: 6px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-elev);
-  box-shadow: var(--shadow-pop);
 }
 /*
  * 两行（查找、替换）共用两列：左边是输入框，右边是各自的那一组按钮。
  * 输入框平时 210px；地方不够时两行的输入框一起变窄，始终一样宽、左右对齐。
  */
 .find-rows {
-  flex: 0 1 auto;
   min-width: 0;
   display: grid;
   grid-template-columns: minmax(72px, 210px) auto;
@@ -2693,17 +2485,7 @@ body.resizing * {
   gap: 3px;
 }
 .find-input {
-  width: 100%;
-  min-width: 0;
   height: 26px;
-  padding: 0 8px;
-  border: 1px solid var(--border-strong);
-  border-radius: 5px;
-  background: var(--bg-input);
-  outline: none;
-}
-.find-input:focus {
-  border-color: var(--accent);
 }
 .find-count {
   min-width: 58px;
@@ -2747,7 +2529,6 @@ body.resizing * {
   overflow: hidden;
 }
 .status-left > * {
-  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2764,7 +2545,6 @@ body.resizing * {
 .statusbar > .save-state,
 .statusbar > .zoom {
   flex: none;
-  overflow: visible;
 }
 .status-dim {
   color: var(--text-3);
@@ -2775,10 +2555,7 @@ body.resizing * {
   gap: 4px;
   height: 22px;
   padding: 0 6px;
-  border: none;
   border-radius: 4px;
-  background: none;
-  color: var(--text-2);
 }
 .status-link:hover {
   background: var(--bg-hover);
@@ -2787,20 +2564,13 @@ body.resizing * {
 .status-link > svg {
   flex: none;
 }
-.status-link-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .save-state {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   height: 22px;
   padding: 0 8px;
-  border: none;
   border-radius: 4px;
-  background: none;
   color: var(--text-3);
 }
 .save-dot {
@@ -2812,9 +2582,6 @@ body.resizing * {
 }
 .save-state.dirty {
   color: var(--text);
-}
-.save-state.dirty:hover {
-  background: var(--bg-hover);
 }
 .save-state.dirty .save-dot {
   background: var(--dirty);
@@ -2837,14 +2604,9 @@ body.resizing * {
 .zoom-value {
   min-width: 44px;
   height: 22px;
-  border: none;
+  padding: 0 6px;
   border-radius: 4px;
-  background: none;
-  color: var(--text-2);
   font-variant-numeric: tabular-nums;
-}
-.zoom-value:hover {
-  background: var(--bg-hover);
 }
 
 /* ---- 文档本身 ------------------------------------------------------------ */
@@ -2854,7 +2616,6 @@ body.resizing * {
   isolation: isolate; /* 里面叠起来的东西（有底色的字）只在正文里排高低，不会盖到查找条这些上面去 */
   outline: none;
   white-space: pre-wrap;
-  word-wrap: break-word;
   overflow-wrap: anywhere;
   font-family: var(--doc-font);
   font-size: var(--doc-size, 12pt);
@@ -2871,17 +2632,15 @@ body.resizing * {
   font-variant-ligatures: none;
   cursor: text;
 }
-.jp-doc p {
-  margin: 0;
-}
 .jp-doc ul,
 .jp-doc ol {
   margin: 0;
   padding-left: 2em;
 }
 .jp-doc li > p {
-  margin: 0;
+  margin: 0; /* 历史版本的预览在对话框里，那里的段落之间有空 */
 }
+/* 编号列表里的圆点列表，浏览器自己会多换一种圆点：只按圆点列表套了几层来换。 */
 .jp-doc ul ul {
   list-style-type: circle;
 }
@@ -3033,10 +2792,8 @@ body.resizing * {
   font-size: var(--doc-size, 12pt);
   line-height: 1.45;
   white-space: pre-wrap;
-  color: inherit;
 }
 .jp-note-input {
-  margin: 0;
   padding: 0;
   border: none;
   outline: none;
@@ -3044,7 +2801,6 @@ body.resizing * {
   resize: none;
   overflow: hidden;
   field-sizing: content; /* 写多少字就多高 */
-  cursor: text;
 }
 .jp-note-input::placeholder {
   color: color-mix(in srgb, var(--note) 55%, transparent);
@@ -3071,9 +2827,7 @@ body.resizing * {
   align-items: center;
   height: 20px;
   padding: 0 5px;
-  border: none;
   border-radius: 4px;
-  background: none;
   color: var(--text-2);
   white-space: nowrap;
 }
@@ -3144,9 +2898,6 @@ body.resizing * {
 }
 .ProseMirror-focused .ProseMirror-gapcursor {
   display: block;
-}
-.history-doc .jp-doc {
-  min-height: 0;
 }
 
 /* ---- 物体：图片、表格、聊天记录（见 editor/figure.ts） ------------------- */
@@ -3295,7 +3046,6 @@ body.resizing * {
   vertical-align: top;
 }
 .jp-table th {
-  font-weight: 700;
   background: color-mix(in srgb, var(--text-doc) 6%, transparent);
 }
 /* 选中的几个格子（拖着鼠标跨格子选的） */
@@ -3390,7 +3140,6 @@ body.resizing * {
 .jp-chat-time > span {
   padding: 0 0.4em;
   border-radius: 4px;
-  cursor: default;
 }
 .jp-doc[contenteditable='true'] .jp-chat-time > span {
   cursor: pointer;
@@ -3409,7 +3158,6 @@ body.resizing * {
   border-radius: 4px;
   background: var(--bg-input);
   color: var(--text);
-  font: inherit;
 }
 .jp-chat-time input {
   padding: 0 1.5em 0 0.3em;
@@ -3518,7 +3266,6 @@ body.resizing * {
 .grid-cell {
   width: 16px;
   height: 16px;
-  padding: 0;
   border: 1px solid var(--border-strong);
   border-radius: 2px;
   background: var(--bg-page);
@@ -3528,14 +3275,13 @@ body.resizing * {
   background: var(--accent-weak);
 }
 .table-grid .menu-note {
-  margin: 8px 0 0 !important;
+  margin: 8px 0 0;
   text-align: center;
 }
 .table-menu {
   width: 210px;
 }
-.table-menu .menu-item:disabled,
-.chat-menu .menu-item:disabled {
+.menu-item:disabled {
   opacity: 0.4;
 }
 
@@ -3566,7 +3312,6 @@ body.resizing * {
 .chat-bubble {
   min-width: 76px;
   padding: 4px 10px;
-  border: none;
   border-radius: 5px;
   background: var(--chat-them);
   color: var(--text-doc);
@@ -3581,7 +3326,7 @@ body.resizing * {
   margin-top: 8px;
 }
 .chat-picker > .menu-note {
-  margin: 8px 0 !important;
+  margin: 8px 0;
 }
 .chat-picker > .btn {
   width: 100%;
@@ -3601,9 +3346,6 @@ body.resizing * {
   border: 1px dashed var(--border-strong);
   border-radius: 8px;
   text-align: center;
-}
-.shot-drop > p {
-  margin: 0;
 }
 /* 左边截图，右边认出来的对话，各滚各的；对话框本身不滚。 */
 .modal-body:has(> .shot) {
@@ -3655,9 +3397,6 @@ body.resizing * {
   gap: 8px;
   min-height: 0;
 }
-.shot-side > .hint {
-  margin: 0;
-}
 .shot-fields {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -3694,7 +3433,6 @@ body.resizing * {
   border-radius: 6px;
   background: var(--chat-them);
   color: var(--text-doc);
-  font: inherit;
   line-height: 1.5;
   resize: none;
 }
@@ -3707,7 +3445,6 @@ body.resizing * {
 }
 .shot-line > textarea:focus {
   outline: 2px solid var(--accent);
-  outline-offset: 0;
 }
 .shot-time {
   display: flex;

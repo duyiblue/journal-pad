@@ -258,7 +258,7 @@ const Row = memo(function Row(props: { row: ShotRow; dispatch: React.Dispatch<Ac
               edit({ label: null, time: null });
             }}
           >
-            <X size={13} />
+            <X />
           </button>
         </div>
       )}
@@ -273,10 +273,10 @@ const Row = memo(function Row(props: { row: ShotRow; dispatch: React.Dispatch<Ac
           onChange={(e) => edit({ text: e.target.value })}
         />
         <button className="icon-btn subtle" title={t.chat.ops.switchSide} disabled={removed} onClick={() => edit({ side: otherSide(side) })} data-testid="shot-switch">
-          <ArrowLeftRight size={13} />
+          <ArrowLeftRight />
         </button>
         <button className="icon-btn subtle" title={removed ? m.putBack : t.chat.remove} onClick={() => edit({ removed: !removed })} data-testid="shot-remove">
-          {removed ? <Undo2 size={13} /> : <X size={13} />}
+          {removed ? <Undo2 /> : <X />}
         </button>
       </div>
       {note && (

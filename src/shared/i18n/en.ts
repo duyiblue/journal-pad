@@ -216,7 +216,6 @@ export const en: Messages = {
     noSession: 'No file is open',
     decideRecoveryFirst: 'Please first decide whether to recover the unsaved changes from last time',
     invalidArg: 'Invalid argument',
-    invalidPath: 'Invalid path',
     invalidQuery: 'Invalid search text',
     alreadyOpening: 'This file is already being opened',
     notInRecent: 'This file isn’t in the list of recent files',

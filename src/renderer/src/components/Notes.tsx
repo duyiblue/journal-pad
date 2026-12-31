@@ -7,11 +7,12 @@
  */
 
 import { Eye, EyeOff, Pencil, Trash2 } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { elapsed, formatStamp, formatStampDate, stampDay, toLocalStamp } from '../../../shared/time';
 import { NOTE_MAX_CHARS, type ArticleMeta } from '../../../shared/types';
 import { deleteNote, toggleNotes } from '../actions';
+import { afterRelease } from '../afterRelease';
 import { brief } from '../editor/citation';
 import { controller, type NoteGroupView, type NotesView, type NoteView } from '../editor/controller';
 import { useT } from '../i18n';
@@ -42,28 +43,6 @@ function NoteInput({ note }: { note: NoteView }): React.JSX.Element {
     input.closest('.jp-note')?.scrollIntoView({ block: 'nearest' });
   }, []);
 
-  // 点了别处，等鼠标松开再收起输入框：一收起来，下面的东西就往上移，松手时指针已经不在按下的那个按钮上，那一下就点空了。
-  const { id } = note;
-  const pressed = useRef(false);
-  const left = useRef(false);
-  useEffect(() => {
-    const down = (): void => {
-      pressed.current = true;
-    };
-    const up = (): void => {
-      pressed.current = false;
-      if (left.current) setTimeout(() => finish(id));
-    };
-    window.addEventListener('pointerdown', down, true);
-    window.addEventListener('pointerup', up, true);
-    window.addEventListener('pointercancel', up, true);
-    return () => {
-      window.removeEventListener('pointerdown', down, true);
-      window.removeEventListener('pointerup', up, true);
-      window.removeEventListener('pointercancel', up, true);
-    };
-  }, [id]);
-
   return (
     <textarea
       ref={ref}
@@ -78,14 +57,11 @@ function NoteInput({ note }: { note: NoteView }): React.JSX.Element {
         setText(e.target.value);
         controller.writeNote(e.target.value);
       }}
-      onFocus={() => {
-        left.current = false;
-      }}
-      onBlur={(e) => {
-        if (document.activeElement === e.currentTarget) return; // 只是切到了别的软件：回来接着写
-        if (pressed.current) left.current = true;
-        else finish(id);
-      }}
+      onBlur={() =>
+        afterRelease(() => {
+          if (document.activeElement !== ref.current) finish(note.id); // 焦点还记在这里的，只是切到了别的软件：回来接着写
+        })
+      }
       onKeyDown={(e) => {
         if (imeKey(e)) return;
         if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || e.ctrlKey))) {

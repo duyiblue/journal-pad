@@ -127,7 +127,7 @@ export function CitedDialog({ dialog }: { dialog: CitedState }): React.JSX.Eleme
           <span className="chip" data-testid="cited-chip">
             <span className="chip-text">{t.time.year(year)}</span>
             <button onClick={() => openDialog(ofYear(dialog, undefined))} title={t.list.removeFilter}>
-              <X size={12} />
+              <X />
             </button>
           </span>
         )}

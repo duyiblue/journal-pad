@@ -299,7 +299,7 @@ function FileStats({ dialog }: { dialog: StatsState }): React.JSX.Element {
             {data && (
               <>
                 <button className="icon-btn subtle" title={m.previousYear} disabled={shown === 0} onClick={() => turn(shown - 1)} data-testid="stats-year-prev">
-                  <ChevronLeft size={15} />
+                  <ChevronLeft />
                 </button>
                 <strong data-testid="stats-year">{t.time.year(Number(data.year))}</strong>
                 <button
@@ -309,7 +309,7 @@ function FileStats({ dialog }: { dialog: StatsState }): React.JSX.Element {
                   onClick={() => turn(shown + 1)}
                   data-testid="stats-year-next"
                 >
-                  <ChevronRight size={15} />
+                  <ChevronRight />
                 </button>
                 <span className="hint" data-testid="stats-year-total">
                   {basis === 'date' ? m.dateSummary(data.total.entries, data.total.added) : m.writingSummary(data.total.added, data.total.removed)}

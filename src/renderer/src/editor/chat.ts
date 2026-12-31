@@ -26,6 +26,7 @@ import { Decoration, DecorationSet, type EditorView, type NodeView, type ViewMut
 import { t } from '../../../shared/i18n';
 import { formatStamp, inputValueToStamp, isValidStamp, stampDay } from '../../../shared/time';
 import type { ChatOp, ChatSide } from '../../../shared/types';
+import { afterRelease } from '../afterRelease';
 import { addDatePicker } from '../datePicker';
 import { imeKey } from '../ime';
 import { addGrip, addResizeHandles, deleteFigure, dispatchPaste, figureOf, figurePosOf, onFigureControl, paragraphAfter } from './figure';
@@ -339,9 +340,7 @@ function timeBox(view: EditorView, { id, day }: TimeEdit, time: string | null): 
   row.addEventListener('focusout', (event) => {
     // 还在这几个框里，或者只是切到了别的软件（去看一眼是几点说的）：接着改
     if (row.contains(event.relatedTarget as Element | null) || row.contains(document.activeElement)) return;
-    // 点了别处，等鼠标松开再收起：没有标上的，一收起来下面的东西就往上移，按着的时候移，那一下会点空，或者选中一截字
-    if (document.querySelector(':active')) window.addEventListener('pointerup', () => setTimeout(close), { once: true, capture: true });
-    else close();
+    afterRelease(close);
   });
   return row;
 }

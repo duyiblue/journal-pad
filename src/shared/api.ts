@@ -17,6 +17,7 @@ import type {
   DayWords,
   DocJson,
   IpcResult,
+  Offer,
   OpenResult,
   Prefs,
   RecentFile,
@@ -50,14 +51,14 @@ export interface InvokeApi {
   copyLink(href: string): void;
 
   // ---- 文件 ----
-  /** 弹出“新建文件”保存对话框；选定路径后由主进程发 request-create 事件。 */
+  /** 弹出“新建文件”保存对话框；选定路径后由主进程发 offer 事件。 */
   startNewFile(): void;
-  /** 弹出“打开文件”对话框；选定路径后由主进程发 request-open 事件。 */
+  /** 弹出“打开文件”对话框；选定路径后由主进程发 offer 事件。 */
   startOpenFile(path?: string): void;
   createFile(path: string, password: string): OpenResult;
   openFile(path: string, password: string): OpenResult;
   /** 用户关掉了这个路径的密码框（没有打开 / 新建成）：这个窗口又空出来了。 */
-  releaseOffer(kind: 'open' | 'create', path: string): void;
+  releaseOffer(offer: Offer): void;
   /** 保存。遇到需要确认的情况（文件被外部改动等）由主进程弹框询问；用户取消时抛 CANCELLED。 */
   save(): SaveResult;
   saveAs(): SaveResult | null;
@@ -206,10 +207,8 @@ export type Command =
 
 export interface EventMap {
   command: Command;
-  /** 请显示“输入密码以打开”对话框。 */
-  'request-open': string;
-  /** 请显示“为新文件设置密码”对话框。 */
-  'request-create': string;
+  /** 请为这个文件显示密码框。 */
+  offer: Offer;
   /** 文件名、脏标记等变化。 */
   'session-info': SessionInfo;
   /** 主进程要求把编辑器里还没同步的内容立刻送过来；处理完须调用 flushDone(token, unsynced)。 */

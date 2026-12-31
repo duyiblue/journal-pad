@@ -230,12 +230,11 @@ These were all learned the hard way; please keep them when changing the interfac
   What is shown is the wanted widths passed through “it has to fit”: no column goes below its minimum width, and when space runs out the editor gives way first,
   then the entry list, and only then the sidebar. So whatever the preferences hold and however narrow the window gets, both splitters stay inside the window in order
   and no column disappears; the wanted widths are left alone, and the columns return to them when the window widens.
-  The rule is `shownColumns` in `src/shared/layout.ts`, and the page is laid out by the style sheet itself with the same arithmetic
-  (`.workspace` in `app.css`; `Workspace` hands it the minimum widths), so it holds on every layout pass without any script having to run. Change the two together:
-  `tests/e2e/layout.e2e.ts` compares the page against `shownColumns` across window widths and random drags.
+  The rule exists only in the style sheet (`.workspace` in `app.css`), so it holds on every layout pass without any script having to run; the numbers in it come from `src/shared/layout.ts`
+  (`Workspace` hands them over). `tests/e2e/layout.e2e.ts` checks it in the running app, across window widths and random drags.
   The window’s minimum width (`WINDOW_MIN_WIDTH`) must leave room for the three minimum widths and for the default widths (`tests/unit/layout.test.ts`).
-  While a splitter is dragged, `Splitter` writes the CSS variable on the workspace element directly, so the column follows the pointer without React re-rendering anything,
-  and stores the preference on release; `dragColumn` limits the width to what can be shown, so what is stored is what was on screen.
+  While a splitter is dragged, `Splitter` only writes the width the pointer asks for into the CSS variable on the workspace element, so the column follows the pointer without React re-rendering anything.
+  On release it measures how wide the column really is and stores that, so what is stored is what was on screen.
   The drag starts from the width actually shown (which may be less than the wanted one in a narrow window), or the line would jump.
   A press that turns into a drag is not a double-click: Chromium still fires `dblclick` when the second press of a quick pair ends far from where it began,
   so the splitter ignores a `dblclick` whose press moved more than a few pixels.
@@ -508,7 +507,7 @@ These were all learned the hard way; please keep them when changing the interfac
   *Writing* has no submit button, because a note that is lost for want of a click is the one thing that must not happen: what is typed syncs like the text, and leaving the input finishes the note.
   A new one left empty disappears without a trace; an old one that was emptied is put back first, and then the user is asked whether to delete it. Until then it is not gone for the main process either (`writtenNote`):
   a save or a crash at that moment keeps the old words. A new note counts as an old one as soon as a save has written it to the file (`keepNote`). Deleting always asks, since notes have no versions and no undo.
-  The input is taken away only once the mouse button is up: when it disappears on the press, everything below moves up and the click that caused it misses its target.
+  The input is taken away only once the mouse button is up (`afterRelease.ts`): when it disappears on the press, everything below moves up and the click that caused it misses its target.
   Whatever was selected in the text is collapsed to its end; otherwise the first key typed after coming back would replace the whole passage, or, after Select All, the whole entry.
   *What is counted.* A note changes neither `words` nor any version, and has its own numbers (`noteCount`, `noteWords`). “By day written” does count it, on the day it was written: that chart answers how much one wrote that day, and that includes notes.
   *Search* covers notes in both places with the same rules, and Find goes through them in the order they are on the page (`computeMatches`). This is why the `Notes` extension is listed after `Find` in `createExtensions`:
@@ -722,7 +721,7 @@ src/shared/      shared by the main process and the interface: types, text stati
                  entry dates, what a citation shows and where a text cites what (cite.ts),
                  which addresses a link can have (link.ts),
                  IPC interface definitions, the app’s names (brand.ts),
-                 the sizing rules of the three columns (layout.ts), image formats and limits (assets.ts)
+                 the sizes of the three columns (layout.ts), image formats and limits (assets.ts)
   i18n/          the two sets of interface strings: zh.ts (master), en.ts; current language t() / setLang()
 src/main/
   storage/       container.ts encrypted container · codec.ts plaintext layout · jpFile.ts reading and writing
@@ -774,8 +773,8 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   `install.test.ts` checks that `npm install` also fetches Electron itself (`postinstall`): its npm package no longer does that on its own, and without it `npm run dev` fails in a fresh clone, though not on a computer that already has it.
   `page.test.ts` checks which files count as the interface’s own: in folders with all kinds of names, and not when a URL leads elsewhere.
   `i18n.test.ts` checks the two sets of interface strings, and that no Chinese text has slipped outside the string catalogs in the source (see section 7).
-  `layout.test.ts` checks the sizing rules of the three columns (section 6): the limits are consistent with each other and with the window’s minimum width,
-  and under random preferences, window widths and drags the splitters stay in order inside the window and no column goes below its minimum.
+  `layout.test.ts` checks that the limits of the three columns (section 6) are consistent with each other and with the window’s minimum width.
+  `self-check.test.ts` breaks a save at each step (a wrong byte in what is encrypted or in what reaches the disk, a text in the wrong place): the save must fail, the old file stay as it was and the changes stay in memory.
   `vault-model.test.ts` is a model test of `Vault`: it performs random modifications (including notes and stars, operations squeezed into the middle of a save, failed saves, discards, and texts that use images),
   and at every step compares against a naive reference model: the content in memory, the various “changed” markers, which entries each one cites, what gets written to the file (every image a saved text uses is in it), and “if it crashed right now, could the file plus the recovery journal (and the images next to it) restore everything exactly”.
   150 seeds by default; run more with `VAULT_SEEDS=4000 VAULT_STEPS=200 npx vitest run tests/unit/vault-model.test.ts`, and replay one with `VAULT_ONLY=<seed>`, which prints the sequence of operations.
@@ -810,7 +809,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   and `chaos` (adding rejected syncs, failed saves, discards, permanent deletion, emptying the Trash, restoring versions, and find and replace).
   20 seeds per rhythm by default; run more with `FUZZ_SEEDS=300 npm run test:renderer -- fuzz`, and replay one with `FUZZ_ONLY=<seed>`, which prints the whole process.
 - `npm run test:e2e`: builds first, then uses Playwright to launch the real app and exercise it step by step: formatting and undo, dragging from selected text, every branch of saving / closing, recovery after `kill -9`, interface process crashes, categories / tags / stars / entry dates, what is lit in the sidebar and what each click there leaves, search and replace, version history, the Trash, selecting read-only text with the mouse, password changes, offline verification, starting from a folder with special characters in its name, performance with ten thousand entries,
-  and resizing the columns (`layout.e2e.ts`: the column follows the pointer before the button is released, double-click restores the default, and the page matches `shownColumns`, with the lines above the total and the status bar level, however the splitters are dragged and the window resized).
+  and resizing the columns (`layout.e2e.ts`: the column follows the pointer before the button is released, double-click restores the default, and the columns give way in the right order, with the lines above the total and the status bar level, however the splitters are dragged and the window resized).
   `narrow.e2e.ts` covers what happens when a column gets narrow: it measures in the running app how much room the full controls need, then checks just above and just below that point
   (in both languages) that nothing in the list header is ever clipped, that long category names wrap and then end in an ellipsis, that the stars in a row are shown all or not at all,
   and that the find bar and every popover stay inside the narrowest editor, at any zoom, without the page reporting an error.
@@ -856,6 +855,8 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
 - **Another language**: write a copy in `src/shared/i18n/` modeled on `en.ts`; add it to `Lang`, `LANGS`, `LANGUAGE_NAMES`, `HTML_LANG` and `CATALOGS` in `index.ts`,
   and teach `guessLang` to recognize it; add it to `chromiumLocale` in `main/app/language.ts`; add the matching language pack to `electronLanguages` in `electron-builder.yml`.
   The language picker, the menu and the switch on the welcome page are all listed from `LANGS` and need no changes.
+- **Another control like the ones there are**: use what they share. A dialog that is filled in and then submitted is a `FormDialog`, a question that needs a yes is `ask` in `actions.ts`, naming a new category or tag is `promptNew`.
+  A button starts out bare (`button` in `app.css`); the looks that several controls share are in one section near the top of that file, and so is the size of the icon in toolbar buttons and `.icon-btn`, which the components don’t set.
 - **New formats or nodes (superscript, headings)**: add the extension in `src/renderer/src/editor/extensions.ts`; the plain-text extraction in `src/shared/text.ts` must recognize the new node
   (an inline one must be listed in `INLINE_TYPES`, or the paragraph around it falls apart into several lines), and so must `doc_to_text` in `tools/decrypt.py`; update `docs/FILE_FORMAT.md`.
   The citation node (`editor/citation.ts`) is a worked example of an inline node with attributes, the colors (`editor/color.ts`) of marks with one.

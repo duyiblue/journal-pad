@@ -17,9 +17,6 @@ export const IMAGES_START = FILE_HEADER_SIZE;
 /** parseFileHeader 需要看到的最少字节数（文件头 + 长度前缀 + 认证标签）。 */
 const HEAD_PROBE_SIZE = FILE_HEADER_SIZE + 24;
 
-/** 核对时一次读回多少字节。 */
-const CHECK_CHUNK = 8 * 1024 * 1024;
-
 export async function readHeader(file: OpenFile): Promise<FileHeader> {
   return parseFileHeader(await file.read(0, Math.min(file.size, HEAD_PROBE_SIZE)));
 }
@@ -53,7 +50,8 @@ export async function writeVersion(
   tmp: string,
   { sealed, moves, cloned, mode }: { sealed: Buffer; moves: readonly ImageMove[]; cloned: boolean; mode: number },
 ): Promise<OpenFile> {
-  const textAt = IMAGES_START + parseFileHeader(sealed).imageBytes;
+  const header = parseFileHeader(sealed);
+  const textAt = IMAGES_START + header.imageBytes;
   const end = textAt + sealed.length - FILE_HEADER_SIZE;
   const out = await open(tmp, cloned ? 'r+' : 'wx', mode);
   try {
@@ -69,7 +67,7 @@ export async function writeVersion(
 
   const file = await OpenFile.open(tmp);
   try {
-    if (file.size !== end || !(await sameOnDisk(file, sealed, textAt)) || !(await imagesArrived(file, moves))) {
+    if (file.size !== end || !(await readSealed(file, header)).equals(sealed) || !(await imagesArrived(file, moves))) {
       throw new JournalPadError('IO', t().errors.verifyFailed);
     }
     return file;
@@ -77,16 +75,6 @@ export async function writeVersion(
     await file.close();
     throw err;
   }
-}
-
-/** 磁盘上的文件头和正文块，和要写的一字节不差。 */
-async function sameOnDisk(file: OpenFile, sealed: Buffer, textAt: number): Promise<boolean> {
-  if (!(await file.read(0, FILE_HEADER_SIZE)).equals(sealed.subarray(0, FILE_HEADER_SIZE))) return false;
-  for (let at = FILE_HEADER_SIZE; at < sealed.length; at += CHECK_CHUNK) {
-    const want = sealed.subarray(at, at + CHECK_CHUNK);
-    if (!(await file.read(textAt + at - FILE_HEADER_SIZE, want.length)).equals(want)) return false;
-  }
-  return true;
 }
 
 /**

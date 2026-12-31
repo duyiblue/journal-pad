@@ -54,7 +54,7 @@ import { useT } from '../i18n';
 import { citeTarget, openDialog, useStore } from '../store';
 import { Popover } from './Popover';
 
-/** 工具栏上的按钮不应该抢走编辑器的焦点和选区。 */
+/** 工具栏上的按钮、菜单里的条目不应该抢走编辑器的焦点和选区。 */
 const keepFocus = (e: React.MouseEvent): void => e.preventDefault();
 
 function TbButton(props: {
@@ -137,12 +137,11 @@ function FontMenu({ value, disabled }: { value: EditorSnapshot['fontFamily']; di
             onChange={(e) => setFilter(e.target.value)}
             spellCheck={false}
           />
-          <div className="menu-scroll">
+          <div className="menu-scroll" onMouseDown={keepFocus}>
             {!needle && (
               <>
                 <button
                   className={`menu-item ${value === null ? 'on' : ''}`}
-                  onMouseDown={keepFocus}
                   onClick={() => {
                     controller.setFontFamily(null);
                     close();
@@ -162,7 +161,6 @@ function FontMenu({ value, disabled }: { value: EditorSnapshot['fontFamily']; di
                     key={f.value}
                     className={`menu-item ${value === f.value ? 'on' : ''}`}
                     style={{ fontFamily: f.value }}
-                    onMouseDown={keepFocus}
                     onClick={() => {
                       controller.setFontFamily(f.value);
                       close();
@@ -176,7 +174,7 @@ function FontMenu({ value, disabled }: { value: EditorSnapshot['fontFamily']; di
             {system.length > 0 && !needle && !showAll && (
               <>
                 <div className="menu-sep" />
-                <button className="menu-item muted" onMouseDown={keepFocus} onClick={() => setShowAll(true)}>
+                <button className="menu-item muted" onClick={() => setShowAll(true)}>
                   {t.fonts.allSystem(system.length)}
                 </button>
               </>
@@ -186,7 +184,6 @@ function FontMenu({ value, disabled }: { value: EditorSnapshot['fontFamily']; di
               <button
                 key={name}
                 className="menu-item"
-                onMouseDown={keepFocus}
                 onClick={() => {
                   controller.setFontFamily(familyToValue(name));
                   close();
@@ -253,8 +250,8 @@ function SizeMenu({ value, disabled }: { value: EditorSnapshot['fontSize']; disa
               inputMode="decimal"
             />
           </form>
-          <div className="menu-scroll">
-            <button className={`menu-item ${value === null ? 'on' : ''}`} onMouseDown={keepFocus} onClick={() => apply(null, close)}>
+          <div className="menu-scroll" onMouseDown={keepFocus}>
+            <button className={`menu-item ${value === null ? 'on' : ''}`} onClick={() => apply(null, close)}>
               {t.fonts.defaultSize(sizeLabel(defaultSize))}
             </button>
             <div className="menu-sep" />
@@ -265,7 +262,6 @@ function SizeMenu({ value, disabled }: { value: EditorSnapshot['fontSize']; disa
                     <button
                       key={s.label}
                       className={`menu-item ${value === s.pt ? 'on' : ''}`}
-                      onMouseDown={keepFocus}
                       onClick={() => apply(s.pt, close)}
                       data-size={s.pt}
                     >
@@ -280,7 +276,6 @@ function SizeMenu({ value, disabled }: { value: EditorSnapshot['fontSize']; disa
                   <button
                     key={pt}
                     className={`menu-item ${value === pt ? 'on' : ''}`}
-                    onMouseDown={keepFocus}
                     onClick={() => apply(pt, close)}
                     data-size={pt}
                   >
@@ -319,13 +314,13 @@ function ColorMenu({ snap }: { snap: EditorSnapshot }): React.JSX.Element {
     <Popover
       className="tb-color"
       button={({ toggle }) => (
-        <button className="tb-btn" title={t.colors.title} disabled={!snap.editable} onMouseDown={keepFocus} onClick={toggle} data-testid="tb-color">
+        <TbButton title={t.colors.title} disabled={!snap.editable} onClick={toggle} testId="tb-color">
           <ColorSample textColor={shown('textColor')} highlight={shown('highlight')} />
-        </button>
+        </TbButton>
       )}
     >
       {(close) => (
-        <div className="menu color-menu" data-testid="color-menu">
+        <div className="menu color-menu" data-testid="color-menu" onMouseDown={keepFocus}>
           {(['textColor', 'highlight'] as const).map((mark) => (
             <Fragment key={mark}>
               <div className="menu-group">{t.colors[mark]}</div>
@@ -339,7 +334,6 @@ function ColorMenu({ snap }: { snap: EditorSnapshot }): React.JSX.Element {
                       title={label}
                       aria-label={label}
                       aria-pressed={snap[mark] === name}
-                      onMouseDown={keepFocus}
                       onClick={() => {
                         controller.setColor(mark, name);
                         close();
@@ -389,24 +383,15 @@ function CiteMenu({ snap, mac }: { snap: EditorSnapshot; mac: boolean }): React.
       className="tb-cite"
       onOpen={() => setOutside(inNativeField())}
       button={({ toggle }) => (
-        <button
-          className={`tb-btn ${snap.cite ? 'on' : ''}`}
-          title={t.toolbar.cite}
-          disabled={snap.articleId === null}
-          onMouseDown={keepFocus}
-          onClick={toggle}
-          data-testid="tb-cite"
-          aria-pressed={snap.cite !== null}
-        >
-          <Quote size={16} />
-        </button>
+        <TbButton title={t.toolbar.cite} active={snap.cite !== null} disabled={snap.articleId === null} onClick={toggle} testId="tb-cite">
+          <Quote />
+        </TbButton>
       )}
     >
       {(close) => (
-        <div className="menu cite-menu" data-testid="cite-menu">
+        <div className="menu cite-menu" data-testid="cite-menu" onMouseDown={keepFocus}>
           <button
             className="menu-item"
-            onMouseDown={keepFocus}
             onClick={() => {
               copyCitation();
               close();
@@ -419,7 +404,6 @@ function CiteMenu({ snap, mac }: { snap: EditorSnapshot; mac: boolean }): React.
           <button
             className="menu-item"
             disabled={!snap.editable || held === null}
-            onMouseDown={keepFocus}
             onClick={() => {
               pasteCitation();
               close();
@@ -444,7 +428,6 @@ function CiteMenu({ snap, mac }: { snap: EditorSnapshot; mac: boolean }): React.
               className={`menu-item ${show === value ? 'on' : ''}`}
               role="menuitemradio"
               aria-checked={show === value}
-              onMouseDown={keepFocus}
               onClick={() => setCiteStyle({ show: value })}
               data-testid={`cite-show-${value}`}
             >
@@ -456,7 +439,6 @@ function CiteMenu({ snap, mac }: { snap: EditorSnapshot; mac: boolean }): React.
             className={`menu-item check-item ${paren === true ? 'on' : ''}`}
             role="menuitemcheckbox"
             aria-checked={paren === 'mixed' ? 'mixed' : paren}
-            onMouseDown={keepFocus}
             onClick={() => setCiteStyle({ paren: paren !== true })}
             data-testid="cite-paren"
           >
@@ -466,7 +448,6 @@ function CiteMenu({ snap, mac }: { snap: EditorSnapshot; mac: boolean }): React.
           <div className="menu-sep" />
           <button
             className="menu-item"
-            onMouseDown={keepFocus}
             onClick={() => {
               close();
               openDialog({ kind: 'ranking' });
@@ -504,22 +485,14 @@ function TableMenu({ snap }: { snap: EditorSnapshot }): React.JSX.Element {
       className="tb-table"
       onOpen={() => setSize([0, 0])}
       button={({ toggle }) => (
-        <button
-          className={`tb-btn ${table ? 'on' : ''}`}
-          title={t.toolbar.table}
-          disabled={!snap.editable}
-          onMouseDown={keepFocus}
-          onClick={toggle}
-          data-testid="tb-table"
-          aria-pressed={table !== null}
-        >
-          <Table2 size={16} />
-        </button>
+        <TbButton title={t.toolbar.table} active={table !== null} disabled={!snap.editable} onClick={toggle} testId="tb-table">
+          <Table2 />
+        </TbButton>
       )}
     >
       {(close) =>
         table ? (
-          <div className="menu table-menu" data-testid="table-menu">
+          <div className="menu table-menu" data-testid="table-menu" onMouseDown={keepFocus}>
             {TABLE_OPS.map((op, i) =>
               op === null ? (
                 <div key={i} className="menu-sep" />
@@ -528,7 +501,6 @@ function TableMenu({ snap }: { snap: EditorSnapshot }): React.JSX.Element {
                   key={op}
                   className={`menu-item ${op === 'headerRow' ? `check-item ${table.header ? 'on' : ''}` : ''}`}
                   disabled={!usable(op)}
-                  onMouseDown={keepFocus}
                   onClick={() => {
                     controller.tableCommand(op);
                     close();
@@ -542,7 +514,7 @@ function TableMenu({ snap }: { snap: EditorSnapshot }): React.JSX.Element {
             )}
           </div>
         ) : (
-          <div className="menu table-grid" data-testid="table-grid">
+          <div className="menu table-grid" data-testid="table-grid" onMouseDown={keepFocus}>
             <div className="grid" onMouseLeave={() => setSize([0, 0])}>
               {Array.from({ length: GRID_ROWS * GRID_COLS }, (_, i) => {
                 const r = Math.floor(i / GRID_COLS) + 1;
@@ -554,7 +526,6 @@ function TableMenu({ snap }: { snap: EditorSnapshot }): React.JSX.Element {
                     aria-label={f.tableSize(r, c)}
                     onMouseEnter={() => setSize([r, c])}
                     onFocus={() => setSize([r, c])}
-                    onMouseDown={keepFocus}
                     onClick={() => {
                       controller.insertTable(r, c);
                       close();
@@ -600,22 +571,14 @@ function ChatMenu({ snap }: { snap: EditorSnapshot }): React.JSX.Element {
       className="tb-chat"
       onOpen={() => setSides(NEW_CHAT)}
       button={({ toggle }) => (
-        <button
-          className={`tb-btn ${chat ? 'on' : ''}`}
-          title={t.toolbar.chat}
-          disabled={!snap.editable}
-          onMouseDown={keepFocus}
-          onClick={toggle}
-          data-testid="tb-chat"
-          aria-pressed={chat !== null}
-        >
-          <MessagesSquare size={16} />
-        </button>
+        <TbButton title={t.toolbar.chat} active={chat !== null} disabled={!snap.editable} onClick={toggle} testId="tb-chat">
+          <MessagesSquare />
+        </TbButton>
       )}
     >
       {(close) =>
         chat ? (
-          <div className="menu chat-menu" data-testid="chat-menu">
+          <div className="menu chat-menu" data-testid="chat-menu" onMouseDown={keepFocus}>
             {CHAT_OPS.map((op, i) =>
               op === null ? (
                 <div key={i} className="menu-sep" />
@@ -624,7 +587,6 @@ function ChatMenu({ snap }: { snap: EditorSnapshot }): React.JSX.Element {
                   key={op}
                   className="menu-item"
                   disabled={!usable(op)}
-                  onMouseDown={keepFocus}
                   onClick={() => {
                     controller.chatCommand(op);
                     close();
@@ -652,7 +614,7 @@ function ChatMenu({ snap }: { snap: EditorSnapshot }): React.JSX.Element {
                     onClick={() => setSides(sides.filter((_, j) => j !== i))}
                     data-testid={`chat-remove-${i}`}
                   >
-                    <X size={13} />
+                    <X />
                   </button>
                 </div>
               ))}
@@ -698,10 +660,10 @@ function ChatMenu({ snap }: { snap: EditorSnapshot }): React.JSX.Element {
 }
 
 const ALIGNS: { value: Align; title: 'alignLeft' | 'alignCenter' | 'alignRight' | 'justify'; icon: React.ReactNode }[] = [
-  { value: 'left', title: 'alignLeft', icon: <AlignLeft size={16} /> },
-  { value: 'center', title: 'alignCenter', icon: <AlignCenter size={16} /> },
-  { value: 'right', title: 'alignRight', icon: <AlignRight size={16} /> },
-  { value: 'justify', title: 'justify', icon: <AlignJustify size={16} /> },
+  { value: 'left', title: 'alignLeft', icon: <AlignLeft /> },
+  { value: 'center', title: 'alignCenter', icon: <AlignCenter /> },
+  { value: 'right', title: 'alignRight', icon: <AlignRight /> },
+  { value: 'justify', title: 'justify', icon: <AlignJustify /> },
 ];
 
 export function Toolbar(): React.JSX.Element {
@@ -720,10 +682,10 @@ export function Toolbar(): React.JSX.Element {
   return (
     <div className="toolbar" data-testid="toolbar">
       <TbButton title={tip(m.undo, `${mod}Z`)} disabled={off || !snap.canUndo} onClick={() => controller.undo()} testId="tb-undo">
-        <Undo2 size={16} />
+        <Undo2 />
       </TbButton>
       <TbButton title={tip(m.redo, mac ? '⇧⌘Z' : 'Ctrl+Y')} disabled={off || !snap.canRedo} onClick={() => controller.redo()} testId="tb-redo">
-        <Redo2 size={16} />
+        <Redo2 />
       </TbButton>
       <TbButton
         title={t.toolbar.painter}
@@ -739,37 +701,37 @@ export function Toolbar(): React.JSX.Element {
         }}
         testId="tb-painter"
       >
-        <Paintbrush size={16} />
+        <Paintbrush />
       </TbButton>
       <span className="tb-sep" />
       <FontMenu value={snap.fontFamily} disabled={off} />
       <SizeMenu value={snap.fontSize} disabled={off} />
       <span className="tb-sep" />
       <TbButton title={tip(m.bold, `${mod}B`)} active={snap.bold} disabled={off} onClick={() => controller.toggle('bold')} testId="tb-bold">
-        <Bold size={16} />
+        <Bold />
       </TbButton>
       <TbButton title={tip(m.italic, `${mod}I`)} active={snap.italic} disabled={off} onClick={() => controller.toggle('italic')} testId="tb-italic">
-        <Italic size={16} />
+        <Italic />
       </TbButton>
       <TbButton title={tip(m.underline, `${mod}U`)} active={snap.underline} disabled={off} onClick={() => controller.toggle('underline')} testId="tb-underline">
-        <Underline size={16} />
+        <Underline />
       </TbButton>
       <TbButton title={m.strike} active={snap.strike} disabled={off} onClick={() => controller.toggle('strike')} testId="tb-strike">
-        <Strikethrough size={16} />
+        <Strikethrough />
       </TbButton>
       <ColorMenu snap={snap} />
       <span className="tb-sep" />
       <TbButton title={m.bulletList} active={snap.bulletList} disabled={off || inFigure} onClick={() => controller.toggle('bulletList')} testId="tb-bullet">
-        <List size={16} />
+        <List />
       </TbButton>
       <TbButton title={m.orderedList} active={snap.orderedList} disabled={off || inFigure} onClick={() => controller.toggle('orderedList')} testId="tb-ordered">
-        <ListOrdered size={16} />
+        <ListOrdered />
       </TbButton>
       <TbButton title={tip(t.toolbar.outdent, '⇧Tab')} disabled={off || !inList} onClick={() => controller.indent(-1)} testId="tb-outdent">
-        <IndentDecrease size={16} />
+        <IndentDecrease />
       </TbButton>
       <TbButton title={tip(t.toolbar.indent, 'Tab')} disabled={off || !inList} onClick={() => controller.indent(1)} testId="tb-indent">
-        <IndentIncrease size={16} />
+        <IndentIncrease />
       </TbButton>
       <span className="tb-sep" />
       {ALIGNS.map((a) => (
@@ -786,17 +748,17 @@ export function Toolbar(): React.JSX.Element {
       ))}
       <span className="tb-sep" />
       <TbButton title={m.clearFormat} disabled={off} onClick={() => controller.clearFormat()} testId="tb-clear">
-        <RemoveFormatting size={16} />
+        <RemoveFormatting />
       </TbButton>
       <span className="tb-sep" />
       <TbButton title={t.toolbar.image} disabled={off} onClick={() => void insertImage()} testId="tb-image">
-        <ImagePlus size={16} />
+        <ImagePlus />
       </TbButton>
       <TableMenu snap={snap} />
       <ChatMenu snap={snap} />
       <CiteMenu snap={snap} mac={mac} />
       <TbButton title={tip(t.toolbar.annotate, mac ? '⌥⌘M' : 'Ctrl+Alt+M')} disabled={off} onClick={annotate} testId="tb-annotate">
-        <PenLine size={16} />
+        <PenLine />
       </TbButton>
     </div>
   );

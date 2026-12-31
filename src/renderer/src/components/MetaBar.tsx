@@ -8,7 +8,7 @@ import {
   toLocalStamp,
 } from '../../../shared/time';
 import type { ArticleMeta } from '../../../shared/types';
-import { createTag, patchArticle, promptNewCategory } from '../actions';
+import { createTag, patchArticle, promptNew } from '../actions';
 import { useT } from '../i18n';
 import { useStore } from '../store';
 import { CitedPill } from './CitedDialog';
@@ -31,7 +31,7 @@ function CategorySelect({ meta, disabled }: { meta: ArticleMeta; disabled: boole
         data-testid="meta-category"
         onChange={(e) => {
           const v = e.target.value;
-          if (v === NEW_CATEGORY) promptNewCategory((id) => void patchArticle(meta.id, { categoryId: id }));
+          if (v === NEW_CATEGORY) promptNew('newCategory', (id) => void patchArticle(meta.id, { categoryId: id }));
           else void patchArticle(meta.id, { categoryId: v });
         }}
       >
@@ -81,7 +81,7 @@ function TagPicker({ meta, disabled }: { meta: ArticleMeta; disabled: boolean })
           <span className="tag-chip-name">{tag.name}</span>
           {!disabled && (
             <button onClick={() => toggle(tag.id)} title={t.meta.removeTag}>
-              <X size={12} />
+              <X />
             </button>
           )}
         </span>
@@ -148,6 +148,11 @@ function InherentPicker({ meta, disabled }: { meta: ArticleMeta; disabled: boole
   const set = (stamp: string): void => {
     if (stamp !== meta.inherent) void patchArticle(meta.id, { inherent: stamp });
   };
+  /** 点了下面的按钮：改成 stamp，日期框里也写上它。 */
+  const pick = (stamp: string): void => {
+    set(stamp);
+    setDraft(stampToInputValue(stamp));
+  };
   const daysAgo = (n: number): string => {
     const d = new Date();
     d.setDate(d.getDate() - n);
@@ -186,46 +191,16 @@ function InherentPicker({ meta, disabled }: { meta: ArticleMeta; disabled: boole
             }}
           />
           <div className="quick-row">
-            <button
-              className="btn small"
-              onClick={() => {
-                const s = daysAgo(0);
-                set(s);
-                setDraft(stampToInputValue(s));
-              }}
-            >
+            <button className="btn small" onClick={() => pick(daysAgo(0))}>
               {t.meta.now}
             </button>
-            <button
-              className="btn small"
-              onClick={() => {
-                const s = `${daysAgo(1).slice(0, 10)}${meta.inherent.slice(10)}`;
-                set(s);
-                setDraft(stampToInputValue(s));
-              }}
-            >
+            <button className="btn small" onClick={() => pick(daysAgo(1).slice(0, 10) + meta.inherent.slice(10))}>
               {t.meta.yesterday}
             </button>
-            <button
-              className="btn small"
-              onClick={() => {
-                const s = `${daysAgo(2).slice(0, 10)}${meta.inherent.slice(10)}`;
-                set(s);
-                setDraft(stampToInputValue(s));
-              }}
-            >
+            <button className="btn small" onClick={() => pick(daysAgo(2).slice(0, 10) + meta.inherent.slice(10))}>
               {t.meta.dayBefore}
             </button>
-            <button
-              className="btn small"
-              disabled={sameAsCreated}
-              data-testid="inherent-reset"
-              onClick={() => {
-                const s = toLocalStamp(meta.createdAt);
-                set(s);
-                setDraft(stampToInputValue(s));
-              }}
-            >
+            <button className="btn small" disabled={sameAsCreated} data-testid="inherent-reset" onClick={() => pick(toLocalStamp(meta.createdAt))}>
               {t.meta.resetToCreated}
             </button>
           </div>

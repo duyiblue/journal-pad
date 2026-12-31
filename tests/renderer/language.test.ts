@@ -99,7 +99,7 @@ describe('界面语言', () => {
     expect(getState().articles.has(a)).toBe(true);
 
     // 主进程报的错（类别名为空）
-    actions.promptNewCategory();
+    actions.promptNew('newCategory');
     const dialog = getState().dialog;
     expect(dialog?.kind === 'prompt' && dialog.text).toBe('newCategory');
     expect(await (dialog as Extract<typeof dialog, { kind: 'prompt' }>).submit('   ')).toBe('The category name can’t be empty');

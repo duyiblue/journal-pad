@@ -107,7 +107,7 @@ export function Modal(props: {
           <h2>{props.title}</h2>
           {onClose && (
             <button className="icon-btn subtle" onClick={onClose} title={t.common.close}>
-              <X size={16} />
+              <X />
             </button>
           )}
         </div>

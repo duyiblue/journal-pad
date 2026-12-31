@@ -8,7 +8,7 @@ import {
   emptyTrash,
   newArticle,
   openFromList,
-  searchFocus,
+  searchInput,
   setNav,
   setQuery,
   setSearchOptions,
@@ -142,22 +142,10 @@ export function ArticleList(): React.JSX.Element {
   const showExcerpt = useStore((s) => s.prefs.showExcerpt);
   const locked = useStore((s) => s.recovery !== null);
 
-  const searchRef = useRef<HTMLInputElement>(null);
   const toolsRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewH, setViewH] = useState(600);
-
-  useEffect(() => {
-    const focus = (): void => {
-      searchRef.current?.focus();
-      searchRef.current?.select();
-    };
-    searchFocus.listeners.add(focus);
-    return () => {
-      searchFocus.listeners.delete(focus);
-    };
-  }, []);
 
   const categoryNames = useMemo(() => new Map(categories.map((c) => [c.id, c.name])), [categories]);
   const tagNames = useMemo(() => new Map(tags.map((tag) => [tag.id, tag.name])), [tags]);
@@ -286,7 +274,7 @@ export function ArticleList(): React.JSX.Element {
   // 在回收站里搜索时，列着的只是一部分，“清空回收站”清的却是整个回收站
   const trashEmpty = useMemo(() => [...articles.values()].every((a) => a.deletedAt === null), [articles]);
   // 中栏可以拖得很窄：搜索框里的提示放不下就换成短的；排序那一排放不下，“新建文章”就只留图标。
-  const searchHint = useFittingPlaceholder(searchRef, t.list.searchPlaceholder, t.list.searchPlaceholderShort);
+  const searchHint = useFittingPlaceholder(searchInput, t.list.searchPlaceholder, t.list.searchPlaceholderShort);
   useTightWhenOverflowing(toolsRef, [t, inTrash, sortKey]);
   const matchesIn = (where: 'count' | 'noteCount'): number => (hits ? sorted.reduce((n, a) => n + (hits.get(a.id)?.[where] ?? 0), 0) : 0);
   const totalWords = useMemo(() => sorted.reduce((n, a) => n + a.words, 0), [sorted]);
@@ -298,7 +286,7 @@ export function ArticleList(): React.JSX.Element {
         <div className="search-box">
           <Search size={15} className="search-icon" />
           <input
-            ref={searchRef}
+            ref={searchInput}
             value={query}
             placeholder={searchHint}
             title={t.list.searchTitle}
@@ -320,7 +308,7 @@ export function ArticleList(): React.JSX.Element {
           />
           {query && (
             <button className="icon-btn subtle" title={t.list.clearSearch} onClick={() => setQuery('')}>
-              <X size={14} />
+              <X />
             </button>
           )}
           <button
@@ -329,7 +317,7 @@ export function ArticleList(): React.JSX.Element {
             data-testid="search-case"
             onClick={() => setSearchOptions({ ...searchOptions, caseSensitive: !searchOptions.caseSensitive })}
           >
-            <CaseSensitive size={16} />
+            <CaseSensitive />
           </button>
           <button
             className={`icon-btn toggle ${searchOptions.wholeWord ? 'on' : ''}`}
@@ -337,7 +325,7 @@ export function ArticleList(): React.JSX.Element {
             data-testid="search-word"
             onClick={() => setSearchOptions({ ...searchOptions, wholeWord: !searchOptions.wholeWord })}
           >
-            <WholeWord size={16} />
+            <WholeWord />
           </button>
         </div>
 
@@ -361,7 +349,7 @@ export function ArticleList(): React.JSX.Element {
             data-testid="sort-dir"
             onClick={() => updatePrefs({ sortDesc: !sortDesc })}
           >
-            {sortDesc ? <ArrowDownWideNarrow size={16} /> : <ArrowUpNarrowWide size={16} />}
+            {sortDesc ? <ArrowDownWideNarrow /> : <ArrowUpNarrowWide />}
           </button>
           <span className="spacer" />
           {inTrash ? (
@@ -397,7 +385,7 @@ export function ArticleList(): React.JSX.Element {
               <span className="chip">
                 <span className="chip-text">{t.list.categoryChip(categoryNames.get(nav.id) ?? '')}</span>
                 <button onClick={() => setNav({ kind: 'all' })} title={t.list.removeFilter}>
-                  <X size={12} />
+                  <X />
                 </button>
               </span>
             )}
@@ -405,7 +393,7 @@ export function ArticleList(): React.JSX.Element {
               <span className="chip" key={tagId}>
                 <span className="chip-text">#{tagNames.get(tagId) ?? ''}</span>
                 <button onClick={() => toggleTagFilter(tagId, true)} title={t.list.removeFilter}>
-                  <X size={12} />
+                  <X />
                 </button>
               </span>
             ))}
@@ -413,7 +401,7 @@ export function ArticleList(): React.JSX.Element {
               <span className="chip" key={n}>
                 {n ? <StarRow count={n} /> : <span className="chip-text">{t.common.stars(n)}</span>}
                 <button onClick={() => toggleStarFilter(n, true)} title={t.list.removeFilter}>
-                  <X size={12} />
+                  <X />
                 </button>
               </span>
             ))}
@@ -421,7 +409,7 @@ export function ArticleList(): React.JSX.Element {
               <span className="chip">
                 <span className="chip-text">{describeTimeSel(timeSel)}</span>
                 <button onClick={() => setTimeSel(null)} title={t.list.removeFilter}>
-                  <X size={12} />
+                  <X />
                 </button>
               </span>
             )}

@@ -40,14 +40,21 @@ import type {
   Tag,
 } from '../shared/types';
 import {
+  checkFields,
   checkImageRecord,
+  checkNamed,
   checkNotes,
   encodePayload,
+  isCount,
+  isId,
+  isObj,
   isStars,
+  isTime,
   packJson,
   PAYLOAD_VERSION,
   unpackJson,
   type ArticleEntry,
+  type ArticleFields,
   type BlobRef,
   type ImageRecord,
   type IndexJson,
@@ -198,6 +205,45 @@ export interface ArticleState {
   readonly notes: readonly Note[];
 }
 
+/** 一篇文章写到磁盘上（索引、恢复日志）的那几项。 */
+function fieldsOf(a: ArticleState): ArticleFields {
+  return {
+    id: a.id,
+    title: a.title,
+    cat: a.categoryId,
+    tags: [...a.tagIds],
+    stars: a.stars || undefined,
+    inherent: a.inherent,
+    created: a.createdAt,
+    edited: a.editedAt,
+    deleted: a.deletedAt,
+    words: a.words,
+    chars: a.chars,
+    excerpt: a.excerpt,
+    notes: a.notes.length ? [...a.notes] : undefined,
+  };
+}
+
+/** 反过来：从磁盘上的那几项，加上正文，得到这篇文章。 */
+function articleFrom(f: ArticleFields, content: Content): ArticleState {
+  return {
+    id: f.id,
+    title: f.title,
+    categoryId: f.cat,
+    tagIds: f.tags,
+    stars: f.stars ?? 0,
+    inherent: f.inherent,
+    createdAt: f.created,
+    editedAt: f.edited,
+    deletedAt: f.deleted,
+    words: f.words,
+    chars: f.chars,
+    excerpt: f.excerpt,
+    content,
+    notes: f.notes ?? NO_NOTES,
+  };
+}
+
 interface VersionState {
   readonly t: number;
   readonly title: string;
@@ -247,24 +293,9 @@ function assetsOfJson(json: string): string[] {
 // 恢复日志的数据形态
 // ---------------------------------------------------------------------------
 
-export interface JournalArticle {
-  id: string;
-  title: string;
-  cat: string;
-  tags: string[];
-  /** 几颗星；没有星就省略。 */
-  stars?: Stars;
-  inherent: string;
-  created: number;
-  edited: number;
-  deleted: number | null;
-  words: number;
-  chars: number;
-  excerpt: string;
+export interface JournalArticle extends ArticleFields {
   /** 文档 JSON 字符串；省略表示正文与上次保存时相同。 */
   doc?: string;
-  /** 全部批注；没有就省略。 */
-  notes?: Note[];
 }
 
 export interface JournalData {
@@ -548,22 +579,7 @@ export class Vault {
     const articles = new Map<string, ArticleState>();
     const hist = new Map<string, HistoryState>();
     for (const a of index.articles) {
-      articles.set(a.id, {
-        id: a.id,
-        title: a.title,
-        categoryId: a.cat,
-        tagIds: a.tags,
-        stars: a.stars ?? 0,
-        inherent: a.inherent,
-        createdAt: a.created,
-        editedAt: a.edited,
-        deletedAt: a.deleted,
-        words: a.words,
-        chars: a.chars,
-        excerpt: a.excerpt,
-        content: contentAt(a.blob, a.assets),
-        notes: a.notes ?? NO_NOTES,
-      });
+      articles.set(a.id, articleFrom(a, contentAt(a.blob, a.assets)));
       hist.set(a.id, {
         modified: a.modified,
         versions: a.versions.map((v) => ({ t: v.t, title: v.title, words: v.words, content: contentAt(v.blob, v.assets) })),
@@ -1281,22 +1297,10 @@ export class Vault {
     for (const [id, cur] of snap.articles) {
       const h = hist.get(id);
       entries.push({
-        id,
-        title: cur.title,
-        cat: cur.categoryId,
-        tags: [...cur.tagIds],
-        stars: cur.stars || undefined,
-        inherent: cur.inherent,
-        created: cur.createdAt,
-        edited: cur.editedAt,
-        deleted: cur.deletedAt,
-        words: cur.words,
-        chars: cur.chars,
-        excerpt: cur.excerpt,
+        ...fieldsOf(cur),
         modified: [...(h?.modified ?? NO_TIMES)],
         blob: place(cur.content),
         assets: imagesOf(cur.content),
-        notes: cur.notes.length ? [...cur.notes] : undefined,
         versions: (h?.versions ?? NO_VERSIONS).map((v) => ({
           t: v.t,
           title: v.title,
@@ -1343,28 +1347,12 @@ export class Vault {
         continue;
       }
       if (this.isBlank(cur)) continue; // 空白草稿没有什么可恢复的
-      const entry: JournalArticle = {
-        id,
-        title: cur.title,
-        cat: cur.categoryId,
-        tags: [...cur.tagIds],
-        inherent: cur.inherent,
-        created: cur.createdAt,
-        edited: cur.editedAt,
-        deleted: cur.deletedAt,
-        words: cur.words,
-        chars: cur.chars,
-        excerpt: cur.excerpt,
-      };
-      if (cur.stars) entry.stars = cur.stars;
-      if (!saved || cur.content !== saved.content) entry.doc = cur.content.json;
-      if (cur.notes.length) entry.notes = [...cur.notes];
+      articles.push({ ...fieldsOf(cur), doc: cur.content === saved?.content ? undefined : cur.content.json });
       // 正文用到、文件里却还没有的图片：要另外存一份在日志旁边。
       for (const asset of cur.content.assets) {
         const image = this.images.get(asset);
         if (image && !this.savedImages.has(asset)) assets.set(asset, image);
       }
-      articles.push(entry);
     }
     const data: JournalData = {
       v: 1,
@@ -1422,23 +1410,10 @@ export class Vault {
     if (j.categories && !sameNamedList(j.categories, this.s.categories)) return false;
     if (j.tags && !sameNamedList(j.tags, this.s.tags)) return false;
     for (const id of j.purged) if (this.s.articles.has(id)) return false;
-    for (const a of j.articles) {
+    return j.articles.every((a) => {
       const saved = this.s.articles.get(a.id);
-      if (!saved) return false;
-      if (
-        a.title !== saved.title ||
-        a.cat !== saved.categoryId ||
-        (a.stars ?? 0) !== saved.stars ||
-        a.inherent !== saved.inherent ||
-        a.deleted !== saved.deletedAt ||
-        !sameTagSet(a.tags, saved.tagIds) ||
-        !sameNotes(a.notes ?? NO_NOTES, saved.notes)
-      ) {
-        return false;
-      }
-      if (a.doc !== undefined && a.doc !== saved.content.json) return false;
-    }
-    return true;
+      return saved && sameArticle(articleFrom(a, a.doc === undefined ? saved.content : Content.fromJson(a.doc, NO_ASSETS)), saved);
+    });
   }
 
   /**
@@ -1481,20 +1456,9 @@ export class Vault {
         skipped++;
         continue;
       }
-      this.put({
-        id: a.id,
-        title: a.title,
-        categoryId: catMap.get(a.cat) ?? a.cat,
-        tagIds: [...new Set(a.tags.map((t) => tagMap.get(t) ?? t))],
-        stars: a.stars ?? 0,
-        inherent: a.inherent,
-        createdAt: a.created,
-        editedAt: a.edited,
-        deletedAt: a.deleted,
-        ...stats,
-        content,
-        notes: a.notes ?? NO_NOTES,
-      });
+      const cat = catMap.get(a.cat) ?? a.cat;
+      const tags = [...new Set(a.tags.map((t) => tagMap.get(t) ?? t))];
+      this.put({ ...articleFrom({ ...a, cat, tags }, content), ...stats });
       applied++;
     }
     for (const id of j.purged) {
@@ -1598,53 +1562,23 @@ function reorder<T extends { id: string }>(list: readonly T[], ids: readonly str
 // 恢复日志的解析与校验
 // ---------------------------------------------------------------------------
 
-const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
-
 export function parseJournal(raw: unknown): JournalData {
   const fail = (): never => {
     throw new JournalPadError('CORRUPT', t().errors.recoveryInvalid);
   };
-  const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-  const isTime = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
-  const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0;
-  const isId = (v: unknown): v is string => typeof v === 'string' && ID_RE.test(v);
   const named = (v: unknown): Category[] => {
     if (!Array.isArray(v)) return fail();
-    const list = v.map((x) => {
-      if (!isObj(x) || !isId(x.id) || typeof x.name !== 'string' || !x.name || !isTime(x.createdAt)) return fail();
-      return { id: x.id, name: x.name, createdAt: x.createdAt };
-    });
-    if (new Set(list.map((x) => x.id)).size !== list.length) return fail();
-    return list;
+    const list = v.map((x) => checkNamed(x) ?? fail());
+    return new Set(list.map((x) => x.id)).size === list.length ? list : fail();
   };
 
   if (!isObj(raw) || raw.v !== 1 || !isId(raw.fileId) || typeof raw.baseRev !== 'string') return fail();
   if (!isCount(raw.baseSaveCount) || !isTime(raw.baseSavedAt) || !isTime(raw.writtenAt)) return fail();
   if (!Array.isArray(raw.articles) || !Array.isArray(raw.purged) || !raw.purged.every(isId)) return fail();
 
-  const articles: JournalArticle[] = raw.articles.map((a) => {
-    if (!isObj(a) || !isId(a.id) || typeof a.title !== 'string' || !isId(a.cat)) return fail();
-    if (!Array.isArray(a.tags) || !a.tags.every(isId) || !isValidStamp(a.inherent)) return fail();
-    if (!isTime(a.created) || !isTime(a.edited) || (a.deleted !== null && !isTime(a.deleted))) return fail();
-    if (!isCount(a.words) || !isCount(a.chars) || typeof a.excerpt !== 'string') return fail();
-    if (a.doc !== undefined && typeof a.doc !== 'string') return fail();
-    const entry: JournalArticle = {
-      id: a.id,
-      title: a.title,
-      cat: a.cat,
-      tags: a.tags as string[],
-      inherent: a.inherent,
-      created: a.created,
-      edited: a.edited,
-      deleted: (a.deleted as number | null) ?? null,
-      words: a.words,
-      chars: a.chars,
-      excerpt: a.excerpt,
-    };
-    if (a.stars !== undefined) entry.stars = isStars(a.stars) ? a.stars : fail();
-    if (typeof a.doc === 'string') entry.doc = a.doc;
-    if (a.notes !== undefined) entry.notes = checkNotes(a.notes) ?? fail();
-    return entry;
+  const articles = raw.articles.map((a: Record<string, unknown>): JournalArticle => {
+    const fields = checkFields(a, fail);
+    return a.doc === undefined || typeof a.doc === 'string' ? { ...fields, doc: a.doc } : fail();
   });
 
   const data: JournalData = {

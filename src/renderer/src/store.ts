@@ -46,7 +46,6 @@ export type DialogState =
       kind: 'prompt';
       /** 对话框上的标题、说明、按钮用哪一组文案（见 i18n 的 ask）：存的是哪一组，而不是文字本身，换语言时跟着变。 */
       text: PromptText;
-      initial: string;
       /** 返回错误提示（字符串）表示不通过；返回 null 表示通过并关闭。 */
       submit: (value: string) => Promise<string | null>;
     };

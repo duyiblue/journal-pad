@@ -3,13 +3,12 @@
 import { app, clipboard, ipcMain, shell } from 'electron';
 import { mkdir } from 'node:fs/promises';
 import { IMAGE_EXTENSIONS, MAX_IMAGE_BYTES } from '../../shared/assets';
-import { resolve } from 'node:path';
 import { IPC_FLUSH_DONE, IPC_INVOKE, type InvokeApi, type InvokeMethod } from '../../shared/api';
 import { toErrorInfo, JournalPadError } from '../../shared/errors';
 import { isLang, t, type Lang } from '../../shared/i18n';
 import { openable } from '../../shared/link';
 import type { BootState, Change, IpcResult } from '../../shared/types';
-import { FileSession } from '../fileSession';
+import { canonicalPath, FileSession } from '../fileSession';
 import { searchVault } from '../search';
 import { saveResultOf, stateOf } from '../sessionView';
 import { writeFileAtomic } from '../storage/atomic';
@@ -22,7 +21,6 @@ import { popupEditorMenu } from './menu';
 import { readText } from './ocr';
 import {
   attachSession,
-  canonicalPath,
   closeFileFlow,
   ctxFromSender,
   findCtxByPath,
@@ -67,7 +65,7 @@ function needEditable(ctx: WindowCtx): FileSession {
 }
 
 /** 界面传来的参数必须是字符串；不是的话报哪一种“不合法”。 */
-function str(v: unknown, what: 'invalidArg' | 'invalidPath' | 'invalidQuery' = 'invalidArg'): string {
+function str(v: unknown, what: 'invalidArg' | 'invalidQuery' = 'invalidArg'): string {
   if (typeof v !== 'string') throw new JournalPadError('INVALID', t().errors[what]);
   return v;
 }
@@ -117,13 +115,10 @@ export function registerIpc(deps: Deps): void {
         recentFiles: config.recent,
         session: s ? stateOf(s) : null,
         recovery: s ? s.recoveryInfo : null,
-        pendingOpenPath: ctx.pendingOpenPath,
-        pendingCreatePath: ctx.pendingCreatePath,
+        offer: ctx.offer,
         pendingInfo: ctx.pendingInfo,
         testMode: deps.testMode,
       };
-      ctx.pendingOpenPath = null;
-      ctx.pendingCreatePath = null;
       ctx.pendingInfo = null;
       return state;
     },
@@ -214,10 +209,8 @@ export function registerIpc(deps: Deps): void {
 
     async createFile(ctx, path, password) {
       if (ctx.session) throw new JournalPadError('INVALID', t().errors.windowHasFile);
-      const full = ensureExtension(resolve(str(path, 'invalidPath')));
-      if (ctx.offeredCreate === null || ensureExtension(ctx.offeredCreate) !== full) {
-        throw new JournalPadError('INVALID', t().errors.useNewFile);
-      }
+      if (ctx.offer?.kind !== 'create' || ctx.offer.path !== path) throw new JournalPadError('INVALID', t().errors.useNewFile);
+      const full = ensureExtension(path);
       const other = findCtxByPath(full);
       if (other) throw new JournalPadError('ALREADY_OPEN', t().errors.sameNameOpenElsewhere);
       return withOpening(full, async () => {
@@ -234,15 +227,14 @@ export function registerIpc(deps: Deps): void {
 
     async openFile(ctx, path, password) {
       if (ctx.session) throw new JournalPadError('INVALID', t().errors.windowHasFile);
-      const full = resolve(str(path, 'invalidPath'));
-      if (ctx.offeredOpen !== full) throw new JournalPadError('INVALID', t().errors.useOpenFile);
-      const other = findCtxByPath(full);
+      if (ctx.offer?.kind !== 'open' || ctx.offer.path !== path) throw new JournalPadError('INVALID', t().errors.useOpenFile);
+      const other = findCtxByPath(path);
       if (other && other !== ctx) {
         if (!other.win.isDestroyed()) other.win.focus();
         throw new JournalPadError('ALREADY_OPEN', t().errors.openInAnotherWindow);
       }
-      return withOpening(full, async () => {
-        const session = await FileSession.open(full, password, sessionEnvFor(ctx));
+      return withOpening(path, async () => {
+        const session = await FileSession.open(path, password, sessionEnvFor(ctx));
         if (ctx.win.isDestroyed() || ctx.session) {
           await session.close(session.recoveryInfo ? 'keep' : 'discard');
           throw new JournalPadError('CANCELLED', t().errors.windowClosed);
@@ -253,10 +245,7 @@ export function registerIpc(deps: Deps): void {
       });
     },
 
-    releaseOffer(ctx, kind, path) {
-      if (kind !== 'open' && kind !== 'create') throw new JournalPadError('INVALID', t().errors.invalidArg);
-      releaseOffer(ctx, kind, str(path, 'invalidPath'));
-    },
+    releaseOffer,
 
     async save(ctx) {
       const s = needEditable(ctx);

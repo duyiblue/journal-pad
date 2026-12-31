@@ -1,7 +1,7 @@
 import { ArrowLeft, FilePenLine, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { formatInstant } from '../../../shared/time';
-import { changeTitle, citeBack, citeName, dismissCiteTrail, focusRequest, newArticle, purgeArticle, restoreArticle } from '../actions';
+import { changeTitle, citeBack, citeName, dismissCiteTrail, newArticle, purgeArticle, restoreArticle, titleInput } from '../actions';
 import { controller } from '../editor/controller';
 import { SYSTEM_FONT_STACK } from '../editor/fonts';
 import { resetFieldHistory } from '../fieldHistory';
@@ -37,7 +37,7 @@ function CiteTrail(): React.JSX.Element | null {
         <span>{label}</span>
       </button>
       <button className="icon-btn subtle" onClick={dismissCiteTrail} title={t.cite.dismissTrail} aria-label={t.cite.dismissTrail} data-testid="cite-dismiss">
-        <X size={14} />
+        <X />
       </button>
     </div>
   );
@@ -55,7 +55,6 @@ export function EditorPane(): React.JSX.Element {
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
-  const titleRef = useRef<HTMLInputElement>(null);
   const open = meta !== null;
 
   // 把（全局唯一的）编辑器挂到页面里。
@@ -70,27 +69,10 @@ export function EditorPane(): React.JSX.Element {
     };
   }, [open]);
 
-  useEffect(() => {
-    const onFocus = (): void => {
-      const target = focusRequest.target;
-      focusRequest.target = null;
-      requestAnimationFrame(() => {
-        if (target === 'title') {
-          titleRef.current?.focus();
-          titleRef.current?.select();
-        } else if (target === 'body') controller.focus();
-      });
-    };
-    focusRequest.listeners.add(onFocus);
-    return () => {
-      focusRequest.listeners.delete(onFocus);
-    };
-  }, []);
-
   // 换了一篇文章：标题框里“撤销”能回到的，只能是这一篇的标题。
   const articleId = meta?.id ?? null;
   useEffect(() => {
-    resetFieldHistory(titleRef.current);
+    resetFieldHistory(titleInput.current);
   }, [articleId]);
 
   const trashed = meta !== null && meta.deletedAt !== null;
@@ -140,7 +122,7 @@ export function EditorPane(): React.JSX.Element {
             )}
             <div className="page" style={pageStyle}>
               <input
-                ref={titleRef}
+                ref={titleInput}
                 className="title-input"
                 value={titleDraft}
                 placeholder={t.editor.titlePlaceholder}

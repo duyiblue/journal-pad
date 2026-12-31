@@ -46,7 +46,7 @@ export function sanitizePrefs(raw: unknown, base: Prefs = DEFAULT_PREFS): Prefs 
     zoom: Math.round(clamp(r.zoom, 50, 300, base.zoom)),
     sortKey: SORT_KEYS.includes(r.sortKey as SortKey) ? (r.sortKey as SortKey) : base.sortKey,
     sortDesc: typeof r.sortDesc === 'boolean' ? r.sortDesc : base.sortDesc,
-    // 这两项是“想要的宽度”；窗口窄的时候实际显示多宽，由界面按 shared/layout.ts 的规则再算。
+    // 这两项是“想要的宽度”；窗口窄的时候实际显示多宽，由样式表决定（app.css 的 .workspace）。
     sidebarWidth: Math.round(clamp(r.sidebarWidth, COLUMN_LIMITS.sidebar.min, COLUMN_LIMITS.sidebar.max, base.sidebarWidth)),
     listWidth: Math.round(clamp(r.listWidth, COLUMN_LIMITS.list.min, COLUMN_LIMITS.list.max, base.listWidth)),
     showExcerpt: typeof r.showExcerpt === 'boolean' ? r.showExcerpt : base.showExcerpt,

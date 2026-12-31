@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
+import type { Command } from '../../shared/api';
 import { t as tr } from '../../shared/i18n';
-import { bootApp, newArticle, openFind, runCommand, saveFile, saveFileAs, searchFocus, selectAll } from './actions';
+import { bootApp, runCommand } from './actions';
 import { reportError } from './api';
 import { DialogHost } from './components/Dialogs';
 import { LanguagePicker } from './components/LanguagePicker';
@@ -8,22 +9,29 @@ import { Toasts } from './components/Toasts';
 import { Welcome } from './components/Welcome';
 import { Workspace } from './components/Workspace';
 import { controller } from './editor/controller';
-import { fieldUndo, installFieldHistory } from './fieldHistory';
+import { fieldUndo, inNativeField, installFieldHistory } from './fieldHistory';
 import { useT } from './i18n';
 import { imeKey } from './ime';
 import { getState, toast, useStore } from './store';
 
 let booted = false;
 
-function isNativeField(el: Element | null): boolean {
-  return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
-}
-
 /** 这个按键归我们了：既不要默认行为，也不要再传给编辑器（它自己也绑了一些组合键，例如 ⇧⌘S 是删除线）。 */
 function claim(e: KeyboardEvent): void {
   e.preventDefault();
   e.stopPropagation();
 }
+
+/** 页面自己接的快捷键：每个键单按、加 ⇧ 按，各是什么命令。 */
+const KEYS: Partial<Record<string, [Command, Command?]>> = {
+  z: ['undo', 'redo'],
+  a: ['selectAll'],
+  s: ['save', 'saveAs'],
+  f: ['find', 'searchAll'],
+  n: ['newArticle'],
+  k: ['pasteCitation', 'copyCitation'],
+  '[': ['citeBack'],
+};
 
 /**
  * 全局快捷键（捕获阶段）。菜单里也挂着同样的快捷键，但按键会先到页面这里；
@@ -33,50 +41,24 @@ function claim(e: KeyboardEvent): void {
  * 但 Ctrl+N、Ctrl+F 不认：在 macOS 的文本框里它们是“下一行”“前进一格”，不能抢走。
  */
 function onKeyDown(e: KeyboardEvent): void {
-  if (imeKey(e) || e.altKey) return;
-  if (!e.metaKey && !e.ctrlKey) return;
-  const s = getState();
-  const mac = s.platform === 'darwin';
+  if (imeKey(e) || e.altKey || e.metaKey === e.ctrlKey) return;
+  const mac = getState().platform === 'darwin';
   const key = e.key.toLowerCase();
-  /** 这个平台上的“主”修饰键：macOS 是 ⌘，其他系统是 Ctrl。 */
-  const main = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-  const ctrlOnMac = mac && e.ctrlKey && !e.metaKey;
-
-  // 普通输入框（标题、搜索框、对话框里的输入框……）里的撤销 / 重做：
-  // 一律由我们自己记的那一小段历史来做，不交给浏览器内核那条“全页面共用”的撤销栈（见 fieldHistory.ts）。
-  const undo = (main || ctrlOnMac) && key === 'z' && !e.shiftKey;
-  const redo = ((main || ctrlOnMac) && key === 'z' && e.shiftKey) || ((mac ? ctrlOnMac : main) && key === 'y');
-  if ((undo || redo) && isNativeField(document.activeElement)) {
+  /** 按着这个平台上的“主”修饰键：macOS 是 ⌘，其他系统是 Ctrl。 */
+  const main = mac ? e.metaKey : e.ctrlKey;
+  let command = main || (mac && (key === 's' || key === 'z')) ? KEYS[key]?.[e.shiftKey ? 1 : 0] : undefined;
+  if (key === 'y' && e.ctrlKey) command = 'redo';
+  if (!command) return;
+  if (command === 'undo' || command === 'redo') {
+    // 正文里的由编辑器自己接。普通输入框（标题、搜索框、对话框里的输入框……）里的，一律由我们自己记的那一小段历史来做，
+    // 不交给浏览器内核那条“全页面共用”的撤销栈（见 fieldHistory.ts）。
+    if (!inNativeField()) return;
     claim(e);
-    fieldUndo(document.activeElement, redo ? 'redo' : 'undo');
+    fieldUndo(document.activeElement, command);
     return;
   }
-  // 全选也一样，在哪儿都由我们分派：输入框、对话框里选的是那里的，别处选的是正文
-  if (main && key === 'a' && !e.shiftKey) {
-    claim(e);
-    selectAll();
-    return;
-  }
-  if (s.phase !== 'workspace' || s.chooseLanguage || s.dialog || s.recovery || s.busy !== null) return;
-
-  if ((main || ctrlOnMac) && key === 's') {
-    claim(e);
-    void (e.shiftKey ? saveFileAs() : saveFile());
-  } else if (main && key === 'f') {
-    claim(e);
-    if (e.shiftKey) for (const fn of [...searchFocus.listeners]) fn();
-    else openFind();
-  } else if (main && key === 'n' && !e.shiftKey) {
-    claim(e);
-    void newArticle();
-  } else if (main && key === 'k') {
-    // ⇧⌘K 复制为引用，⌘K 粘贴引用
-    claim(e);
-    void runCommand(e.shiftKey ? 'copyCitation' : 'pasteCitation');
-  } else if (main && key === '[' && !e.shiftKey) {
-    claim(e);
-    void runCommand('citeBack');
-  }
+  claim(e);
+  void runCommand(command);
 }
 
 /**

@@ -1,14 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import {
-  COLUMN_LIMITS,
-  dragColumn,
-  EDITOR_MIN_WIDTH,
-  shownColumns,
-  SPLITTER_WIDTH,
-  WINDOW_MIN_WIDTH,
-  type ColumnKey,
-  type ColumnWidths,
-} from '../../src/shared/layout';
+import { COLUMN_LIMITS, EDITOR_MIN_WIDTH, SPLITTER_WIDTH, WINDOW_MIN_WIDTH, type ColumnKey } from '../../src/shared/layout';
 import { DEFAULT_PREFS } from '../../src/shared/types';
 import { createFile, doc, launch, openFile, writeArticle, type Running } from './helpers';
 
@@ -17,7 +8,9 @@ test.afterEach(async () => {
   await r?.cleanup();
 });
 
-const DEFAULTS: ColumnWidths = { sidebar: DEFAULT_PREFS.sidebarWidth, list: DEFAULT_PREFS.listWidth };
+/** 左栏、中栏想要的宽度。 */
+type Wanted = Record<ColumnKey, number>;
+const DEFAULTS: Wanted = { sidebar: DEFAULT_PREFS.sidebarWidth, list: DEFAULT_PREFS.listWidth };
 /** 指针在竖直方向上放在哪一行都一样，取窗口中间偏上的一处。 */
 const Y = 300;
 
@@ -70,12 +63,14 @@ function expectSane(g: Geometry): void {
   expect(g.footLine).toBe(g.statusLine);
 }
 
-/** 屏幕上的样子就是“想要的宽度”按 shared/layout.ts 的规则排出来的样子。 */
-async function expectShown(page: Page, wanted: ColumnWidths): Promise<Geometry> {
+/** 左栏、中栏想要多宽就有多宽；地方不够时先收右栏，右栏到了最窄再收中栏，中栏也到了最窄才收左栏。 */
+async function expectShown(page: Page, wanted: Wanted): Promise<Geometry> {
   const g = await geometry(page);
   expectSane(g);
-  const shown = shownColumns(wanted, g.total);
-  expect({ sidebar: g.sidebar, list: g.list }).toEqual(shown);
+  expect(g.sidebar).toBeLessThanOrEqual(wanted.sidebar);
+  expect(g.list).toBeLessThanOrEqual(wanted.list);
+  if (g.sidebar < wanted.sidebar) expect(g.list).toBe(COLUMN_LIMITS.list.min);
+  if (g.sidebar < wanted.sidebar || g.list < wanted.list) expect(g.editor).toBe(EDITOR_MIN_WIDTH);
   return g;
 }
 
@@ -218,29 +213,33 @@ test('不管怎么拖：两条线不会交错，哪一栏都不会消失；拖�
   g = await expectShown(page, { sidebar: COLUMN_LIMITS.sidebar.min, list: listMost });
   expect(g.editor).toBe(EDITOR_MIN_WIDTH);
   await page.mouse.up();
+  // 存下的是看到的宽度，不是指针想拖到的宽度：窗口变宽了，它也不会自己变宽
+  await setWindowWidth(r, 1300);
   await expectShown(page, { sidebar: COLUMN_LIMITS.sidebar.min, list: listMost });
 
   // 乱拖一气（目标位置常常远在能到的范围之外），窗口也换几种宽度：
-  // 每一步、松手前后，屏幕上的样子都和 shared/layout.ts 算出来的一致，该成立的都成立
+  // 每一步、松手前后，屏幕上的样子都照着规则
   let seed = 20261209;
   const random = (): number => {
     seed = (seed * 1664525 + 1013904223) >>> 0;
     return seed / 2 ** 32;
   };
-  let wanted: ColumnWidths = { sidebar: COLUMN_LIMITS.sidebar.min, list: listMost };
+  let wanted: Wanted = { sidebar: COLUMN_LIMITS.sidebar.min, list: listMost };
   for (const total of [WINDOW_MIN_WIDTH, 1100, 1300]) {
     await setWindowWidth(r, total);
     await expectShown(page, wanted);
     for (let i = 0; i < 10; i++) {
       const column: ColumnKey = random() < 0.5 ? 'sidebar' : 'list';
+      const { min, max } = COLUMN_LIMITS[column];
       const target = Math.round(random() * (total + 400) - 200);
-      const startWidth = shownColumns(wanted, total)[column];
+      const startWidth = (await geometry(page))[column];
       from = await grab(page, column);
       await page.mouse.move(target, Y, { steps: 3 });
-      if (target !== from) wanted = dragColumn(column, wanted, total, startWidth + target - from);
-      await expectShown(page, wanted);
+      if (target !== from) wanted = { ...wanted, [column]: Math.min(max, Math.max(min, startWidth + target - from)) };
+      const shown = await expectShown(page, wanted);
       await page.mouse.up();
-      await expectShown(page, wanted);
+      if (target !== from) wanted = { ...wanted, [column]: shown[column] };
+      expect(await expectShown(page, wanted)).toEqual(shown);
     }
   }
 });

@@ -19,7 +19,8 @@
  */
 
 import { createHash } from 'node:crypto';
-import { mkdir, readdir, readFile, realpath, rename, stat, statfs } from 'node:fs/promises';
+import { realpathSync } from 'node:fs';
+import { mkdir, readdir, readFile, rename, stat, statfs } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { MAX_IMAGE_BYTES, sniffImage, type ImageInfo, type ImageType } from '../shared/assets';
 import { JournalPadError } from '../shared/errors';
@@ -38,7 +39,7 @@ import {
   replaceFile,
   writeFileAtomic,
 } from './storage/atomic';
-import { decodeParts, decodePayload, sealedLength, unpackJson, type ImageRecord } from './storage/codec';
+import { decodePayload, sealedLength, unpackJson, type ImageRecord } from './storage/codec';
 import {
   DEFAULT_KDF,
   deriveKeys,
@@ -49,7 +50,6 @@ import {
   openFile,
   openImage,
   openJournal,
-  opensTo,
   sealFile,
   sealImage,
   sealJournal,
@@ -129,18 +129,18 @@ function hashName(kind: string, ...parts: string[]): string {
 }
 
 /**
- * 把路径规范成“真身”（解开符号链接）。
+ * 把路径规范成“真身”：解开符号链接，大小写也照磁盘上的（所以用系统自己的 realpath）。
  * 一是同一个文件无论从哪条路径进来，对应的恢复日志和备份都是同一份；
  * 二是保存时写的是链接指向的那个文件，而不是把链接本身换成一个普通文件。
  */
-export async function canonicalFilePath(path: string): Promise<string> {
+export function canonicalPath(path: string): string {
   const full = resolve(path);
   try {
-    return await realpath(full);
+    return realpathSync.native(full);
   } catch {
     // 文件还不存在（新建、另存为）：至少把它所在的目录规范化。
     try {
-      return join(await realpath(dirname(full)), basename(full));
+      return join(realpathSync.native(dirname(full)), basename(full));
     } catch {
       return full;
     }
@@ -161,27 +161,27 @@ export function isInside(child: string, parent: string): boolean {
  * 应用数据目录里的东西（自动备份、恢复日志）不能就地打开或覆盖：
  * 备份会被定期清理、改密码时会被清空，在里面直接编辑的文件随时可能被删掉。
  */
-async function assertOutsideAppData(path: string, env: SessionEnv): Promise<void> {
-  for (const root of [env.backupRoot, env.recoveryDir]) {
-    if (isInside(path, await canonicalFilePath(root))) {
-      throw new JournalPadError('INVALID', t().errors.insideBackups);
-    }
-  }
+export function isInAppData(path: string, env: Pick<SessionEnv, 'backupRoot' | 'recoveryDir'>): boolean {
+  return [env.backupRoot, env.recoveryDir].some((root) => isInside(canonicalPath(path), canonicalPath(root)));
+}
+
+function assertOutsideAppData(path: string, env: SessionEnv): void {
+  if (isInAppData(path, env)) throw new JournalPadError('INVALID', t().errors.insideBackups);
 }
 
 /**
  * 保存前的最后一道保险：确认即将写入的正文块将来一定打得开、读得出。
- * 先当场解密一遍，确认解出来正好就是要写的这份 payload（一块一块地比，不再占一份同样大的内存）；
- * 再把这份 payload 读一遍：索引合法，这次新写的每一块正文都在索引说的地方，一字不差；每张图片的密钥、位置都写对了。
- * （图片本身写进文件之后再核对，见 jpFile.ts 的 writeVersion。）
+ * 就照打开文件的办法当场解开、读一遍：解出来正好是要写的这份 payload；索引合法，这次新写的每一块正文都在索引说的地方，一字不差；
+ * 每张图片的密钥、位置都写对了。（图片本身写进文件之后再核对，见 jpFile.ts 的 writeVersion。）
  */
 function selfCheck(sealed: Buffer, km: KeyMaterial, built: BuiltPayload, images: readonly ImageRecord[], layout: Layout): void {
   try {
-    if (!opensTo(sealed, km.keys, built.parts)) throw new Error('ciphertext mismatch');
-    const { index, blob } = decodeParts(built.parts, layout.imageBytes);
+    const payload = openFile(sealed, km.keys);
+    if (!payload.equals(Buffer.concat(built.parts))) throw new Error('ciphertext mismatch');
+    const { index, blobArea } = decodePayload(payload, layout.imageBytes);
     if (index.articles.length !== built.articleCount) throw new Error('article count mismatch');
-    for (const { ref, json } of built.fresh) {
-      if (unpackJson(blob(ref), ref[2]) !== json) throw new Error('content mismatch');
+    for (const { ref: [at, length, codec], json } of built.fresh) {
+      if (unpackJson(blobArea.subarray(at, at + length), codec) !== json) throw new Error('content mismatch');
     }
     const listed = new Map(index.assets.map((image) => [image.id, image]));
     if (listed.size !== images.length) throw new Error('image count mismatch');
@@ -258,8 +258,8 @@ export class FileSession {
 
   static async create(path: string, password: string, env: SessionEnv): Promise<FileSession> {
     assertPasswordOk(password);
-    const real = await canonicalFilePath(path);
-    await assertOutsideAppData(real, env);
+    const real = canonicalPath(path);
+    assertOutsideAppData(real, env);
     const now = (env.now ?? Date.now)();
     const vault = Vault.createEmpty(now);
     const km = await newKeyMaterial(password, env.kdf ?? DEFAULT_KDF);
@@ -275,8 +275,8 @@ export class FileSession {
 
   static async open(path: string, password: string, env: SessionEnv): Promise<FileSession> {
     if (typeof password !== 'string') throw new JournalPadError('BAD_PASSWORD', t().errors.badPassword);
-    const real = await canonicalFilePath(path);
-    await assertOutsideAppData(real, env);
+    const real = canonicalPath(path);
+    assertOutsideAppData(real, env);
 
     let file: OpenFile;
     try {
@@ -467,8 +467,8 @@ export class FileSession {
       try {
         this.assertOpen();
         this.assertNoPendingRecovery();
-        const target = await canonicalFilePath(newPath);
-        await assertOutsideAppData(target, this.env);
+        const target = canonicalPath(newPath);
+        assertOutsideAppData(target, this.env);
         const oldJournal = this.journalPath;
         await this.writeVault(target, true);
         // 改动已经存进新文件了：旧位置名下的恢复日志不再有意义（旧文件保持它上次保存的样子）。

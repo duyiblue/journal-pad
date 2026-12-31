@@ -14,8 +14,7 @@ import {
   discardRecovery,
   moveInList,
   openLink,
-  promptNewCategory,
-  promptNewTag,
+  promptNew,
   renameCategory,
   renameTag,
   restoreVersion,
@@ -36,6 +35,7 @@ import { citeTarget, closeDialog, openDialog, useStore, type DialogState } from 
 import { ChatShotDialog } from './ChatShotDialog';
 import { CitedDialog, RankingDialog } from './CitedDialog';
 import { DateField } from './DateField';
+import { FormDialog } from './FormDialog';
 import { LinkDialog } from './LinkDialog';
 import { Modal } from './Modal';
 import { StatsDialog } from './StatsDialog';
@@ -81,7 +81,7 @@ function PasswordField(props: {
           title={visible ? t.password.hide : t.password.show}
           onClick={() => setVisible((v) => !v)}
         >
-          {visible ? <EyeOff size={15} /> : <Eye size={15} />}
+          {visible ? <EyeOff /> : <Eye />}
         </button>
       </div>
       {caps && <div className="pw-caps">{t.password.capsLock}</div>}
@@ -105,7 +105,7 @@ function baseName(path: string): string {
 function useReleaseOnClose(kind: 'open' | 'create', path: string): void {
   useEffect(
     () => () => {
-      if (useStore.getState().phase !== 'workspace') void api.releaseOffer(kind, path).catch(() => undefined);
+      if (useStore.getState().phase !== 'workspace') void api.releaseOffer({ kind, path }).catch(() => undefined);
     },
     [kind, path],
   );
@@ -115,67 +115,50 @@ function PasswordOpenDialog({ path }: { path: string }): React.JSX.Element {
   const t = useT();
   useReleaseOnClose('open', path);
   const [pw, setPw] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
   const [wrongCount, setWrongCount] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const submit = async (): Promise<void> => {
-    if (busy || !pw) return;
-    setBusy(true);
-    setError('');
+  const open = async (): Promise<string | null> => {
     try {
       await submitOpen(path, pw);
+      return null;
     } catch (err) {
-      const wrong = errorCode(err) === 'BAD_PASSWORD';
-      if (wrong) setWrongCount((n) => n + 1);
-      setError(wrong ? t.password.wrong : errorMessage(err));
-      setBusy(false);
-      requestAnimationFrame(() => inputRef.current?.select());
+      if (errorCode(err) !== 'BAD_PASSWORD') return errorMessage(err);
+      setWrongCount((n) => n + 1);
+      return t.password.wrong;
     }
   };
 
   return (
-    <Modal
+    <FormDialog
       title={t.password.openTitle}
       testId="dlg-open"
-      onClose={busy ? undefined : closeDialog}
-      footer={
-        <>
-          <button className="btn" onClick={closeDialog} disabled={busy}>
-            {t.common.cancel}
-          </button>
-          <button className="btn primary" onClick={() => void submit()} disabled={busy || !pw} data-testid="pw-submit">
-            {busy ? t.password.unlocking : t.password.open}
-          </button>
-        </>
-      }
+      label={t.password.open}
+      busyLabel={t.password.unlocking}
+      ready={pw !== ''}
+      submit={() => (pw ? open() : undefined)}
+      onFail={() => inputRef.current?.select()}
+      okId="pw-submit"
+      errorId="pw-error"
     >
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void submit();
-        }}
-      >
-        <p className="dialog-lead">
-          {t.password.openLead} <strong>{baseName(path)}</strong>
-        </p>
-        <p className="dialog-path" title={path}>
-          {path}
-        </p>
-        <PasswordField value={pw} onChange={setPw} placeholder={t.password.placeholder} autoFocus testId="pw-input" disabled={busy} inputRef={inputRef} />
-        {error && (
-          <div className="form-error" data-testid="pw-error">
-            {error}
-          </div>
-        )}
-        {wrongCount >= 3 && (
-          <p className="hint" data-testid="pw-hint">
-            {t.password.wrongHint}
+      {({ busy, error }) => (
+        <>
+          <p className="dialog-lead">
+            {t.password.openLead} <strong>{baseName(path)}</strong>
           </p>
-        )}
-      </form>
-    </Modal>
+          <p className="dialog-path" title={path}>
+            {path}
+          </p>
+          <PasswordField value={pw} onChange={setPw} placeholder={t.password.placeholder} autoFocus testId="pw-input" disabled={busy} inputRef={inputRef} />
+          {!busy && error}
+          {wrongCount >= 3 && (
+            <p className="hint" data-testid="pw-hint">
+              {t.password.wrongHint}
+            </p>
+          )}
+        </>
+      )}
+    </FormDialog>
   );
 }
 
@@ -185,70 +168,45 @@ function PasswordCreateDialog({ path }: { path: string }): React.JSX.Element {
   const [pw, setPw] = useState('');
   const [again, setAgain] = useState('');
   const [ack, setAck] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-
   const tooShort = [...pw].length < MIN_PASSWORD;
   const mismatch = pw !== again;
-  const ready = !tooShort && !mismatch && ack && !busy;
-
-  const submit = async (): Promise<void> => {
-    if (!ready) return;
-    setBusy(true);
-    setError('');
-    try {
-      await submitCreate(path, pw);
-    } catch (err) {
-      setError(errorMessage(err));
-      setBusy(false);
-    }
-  };
 
   return (
-    <Modal
+    <FormDialog
       title={t.password.createTitle}
       testId="dlg-create"
-      onClose={busy ? undefined : closeDialog}
-      footer={
-        <>
-          <button className="btn" onClick={closeDialog} disabled={busy}>
-            {t.common.cancel}
-          </button>
-          <button className="btn primary" onClick={() => void submit()} disabled={!ready} data-testid="pw-submit">
-            {busy ? t.password.creating : t.password.createFile}
-          </button>
-        </>
-      }
+      label={t.password.createFile}
+      busyLabel={t.password.creating}
+      ready={!tooShort && !mismatch && ack}
+      submit={() => submitCreate(path, pw).then(() => null, errorMessage)}
+      okId="pw-submit"
     >
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void submit();
-        }}
-      >
-        <p className="dialog-lead">
-          {t.password.createLead} <strong>{baseName(path)}</strong>
-        </p>
-        <p className="dialog-path" title={path}>
-          {path}
-        </p>
-        <label className="field-label">{t.password.password}</label>
-        <PasswordField value={pw} onChange={setPw} placeholder={t.password.atLeast(MIN_PASSWORD)} autoFocus testId="pw-input" disabled={busy} />
-        <label className="field-label">{t.password.again}</label>
-        <PasswordField value={again} onChange={setAgain} placeholder={t.password.confirmPlaceholder} testId="pw-again" disabled={busy} />
-        {again && (tooShort || mismatch) && (
-          <div className="form-error">{tooShort ? t.errors.passwordTooShort(MIN_PASSWORD) : t.password.mismatch}</div>
-        )}
-        <div className="callout warn">
-          <Rich text={t.password.noRecovery} />
-        </div>
-        <label className="check">
-          <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} data-testid="pw-ack" disabled={busy} />
-          <span>{t.password.remembered}</span>
-        </label>
-        {error && <div className="form-error">{error}</div>}
-      </form>
-    </Modal>
+      {({ busy, error }) => (
+        <>
+          <p className="dialog-lead">
+            {t.password.createLead} <strong>{baseName(path)}</strong>
+          </p>
+          <p className="dialog-path" title={path}>
+            {path}
+          </p>
+          <label className="field-label">{t.password.password}</label>
+          <PasswordField value={pw} onChange={setPw} placeholder={t.password.atLeast(MIN_PASSWORD)} autoFocus testId="pw-input" disabled={busy} />
+          <label className="field-label">{t.password.again}</label>
+          <PasswordField value={again} onChange={setAgain} placeholder={t.password.confirmPlaceholder} testId="pw-again" disabled={busy} />
+          {again && (tooShort || mismatch) && (
+            <div className="form-error">{tooShort ? t.errors.passwordTooShort(MIN_PASSWORD) : t.password.mismatch}</div>
+          )}
+          <div className="callout warn">
+            <Rich text={t.password.noRecovery} />
+          </div>
+          <label className="check">
+            <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} data-testid="pw-ack" disabled={busy} />
+            <span>{t.password.remembered}</span>
+          </label>
+          {!busy && error}
+        </>
+      )}
+    </FormDialog>
   );
 }
 
@@ -258,64 +216,37 @@ function PasswordChangeDialog(): React.JSX.Element {
   const [oldPw, setOldPw] = useState('');
   const [pw, setPw] = useState('');
   const [again, setAgain] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-
   const tooShort = [...pw].length < MIN_PASSWORD;
   const mismatch = pw !== again;
-  const ready = oldPw.length > 0 && !tooShort && !mismatch && !busy;
-
-  const submit = async (): Promise<void> => {
-    if (!ready) return;
-    setBusy(true);
-    setError('');
-    try {
-      await submitChangePassword(oldPw, pw);
-    } catch (err) {
-      setError(errorCode(err) === 'BAD_PASSWORD' ? t.password.wrongCurrent : errorMessage(err));
-      setBusy(false);
-    }
-  };
+  const reason = (err: unknown): string => (errorCode(err) === 'BAD_PASSWORD' ? t.password.wrongCurrent : errorMessage(err));
 
   return (
-    <Modal
+    <FormDialog
       title={t.password.changeTitle}
       testId="dlg-change-pw"
-      onClose={busy ? undefined : closeDialog}
-      footer={
-        <>
-          <button className="btn" onClick={closeDialog} disabled={busy}>
-            {t.common.cancel}
-          </button>
-          <button className="btn primary" onClick={() => void submit()} disabled={!ready} data-testid="pw-submit">
-            {busy ? t.password.reencrypting : t.password.change}
-          </button>
-        </>
-      }
+      label={t.password.change}
+      busyLabel={t.password.reencrypting}
+      ready={oldPw !== '' && !tooShort && !mismatch}
+      submit={() => submitChangePassword(oldPw, pw).then(() => null, reason)}
+      okId="pw-submit"
+      errorId="pw-error"
     >
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void submit();
-        }}
-      >
-        <label className="field-label">{t.password.current}</label>
-        <PasswordField value={oldPw} onChange={setOldPw} autoFocus testId="pw-old" disabled={busy} />
-        <label className="field-label">{t.password.newPassword}</label>
-        <PasswordField value={pw} onChange={setPw} placeholder={t.password.atLeast(MIN_PASSWORD)} testId="pw-input" disabled={busy} />
-        <label className="field-label">{t.password.newAgain}</label>
-        <PasswordField value={again} onChange={setAgain} testId="pw-again" disabled={busy} />
-        {again && (tooShort || mismatch) && (
-          <div className="form-error">{tooShort ? t.errors.passwordTooShort(MIN_PASSWORD) : t.password.newMismatch}</div>
-        )}
-        <div className="callout">{t.password.changeNote(dirty)}</div>
-        {error && (
-          <div className="form-error" data-testid="pw-error">
-            {error}
-          </div>
-        )}
-      </form>
-    </Modal>
+      {({ busy, error }) => (
+        <>
+          <label className="field-label">{t.password.current}</label>
+          <PasswordField value={oldPw} onChange={setOldPw} autoFocus testId="pw-old" disabled={busy} />
+          <label className="field-label">{t.password.newPassword}</label>
+          <PasswordField value={pw} onChange={setPw} placeholder={t.password.atLeast(MIN_PASSWORD)} testId="pw-input" disabled={busy} />
+          <label className="field-label">{t.password.newAgain}</label>
+          <PasswordField value={again} onChange={setAgain} testId="pw-again" disabled={busy} />
+          {again && (tooShort || mismatch) && (
+            <div className="form-error">{tooShort ? t.errors.passwordTooShort(MIN_PASSWORD) : t.password.newMismatch}</div>
+          )}
+          <div className="callout">{t.password.changeNote(dirty)}</div>
+          {!busy && error}
+        </>
+      )}
+    </FormDialog>
   );
 }
 
@@ -376,58 +307,28 @@ function RecoveryDialog(): React.JSX.Element | null {
 function PromptDialog({ dialog }: { dialog: Extract<DialogState, { kind: 'prompt' }> }): React.JSX.Element {
   const t = useT();
   const text = t.ask[dialog.text];
-  const [value, setValue] = useState(dialog.initial);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-
-  const submit = async (): Promise<void> => {
-    if (busy) return;
-    setBusy(true);
-    const message = await dialog.submit(value);
-    if (message !== null) {
-      setError(message);
-      setBusy(false);
-    }
-  };
-
+  const [value, setValue] = useState('');
   return (
-    <Modal
-      title={text.title}
-      testId="dlg-prompt"
-      onClose={busy ? undefined : closeDialog}
-      footer={
+    <FormDialog title={text.title} testId="dlg-prompt" label={text.confirm} ready={value.trim() !== ''} submit={() => dialog.submit(value)} okId="prompt-ok">
+      {({ error, edited }) => (
         <>
-          <button className="btn" onClick={closeDialog} disabled={busy}>
-            {t.common.cancel}
-          </button>
-          <button className="btn primary" onClick={() => void submit()} disabled={busy || !value.trim()} data-testid="prompt-ok">
-            {text.confirm}
-          </button>
+          <label className="field-label">{text.label}</label>
+          <input
+            className="text-input"
+            value={value}
+            autoFocus
+            maxLength={60}
+            placeholder={text.placeholder}
+            data-testid="prompt-input"
+            onChange={(e) => {
+              setValue(e.target.value);
+              edited();
+            }}
+          />
+          {error}
         </>
-      }
-    >
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void submit();
-        }}
-      >
-        <label className="field-label">{text.label}</label>
-        <input
-          className="text-input"
-          value={value}
-          autoFocus
-          maxLength={60}
-          placeholder={text.placeholder}
-          data-testid="prompt-input"
-          onChange={(e) => {
-            setValue(e.target.value);
-            setError('');
-          }}
-        />
-        {error && <div className="form-error">{error}</div>}
-      </form>
-    </Modal>
+      )}
+    </FormDialog>
   );
 }
 
@@ -512,10 +413,10 @@ function ManageRow(props: {
           <span className="manage-name">{props.name}</span>
           <span className="manage-count">{t.manage.count(props.count)}</span>
           <button className="icon-btn subtle" title={t.manage.moveUp} disabled={props.first} onClick={() => props.onMove(-1)}>
-            <ArrowUp size={14} />
+            <ArrowUp />
           </button>
           <button className="icon-btn subtle" title={t.manage.moveDown} disabled={props.last} onClick={() => props.onMove(1)}>
-            <ArrowDown size={14} />
+            <ArrowDown />
           </button>
           <button
             className="icon-btn subtle"
@@ -526,10 +427,10 @@ function ManageRow(props: {
               setEditing(true);
             }}
           >
-            <Pencil size={14} />
+            <Pencil />
           </button>
           <button className="icon-btn subtle" title={t.manage.delete} onClick={props.onDelete}>
-            <Trash2 size={14} />
+            <Trash2 />
           </button>
         </>
       )}
@@ -587,14 +488,7 @@ function ManageDialog({ tab }: { tab: 'categories' | 'tags' }): React.JSX.Elemen
           ))}
         </ul>
       )}
-      <button
-        className="btn"
-        onClick={() => {
-          const back = (): void => openDialog({ kind: 'manage', tab });
-          if (isCat) promptNewCategory(back);
-          else promptNewTag(back);
-        }}
-      >
+      <button className="btn" onClick={() => promptNew(isCat ? 'newCategory' : 'newTag', () => openDialog({ kind: 'manage', tab }))}>
         <Plus size={14} /> {isCat ? t.manage.newCategory : t.manage.newTag}
       </button>
     </Modal>
@@ -608,56 +502,40 @@ function DeleteCategoryDialog({ id }: { id: string }): React.JSX.Element | null 
   const cat = categories.find((c) => c.id === id);
   const others = categories.filter((c) => c.id !== id);
   const [target, setTarget] = useState(others[0]?.id ?? '');
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
   if (!cat) return null;
   const count = [...articles.values()].filter((a) => a.categoryId === id).length;
 
-  const submit = async (): Promise<void> => {
-    if (!target || busy) return;
-    setBusy(true);
-    const message = await deleteCategoryMoving(id, target);
-    if (message) {
-      setError(message);
-      setBusy(false);
-    } else closeDialog();
+  const submit = async (): Promise<string | null> => {
+    const reason = await deleteCategoryMoving(id, target);
+    if (reason === null) closeDialog();
+    return reason;
   };
 
   return (
-    <Modal
-      title={t.deleteCategory.title(cat.name)}
-      testId="dlg-delete-category"
-      onClose={closeDialog}
-      footer={
+    <FormDialog title={t.deleteCategory.title(cat.name)} testId="dlg-delete-category" label={t.deleteCategory.submit} danger ready={target !== ''} submit={submit}>
+      {({ error }) => (
         <>
-          <button className="btn" onClick={closeDialog}>
-            {t.common.cancel}
-          </button>
-          <button className="btn danger" disabled={!target || busy} onClick={() => void submit()}>
-            {t.deleteCategory.submit}
-          </button>
-        </>
-      }
-    >
-      <p>
-        <Rich text={t.deleteCategory.explain(count)} />
-      </p>
-      {others.length === 0 ? (
-        <div className="callout warn">{t.deleteCategory.onlyOne}</div>
-      ) : (
-        <>
-          <label className="field-label">{t.deleteCategory.moveTo}</label>
-          <select className="text-input" value={target} onChange={(e) => setTarget(e.target.value)}>
-            {others.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
+          <p>
+            <Rich text={t.deleteCategory.explain(count)} />
+          </p>
+          {others.length === 0 ? (
+            <div className="callout warn">{t.deleteCategory.onlyOne}</div>
+          ) : (
+            <>
+              <label className="field-label">{t.deleteCategory.moveTo}</label>
+              <select className="text-input" value={target} onChange={(e) => setTarget(e.target.value)}>
+                {others.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
+          {error}
         </>
       )}
-      {error && <div className="form-error">{error}</div>}
-    </Modal>
+    </FormDialog>
   );
 }
 
@@ -851,47 +729,34 @@ function TimeRangeDialog(): React.JSX.Element {
   const [from, setFrom] = useState(current?.kind === 'range' ? current.from : '');
   const [to, setTo] = useState(current?.kind === 'range' ? current.to : '');
   const invalid = !!from && !!to && from > to;
+  const submit = (): null => {
+    setTimeSel({ kind: 'range', from, to });
+    closeDialog();
+    return null;
+  };
   return (
-    <Modal
-      title={t.timeRange.title}
-      testId="dlg-time-range"
-      onClose={closeDialog}
-      footer={
+    <FormDialog title={t.timeRange.title} testId="dlg-time-range" label={t.timeRange.apply} ready={!invalid && (from !== '' || to !== '')} submit={submit} okId="time-range-ok">
+      {() => (
         <>
-          <button className="btn" onClick={closeDialog}>
-            {t.common.cancel}
-          </button>
-          <button
-            className="btn primary"
-            disabled={invalid || (!from && !to)}
-            data-testid="time-range-ok"
-            onClick={() => {
-              setTimeSel({ kind: 'range', from, to });
-              closeDialog();
-            }}
-          >
-            {t.timeRange.apply}
-          </button>
+          <p className="hint">{t.timeRange.hint}</p>
+          <div className="range-row">
+            <div>
+              <label className="field-label" htmlFor="range-from">
+                {t.timeRange.from}
+              </label>
+              <DateField type="date" value={from} onChange={setFrom} id="range-from" testId="range-from" />
+            </div>
+            <div>
+              <label className="field-label" htmlFor="range-to">
+                {t.timeRange.to}
+              </label>
+              <DateField type="date" value={to} onChange={setTo} id="range-to" testId="range-to" />
+            </div>
+          </div>
+          {invalid && <div className="form-error">{t.timeRange.invalid}</div>}
         </>
-      }
-    >
-      <p className="hint">{t.timeRange.hint}</p>
-      <div className="range-row">
-        <div>
-          <label className="field-label" htmlFor="range-from">
-            {t.timeRange.from}
-          </label>
-          <DateField type="date" value={from} onChange={setFrom} id="range-from" testId="range-from" />
-        </div>
-        <div>
-          <label className="field-label" htmlFor="range-to">
-            {t.timeRange.to}
-          </label>
-          <DateField type="date" value={to} onChange={setTo} id="range-to" testId="range-to" />
-        </div>
-      </div>
-      {invalid && <div className="form-error">{t.timeRange.invalid}</div>}
-    </Modal>
+      )}
+    </FormDialog>
   );
 }
 

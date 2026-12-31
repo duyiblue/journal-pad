@@ -14,15 +14,13 @@ function clipperOf(wrap: HTMLElement | null): HTMLElement {
 
 /**
  * 简单的下拉浮层：点按钮展开，点外面或按 Esc 收起。
- * keepFocus 为真时，点按钮和浮层里的条目都不会抢走编辑器的焦点（工具栏用）。
  *
- * 浮层默认和按钮的一边对齐。编辑区窄的时候这样会伸到编辑区外面去（被裁掉一截），
+ * 浮层和按钮的左边对齐。编辑区窄的时候这样会伸到编辑区外面去（被裁掉一截），
  * 所以展开时、以及之后所在区域变宽变窄时都量一下：伸出去多少，就往回挪多少。
  */
 export function Popover(props: {
   button: (state: { open: boolean; toggle: () => void }) => ReactNode;
   children: (close: () => void) => ReactNode;
-  align?: 'left' | 'right';
   className?: string;
   onOpen?: () => void;
 }): React.JSX.Element {
@@ -98,7 +96,7 @@ export function Popover(props: {
     <div className={`popover-wrap ${props.className ?? ''}`} ref={wrapRef}>
       {props.button({ open, toggle })}
       {open && (
-        <div className={`popover ${props.align === 'right' ? 'right' : ''}`} ref={popRef}>
+        <div className="popover" ref={popRef}>
           {props.children(() => setOpen(false))}
         </div>
       )}
