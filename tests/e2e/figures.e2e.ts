@@ -385,6 +385,56 @@ test('双击、三击图片和点一下一样，从头到尾选中的都是它�
   expect(await blocks(r)).toEqual(['p:上面', 'image[]', 'p:下面']);
 });
 
+test('按住物体旁边的空白拖它，光标本来就在它的题注、格子里也一样：连题注一起挪过去，撤销一步就回来；拖到别的软件里，写的是它的字', async () => {
+  const { page } = r;
+  const { mouse } = page;
+  await writeArticle(r, '拖走', '上面');
+  await insertPhoto(r, (await photo(r)).path);
+  await shown(r);
+  await page.getByTestId('tb-table').click();
+  await page.getByTestId('grid-2-2').click();
+  await page.keyboard.type('周六');
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('海边');
+  const [image, table] = [doc(r).locator('.jp-figure').first(), doc(r).locator('.jp-figure').last()];
+  // 表格本来和正文一样宽：拖窄一点，两边才有空白
+  await table.hover();
+  await table.locator('.jp-grip').click();
+  await drag(r, await center(table.locator('.jp-handle-se')), -100);
+  await image.locator('.jp-image').click();
+  await image.locator('figcaption').click();
+  await page.keyboard.type('题注');
+  const before = ['p:上面', 'image[题注]', 'table2x2[]', 'p:'];
+  await expect.poll(() => blocks(r)).toEqual(before);
+  await page.waitForTimeout(600); // 下面的拖动和上面打的字分成两步撤销
+
+  const dragged = await page.evaluateHandle(() => {
+    const texts: string[] = [];
+    window.addEventListener('dragstart', (e) => texts.push(e.dataTransfer!.getData('text/plain')));
+    return texts;
+  });
+  /** 按住 figure 左边的空白，拖到最上面那一段的第一个字前面松开。 */
+  const dragToTop = async (figure: Locator): Promise<void> => {
+    const from = (await figure.boundingBox())!;
+    const to = (await doc(r).locator(':scope > p').first().boundingBox())!;
+    await mouse.move(from.x + 8, from.y + 30);
+    await mouse.down();
+    await mouse.move(from.x + 40, from.y + 10, { steps: 5 });
+    await mouse.move(to.x + 2, to.y + to.height / 2, { steps: 5 });
+    await mouse.up();
+  };
+  await dragToTop(image);
+  await expect.poll(() => blocks(r)).toEqual(['image[题注]', 'p:上面', 'table2x2[]', 'p:']);
+  await sendCommand(r, 'undo');
+  await expect.poll(() => blocks(r)).toEqual(before);
+  await table.getByText('海边').click();
+  await dragToTop(table);
+  await expect.poll(() => blocks(r)).toEqual(['table2x2[]', 'p:上面', 'image[题注]', 'p:']);
+  await sendCommand(r, 'undo');
+  await expect.poll(() => blocks(r)).toEqual(before);
+  expect(await dragged.jsonValue()).toEqual(['题注', '周六\t海边\n\t']);
+});
+
 test('输入法：在空着的题注、表格的空格子里组合输入，拼音阶段不被打断，上屏的字落在原处，可以撤销', async () => {
   const { page } = r;
   await writeArticle(r, '输入法', '上面');
@@ -665,8 +715,14 @@ test('回收站里的文章：图片选得中、能另存为，没有把手；�
   await page.getByTestId('article-row').first().click();
   await expect(page.getByTestId('trash-banner')).toBeVisible();
 
-  await doc(r).locator('.jp-image').click();
-  await expect(doc(r).locator('.jp-figure').first()).toHaveClass(/ProseMirror-selectednode/);
+  // 一按下就选中了，按着的时候也一直是
+  const figure = doc(r).locator('.jp-figure').first();
+  await doc(r).locator('.jp-image').hover();
+  await page.mouse.down();
+  await page.waitForTimeout(150);
+  expect(await figure.getAttribute('class')).toContain('ProseMirror-selectednode');
+  await page.mouse.up();
+  await expect(figure).toHaveClass(/ProseMirror-selectednode/);
   await expect(doc(r).locator('.jp-handle:visible')).toHaveCount(0);
   await doc(r).locator('.jp-image').click({ button: 'right' });
   const menu = (await r.menus()).at(-1)!;
@@ -700,6 +756,10 @@ test('回收站里的文章也能全选了复制：开头的图片也在内；�
   const { html, text } = await copy(r);
   expect(html).toContain('data-jp-image=');
   expect(text).toContain('一句话');
+  // 接着点右键：选中的都还在，菜单里的“复制”复制的就是它
+  await doc(r).getByText('一句话').click({ button: 'right' });
+  await page.waitForTimeout(100); // 浏览器自己选了别的话，编辑器这时已经知道了
+  expect((await copy(r)).html).toContain('data-jp-image=');
 });
 
 test('复制粘贴：这个窗口里复制的物体粘贴回来，图片还在；剪贴板里的文字是题注；别处来的图片不跟过来', async () => {

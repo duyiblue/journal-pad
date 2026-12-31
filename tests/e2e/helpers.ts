@@ -260,9 +260,9 @@ export async function writeArticle(r: Running, title: string, body: string, firs
 
 export const doc = (r: Running) => r.page.locator('.page-body .jp-doc');
 
-/** 正文里某段文字在屏幕上的位置：头、尾（各往里收一点，落点才稳）和这一行的半高处。 */
-export async function spot(run: Running, needle: string): Promise<{ left: number; right: number; mid: number; y: number }> {
-  const box = await doc(run).evaluate((el, text) => {
+/** 正文（where：别处的一份，比如历史版本的预览）里某段文字在屏幕上的位置：头、尾（各往里收一点，落点才稳）和这一行的半高处。 */
+export async function spot(run: Running, needle: string, where = doc(run)): Promise<{ left: number; right: number; mid: number; y: number }> {
+  const box = await where.evaluate((el, text) => {
     for (const p of el.querySelectorAll('p')) {
       const at = (p.textContent ?? '').indexOf(text);
       if (at < 0) continue;
@@ -294,9 +294,9 @@ export async function spot(run: Running, needle: string): Promise<{ left: number
 }
 
 /** 用鼠标从正文里一段文字的头拖到尾（选中它）。 */
-export async function dragOver(run: Running, needle: string): Promise<void> {
+export async function dragOver(run: Running, needle: string, where = doc(run)): Promise<void> {
   const { page } = run;
-  const at = await spot(run, needle);
+  const at = await spot(run, needle, where);
   await page.mouse.move(at.left, at.y);
   await page.mouse.down();
   await page.mouse.move(at.mid, at.y, { steps: 4 });

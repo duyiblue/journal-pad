@@ -325,6 +325,34 @@ const DragFromSelected = Extension.create({
   },
 });
 
+/**
+ * 只读的正文（回收站里的、历史版本的预览）里用鼠标选字，选中的也标在屏幕上。按着左键选字，是编辑器自己管的，它不让浏览器去选；
+ * 可只读的正文拿不到焦点，页面的选区又不在正文里，它就不往页面上标。所以按下以后把页面的选区放进来，再叫它标一次
+ * （只读时，focus 只做这一件事）；接着往下拖，它自己会标。
+ * 要等它处理完按下的这一下：是不是按在选中的字上、要把它们拖走，它是看页面的选区认的。
+ */
+const SelectReadOnly = Extension.create({
+  name: 'jpSelectReadOnly',
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        key: new PluginKey('jpSelectReadOnly'),
+        props: {
+          handleDOMEvents: {
+            mousedown(view, { button }) {
+              if (view.editable || button !== 0) return;
+              queueMicrotask(() => {
+                getSelection()!.collapse(view.dom);
+                view.focus();
+              });
+            },
+          },
+        },
+      }),
+    ];
+  },
+});
+
 // ---------------------------------------------------------------------------
 // 对齐
 // ---------------------------------------------------------------------------
@@ -549,6 +577,7 @@ export function createExtensions(host: {
     EnterOverBlocks,
     ComposeOverAll,
     DragFromSelected,
+    SelectReadOnly,
     AlignExtension.configure({
       types: ['paragraph'],
       alignments: [...ALIGNS],

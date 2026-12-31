@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { createFile, doc, launch, MOD, rowTitles, save, sendCommand, writeArticle, type Running } from './helpers';
+import { createFile, doc, dragOver, launch, MOD, rowTitles, save, sendCommand, spot, writeArticle, type Running } from './helpers';
 
 let r: Running;
 test.beforeEach(async () => {
@@ -164,6 +164,36 @@ test('回收站：删除、查看、还原、永久删除、清空', async () =>
   await page.getByTestId('nav-all').click();
   expect(await rowTitles(r)).toEqual(['留下的']);
   await save(r);
+});
+
+test('历史版本的预览、回收站里的文章：用鼠标选中的字标在屏幕上，接着点右键也还选中着，能复制', async () => {
+  const { page } = r;
+  await writeArticle(r, '旧日记', '甲乙丙丁戊己庚辛 hello');
+  await save(r);
+  await page.keyboard.type('，又写了几个字');
+  await save(r);
+  const marked = (): Promise<string> => page.evaluate(() => getSelection()!.toString());
+
+  await page.getByTestId('open-history').click();
+  await dragOver(r, '丙丁戊', page.locator('.history-doc .jp-doc'));
+  await expect.poll(marked).toBe('丙丁戊');
+  await page.keyboard.press('Escape');
+
+  // 刚从列表里点开，焦点还在列表上：双击一个词，再拖过几个字
+  await sendCommand(r, 'trashArticle');
+  await page.getByTestId('nav-trash').click();
+  await page.getByTestId('article-row').click();
+  await expect(page.getByTestId('trash-banner')).toBeVisible();
+  const word = await spot(r, 'hello');
+  await page.mouse.dblclick(word.mid, word.y, { delay: 60 });
+  await expect.poll(marked).toBe('hello');
+  await dragOver(r, '丙丁戊');
+  await expect.poll(marked).toBe('丙丁戊');
+  await expect(page.getByTestId('word-count')).toHaveText('已选 3 / 16 字');
+  const inside = await spot(r, '丁');
+  await page.mouse.click(inside.mid, inside.y, { button: 'right' });
+  expect((await r.menus()).at(-1)!.find((i) => i.label === '复制')).toMatchObject({ enabled: true });
+  expect(await marked()).toBe('丙丁戊');
 });
 
 test('新建后什么都没写就离开的空文章不会留下', async () => {

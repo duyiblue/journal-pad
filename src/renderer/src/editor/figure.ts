@@ -761,6 +761,11 @@ function figurePlugin(): Plugin<DecorationSet> {
           if (pos !== null) selectFigure(view, pos);
           return false;
         },
+        // 按住物体旁边的空白拖它，拖的也是整个物体：先选中它。拖出去的纯文字，TipTap 是照选区写的，不管拖的是什么
+        dragstart(view, { target }) {
+          if (target instanceof Element && target.matches('.jp-figure')) selectFigure(view, view.posAtDOM(target, 0) - 1);
+          return false;
+        },
       },
       handleClickOn: clickImage,
       handleDoubleClickOn: clickImage,
