@@ -147,30 +147,93 @@ async function blank(): Promise<{ r: Rig; look: () => string }> {
   return { r, look: () => sketch(r.controller.editor.getJSON() as DocJson) };
 }
 
-it('两个空段落都选上：点居中就居中，点列表就成列表，再点就变回段落，清除格式回到默认对齐；各是一步撤销', async () => {
+it('两个空段落，全选（⌘A）或者从第一个选到第二个：点居中、点列表、再点变回段落、清除格式，都不卡住，各是一步撤销', async () => {
+  // 从第一个选到第二个，选区停在第二个空行里：它没有被选中（和有字的行一样，见 blocks.ts），对齐按钮不动它。列表按钮照旧，两段都变。
+  for (const [all, a, b] of [[true, 'center', 'right'], [false, 'center', J], [false, 'right', J]] as const) {
+    const { r, look } = await blank();
+    const { controller } = r;
+    press(r, 'Enter');
+    // 开关列表之后，全选会变成“从头选到尾”的文字选区：全选的这一轮，每一步之前都重新全选
+    const reselect = (): void => void (all ? controller.editor.commands.selectAll() : undefined);
+    if (!all) selectAllText(r);
+    const second = all ? a : J; // 第二个空行：全选时跟着变，否则不动
+    const steps: [() => void, string][] = [
+      [() => controller.setAlign(a), `:${a} :${second}`],
+      [() => controller.toggle('bulletList'), `ul[:${a} :${second}]`],
+      [() => controller.toggle('orderedList'), `ol[:${a} :${second}]`],
+      [() => controller.setAlign(all ? b : 'left'), all ? `ol[:${b} :${b}]` : `ol[:left :${J}]`],
+      [() => controller.toggle('orderedList'), all ? `:${b} :${b}` : `:left :${J}`],
+      [() => controller.clearFormat(), `:${J} :${J}`],
+    ];
+    const seen: string[] = [];
+    for (const [step, after] of steps) {
+      reselect();
+      controller.closeUndoGroup();
+      seen.push(look());
+      step();
+      expect(look()).toBe(after);
+    }
+    for (const before of seen.reverse()) {
+      controller.undo();
+      expect(look()).toBe(before);
+    }
+  }
+});
+
+it('选区的一头伸进了旁边那一段、却一个字都没选中它（⇧↓ 选一行、从上一行末尾选起）：对齐按钮、清除格式改的只有选中了字的那几段，亮着的也是它们的对齐', async () => {
   const { r, look } = await blank();
   const { controller } = r;
-  press(r, 'Enter');
-  selectAllText(r);
-  const steps: [() => void, string][] = [
-    [() => controller.setAlign('center'), ':center :center'],
-    [() => controller.toggle('bulletList'), 'ul[:center :center]'],
-    [() => controller.toggle('orderedList'), 'ol[:center :center]'],
-    [() => controller.setAlign('right'), 'ol[:right :right]'],
-    [() => controller.toggle('orderedList'), ':right :right'],
-    [() => controller.clearFormat(), `:${J} :${J}`],
-  ];
-  const seen: string[] = [];
-  for (const [step, after] of steps) {
+  const { editor } = controller;
+  // 四段：甲甲（左）、乙乙（右）、一个空行（两端）、丙丙（左）
+  typeText(controller, '甲甲');
+  controller.setAlign('left');
+  editor.commands.splitBlock();
+  typeText(controller, '乙乙');
+  controller.setAlign('right');
+  editor.commands.splitBlock();
+  controller.setAlign('justify');
+  editor.commands.splitBlock();
+  typeText(controller, '丙丙');
+  controller.setAlign('left');
+  const base = `甲甲:left 乙乙:right :${J} 丙丙:left`;
+  expect(look()).toBe(base);
+  const emptyLine = rangeOf(r, '丙丙').from - 2; // 空行里的那个位置
+  const at = (needle: string, offset: number): number => rangeOf(r, needle).from + offset;
+  /** 选中 from 到 to，看亮着哪个对齐按钮，按一下“居中”看成了什么样，再撤销。 */
+  const centered = async (from: number, to: number): Promise<[unknown, string]> => {
+    editor.commands.setTextSelection({ from, to });
+    await Promise.resolve(); // 工具栏的状态在微任务里更新
+    const lit = controller.getSnapshot().align;
     controller.closeUndoGroup();
-    seen.push(look());
-    step();
-    expect(look()).toBe(after);
-  }
-  for (const before of seen.reverse()) {
-    controller.undo();
-    expect(look()).toBe(before);
-  }
+    controller.setAlign('center');
+    const after = look();
+    if (after !== base) controller.undo();
+    expect(look()).toBe(base);
+    return [lit, after];
+  };
+
+  // ⇧↓ 选一行：选区到了下一段的开头，下一段不算
+  expect(await centered(at('甲甲', 0), at('乙乙', 0))).toEqual(['left', `甲甲:center 乙乙:right :${J} 丙丙:left`]);
+  // 从上一行的末尾选起（⇧↑ 选一行）：上一段不算
+  expect(await centered(at('甲甲', 2), at('乙乙', 2))).toEqual(['right', `甲甲:left 乙乙:center :${J} 丙丙:left`]);
+  // 只选了后半截、连同后面的换行：还是只有这一段
+  expect(await centered(at('甲甲', 1), at('乙乙', 0))).toEqual(['left', `甲甲:center 乙乙:right :${J} 丙丙:left`]);
+  // 两段都选中了字：都算
+  expect(await centered(at('甲甲', 1), at('乙乙', 1))).toEqual([null, `甲甲:center 乙乙:center :${J} 丙丙:left`]);
+  // 选区停在空行里：空行不算；越过了它才算
+  expect(await centered(at('乙乙', 0), emptyLine)).toEqual(['right', `甲甲:left 乙乙:center :${J} 丙丙:left`]);
+  expect(await centered(at('乙乙', 0), at('丙丙', 0))).toEqual([null, '甲甲:left 乙乙:center :center 丙丙:left']);
+  // 选中的只是两段之间的那一下换行：算换行前面那一段
+  expect(await centered(at('甲甲', 2), at('乙乙', 0))).toEqual(['left', `甲甲:center 乙乙:right :${J} 丙丙:left`]);
+
+  // 清除格式也一样：只有选中了字的那一段回到默认对齐
+  editor.commands.setTextSelection({ from: at('甲甲', 0), to: at('乙乙', 0) });
+  controller.clearFormat();
+  expect(look()).toBe(`甲甲:${J} 乙乙:right :${J} 丙丙:left`);
+  editor.commands.setTextSelection({ from: at('甲甲', 2), to: at('乙乙', 2) });
+  controller.clearFormat();
+  expect(look()).toBe(`甲甲:${J} 乙乙:${J} :${J} 丙丙:left`);
+  expect(r.main.reported).toEqual([]);
 });
 
 it('选中全部文字再删除：不留下空的列表、空的居中段落，只剩一个普通的空段落；撤销一步就回去', async () => {

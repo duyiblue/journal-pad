@@ -177,6 +177,43 @@ test('段落格式：新建文章两端对齐、单倍行距、无缩进、段�
   await expect(page.getByTestId('tb-align-justify')).toHaveClass(/on/);
 });
 
+test('⇧↓、⇧↑ 选一行再点居中、清除格式：变的只有看着选中的那一段，旁边那一段不动；亮着的对齐按钮也是这一段的', async () => {
+  const { page } = r;
+  await writeArticle(r, '只对齐这一段', '第一段');
+  await page.keyboard.press('Enter');
+  await page.getByTestId('tb-align-right').click();
+  await page.keyboard.type('第二段');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('第三段');
+  const aligns = () => doc(r).locator('p').evaluateAll((ps) => ps.map((p) => getComputedStyle(p).textAlign));
+  expect(await aligns()).toEqual(['justify', 'right', 'right']);
+  const lit = (name: string) => page.getByTestId(`tb-align-${name}`);
+
+  // 光标在第一段开头，⇧↓：选区到了第二段的开头，看着选中的只有第一段
+  const first = await spot(r, '第一段');
+  await page.mouse.click(first.left, first.y);
+  await page.keyboard.press('Shift+ArrowDown');
+  expect(await page.evaluate(() => getSelection()?.toString().trim())).toBe('第一段');
+  await expect(lit('justify')).toHaveClass(/on/); // 亮的是第一段的，不是“两段不一样”
+  await lit('center').click();
+  expect(await aligns()).toEqual(['center', 'right', 'right']);
+  await expect(lit('center')).toHaveClass(/on/);
+  await page.getByTestId('tb-clear').click(); // 清除格式：也只有第一段回到默认
+  expect(await aligns()).toEqual(['justify', 'right', 'right']);
+
+  // 光标在第二段末尾，⇧↑：选区从第一段的末尾起，看着选中的只有第二段
+  await page.waitForTimeout(600);
+  const second = await spot(r, '第二段');
+  await page.mouse.click(second.right, second.y);
+  await page.keyboard.press('Shift+ArrowUp');
+  expect(await page.evaluate(() => getSelection()?.toString().trim())).toBe('第二段');
+  await expect(lit('right')).toHaveClass(/on/);
+  await lit('center').click();
+  expect(await aligns()).toEqual(['justify', 'center', 'right']);
+  await page.keyboard.press(`${MOD}+z`);
+  expect(await aligns()).toEqual(['justify', 'right', 'right']);
+});
+
 test('另起一段（回车、粘贴几行、拖进来）沿用上一段的对齐方式；新开一篇用默认对齐状态', async () => {
   const { page } = r;
   const paras = doc(r).locator('p');
@@ -483,18 +520,20 @@ test('列表里从一项的中间选到下一项的中间，按回车：后半�
   }
 });
 
-test('两个空段落都选上（⇧↑）：点居中就居中，点项目符号就成列表，页面不会卡死；选中列表里的字再撤销，列表还在；全选删除才不留下空列表', async () => {
+test('两个空段落，从第二个往上选到第一个（⇧↑）：点居中，居中的是选中的上面那个；点项目符号就成列表，页面不会卡死；选中列表里的字再撤销，列表还在；全选删除才不留下空列表', async () => {
   const { page } = r;
   await writeArticle(r, '空着的两段', '');
   await page.keyboard.press('Enter');
   await page.keyboard.press('Shift+ArrowUp');
   const items = doc(r).locator('ul > li');
   const centered = doc(r).locator('p[style*="text-align: center"]');
+  // 选区停在第二个空行的开头：它没有被选中（和有字的行一样），对齐按钮不动它
   await page.getByTestId('tb-align-center').click();
-  await expect(centered).toHaveCount(2);
+  await expect(centered).toHaveCount(1);
+  await expect(doc(r).locator('p').first()).toHaveCSS('text-align', 'center');
   await page.getByTestId('tb-bullet').click();
   await expect(items).toHaveCount(2);
-  await expect(centered).toHaveCount(2);
+  await expect(centered).toHaveCount(1);
 
   // 两项还选着：打的字顶替它们。再把打的字选中，撤销一步，只撤销打字
   await page.waitForTimeout(700); // 打字另算一步
@@ -504,7 +543,7 @@ test('两个空段落都选上（⇧↑）：点居中就居中，点项目符�
   await expect(page.getByTestId('word-count')).toHaveText('已选 1 / 1 字');
   await page.keyboard.press(`${MOD}+z`);
   await expect(items).toHaveText(['', '']);
-  await expect(centered).toHaveCount(2);
+  await expect(centered).toHaveCount(1);
 
   // 撤销之后又是两项都选着：这回删除，剩下一个普通的空段落
   await page.keyboard.press('Backspace');

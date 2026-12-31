@@ -164,7 +164,7 @@ The brush in the toolbar copies the look of one piece of text onto another. Put 
 - **What is copied.** The text formatting: font, size, text color, highlight, bold, italic, underline, strikethrough. The paragraph’s alignment comes along only when whole paragraphs are involved: with the cursor simply resting in a paragraph, a whole paragraph selected, or words selected in more than one paragraph. Selecting just a few words of a paragraph copies the text formatting alone. The same rule decides where the alignment is applied: painting a few words never changes how their paragraph is aligned.
 - **Painted text looks exactly like the source.** Formatting the source doesn’t have is removed, not kept. If the selected source is formatted unevenly, its first character counts.
 - **Clicking instead of dragging** paints the word under the pointer (the word a double-click would select); if the alignment was copied, the paragraph takes it too. On an empty line there is nothing to paint, so the line takes the alignment and whatever you type there next takes the text formatting.
-- **To paint a whole paragraph**, drag across it, or double-click the brush to keep it in hand and triple-click the paragraph.
+- **To paint a whole paragraph**, drag across it or triple-click it. Double-clicking a word paints just that word and leaves the alignment alone.
 - **Lists aren’t copied**: bullets and numbering are part of the document’s structure, not of its formatting.
 - **From the keyboard**: Format › Copy Formatting and Paste Formatting (⌥⌘C / ⌥⌘V, or Ctrl+Alt+C / Ctrl+Alt+V) work on the same copied format: copy once, paste as many times as you like.
 - Each stroke of the brush is one step of Undo.

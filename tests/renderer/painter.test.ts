@@ -364,6 +364,146 @@ it('连着点几下算一笔：第二下、第三下先收回前一下刷的，�
   expect(r.main.reported).toEqual([]);
 });
 
+it('刷一次就放下的刷子也是连着点几下算一笔：双击只刷那个词、对齐不动，三击刷整段，一步撤销；第一下松开刷子就放下了，不是连着点的不再刷', async () => {
+  const { r, shown } = await open(para('center', ['样板文字', '粗 18']), para('left', ['目标段落在这里', '斜']), para('left', ['另一段', '斜']));
+  const { controller } = r;
+  const [head, target, other] = shown();
+  const painter = (): unknown => controller.getSnapshot().painter;
+  caretIn(r, '样板文字', 1);
+  controller.startPainter('once'); // 粗、18 磅、居中
+
+  // 第一下：光标停在段里，刷那个词，这一段也居中；刷子这就放下了
+  brushClick(r, '目标段落在这里', 1);
+  expect(painter()).toBeNull();
+  expect(shown()[1]![0]).toBe('center');
+  // 紧跟着的第二下还算这一笔：按下时前一下刷的已经收回，松开时刷的是选中的那个词——一段话里的几个字，不带对齐
+  expect(controller.painterPress(true)).toBe(true);
+  expect(shown()).toEqual([head, target, other]);
+  select(r, '目标');
+  controller.painterRelease();
+  expect(shown()).toEqual([head, ['left', ['目标', '粗 18'], ['段落在这里', '斜']], other]);
+  // 第三下选中了整段：整段刷上，对齐也带上
+  expect(controller.painterPress(true)).toBe(true);
+  select(r, '目标段落在这里');
+  controller.painterRelease();
+  const painted = [head, ['center', ['目标段落在这里', '粗 18']], other];
+  expect(shown()).toEqual(painted);
+  expect(painter()).toBeNull();
+
+  // 再往下的一下，编辑器又当成单击：不是连着点了，刷子早已放下，不刷
+  expect(controller.painterPress()).toBe(false);
+  caretIn(r, '另一段', 1);
+  controller.painterRelease();
+  expect(shown()).toEqual(painted);
+  // 隔了一下之后，再来“连着点的一下”也不算
+  expect(controller.painterPress(true)).toBe(false);
+  select(r, '另一段');
+  controller.painterRelease();
+  expect(shown()).toEqual(painted);
+
+  // 三下合起来是一步撤销
+  controller.undo();
+  expect(shown()).toEqual([head, target, other]);
+  controller.redo();
+  expect(shown()).toEqual(painted);
+  expect(r.main.reported).toEqual([]);
+});
+
+it('连着点的后一下什么都没改（双击的词本来就是样板的样子）：前一下收回得不留痕迹，“重做”不会凭空亮；自己撤销过的那一步照样能重做；主进程里的也是原样', async () => {
+  for (const mode of ['sticky', 'once'] as const) {
+    const { r, shown } = await open(para('center', ['样板文字', '粗 18']), para('right', ['目标', '粗 18'], ['段落', '斜']));
+    const { controller, main } = r;
+    const a = r.current();
+    const buttons = async (): Promise<[boolean, boolean]> => {
+      await Promise.resolve(); // 工具栏的状态在微任务里更新
+      const { canUndo, canRedo } = controller.getSnapshot();
+      return [canUndo, canRedo];
+    };
+    // 自己先改一处、再撤销：“重做”亮着，是自己的这一步
+    select(r, '段落');
+    controller.toggle('underline');
+    controller.undo();
+    const before = shown();
+    const had = await buttons();
+    expect(had[1]).toBe(true);
+
+    caretIn(r, '样板文字', 1);
+    controller.startPainter(mode); // 粗、18 磅、居中
+    brushClick(r, '目标段落', 1); // “目标”本来就是粗、18 磅：变的只有对齐
+    expect(shown()[1]![0]).toBe('center');
+    controller.painterPress(true);
+    select(r, '目标');
+    controller.painterRelease(); // 选中的是一个词，不带对齐；这个词又本来就是这样：什么都不改
+    expect(shown()).toEqual(before);
+    expect(await buttons()).toEqual(had);
+    await main.settle();
+    expect(shape(main.vault.getDoc(a))).toEqual(before);
+
+    // 重做的是自己撤销的那一步（下划线），不是刷子第一下改的对齐
+    controller.redo();
+    expect(shown()[1]).toEqual(['right', ['目标', '粗 18'], ['段落', '斜 线']]);
+    controller.stopPainter();
+    expect(main.reported).toEqual([]);
+    await rig?.dispose();
+    rig = undefined;
+  }
+});
+
+it('连着点的两下之间编辑器的状态变过、正文没变：前一下照样收回（这时走的是撤销）；正文变过就不收回', async () => {
+  const { r, shown } = await open(para('center', ['样板文字', '粗 18']), para('left', ['目标段落在这里', '斜']));
+  const { controller } = r;
+  const { view } = controller.editor;
+  const [head, target] = shown();
+  caretIn(r, '样板文字', 1);
+  controller.startPainter('sticky');
+
+  brushClick(r, '目标段落在这里', 1);
+  expect(shown()[1]![0]).toBe('center');
+  view.dispatch(view.state.tr.setMeta('别的事', true)); // 不改正文的一下，比如一张图片正在放进来
+  controller.painterPress(true);
+  expect(shown()).toEqual([head, target]);
+  select(r, '目标');
+  controller.painterRelease();
+  expect(shown()).toEqual([head, ['left', ['目标', '粗 18'], ['段落在这里', '斜']]]);
+  controller.undo();
+  expect(shown()).toEqual([head, target]);
+  expect(r.main.reported).toEqual([]);
+});
+
+it('段末有手动换行（⇧回车）的段落：看得见的字都选上了就算整段，对齐一起取、一起刷；换行在中间的，只选前半截不算', async () => {
+  const br: DocJson = { type: 'hardBreak' };
+  const sample = para('center', ['样板', '粗']);
+  sample.content!.push(br);
+  const tail = para('left', ['末尾换行', '']);
+  tail.content!.push(br);
+  const middle = para('left', ['前半', '']);
+  middle.content!.push(br, { type: 'text', text: '后半' });
+  const { r, shown } = await open(sample, tail, middle, para('right', ['靠右', '斜']));
+  const { controller } = r;
+  const before = shown();
+
+  // 取：样板那一段末尾有个手动换行，只选中了“样板”两个字——整段的字都选上了，带对齐
+  select(r, '样板');
+  controller.copyFormat();
+  select(r, '靠右');
+  controller.pasteFormat();
+  expect(shown()[3]).toEqual(['center', ['靠右', '粗']]);
+  controller.undo();
+
+  // 刷：目标段末尾有个手动换行，选中了它全部的字——算整段，改对齐
+  select(r, '末尾换行');
+  controller.pasteFormat();
+  expect(shown()[1]).toEqual(['center', ['末尾换行', '粗'], ['↵', '']]);
+  controller.undo();
+  // 换行在中间：只选了前半截，还有字没选上，不算整段
+  select(r, '前半');
+  controller.pasteFormat();
+  expect(shown()[2]).toEqual(['left', ['前半', '粗'], ['↵', ''], ['后半', '']]);
+  controller.undo();
+  expect(shown()).toEqual(before);
+  expect(r.main.reported).toEqual([]);
+});
+
 it('没有选区时刷的是光标挨着的那个词；不挨着任何词（空白处、空行）时，改的是接下来在这里打的字', async () => {
   const r = (rig = await bootRenderer());
   const { main, actions, controller } = r;

@@ -218,6 +218,99 @@ test('刷一整段：拖到下一行的开头、从上一行的末尾拖起、�
   expect(await aligns(r)).toEqual(['center', 'left', 'center', 'left', 'left', 'center']);
 });
 
+test('点一下拿起的刷子也是连着点几下算一笔：双击只刷点到的那个词、对齐不变，三击刷一整段，各是一步撤销；系统没把两下算成双击时也一样；什么都没改的时候“重做”不会亮', async () => {
+  r = await launch();
+  await createFile(r);
+  const { page } = r;
+  await sample(r, '单击的刷子', '样板文字', '第一段 beta gamma delta');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('第二段');
+  const strong = doc(r).locator('strong');
+  const before = ['center', 'left', 'left'];
+  /** 光标放进样板那一段（连对齐方式一起取），点一下刷子：刷一次就放下的那种。 */
+  const take = async (): Promise<void> => {
+    await page.waitForTimeout(600);
+    await clickOn(r, '样板文字');
+    await painter(r).click();
+    await expect(painter(r)).toHaveAttribute('data-mode', 'once');
+    await page.waitForTimeout(600);
+  };
+
+  // 双击一个词：第一下让这一段居中了、刷子也放下了，第二下还算这一笔——刷的只是选中的那个词，对齐回到原样
+  await take();
+  const gamma = await spot(r, 'gamma');
+  await page.mouse.dblclick(gamma.mid, gamma.y, { delay: 60 });
+  await expect(strong).toHaveText(['样板文字', 'gamma']);
+  expect(await page.evaluate(() => getSelection()?.toString())).toBe('gamma');
+  expect(await aligns(r)).toEqual(before);
+  await expect(painter(r)).not.toHaveClass(/on/);
+  await page.keyboard.press(`${MOD}+z`);
+  await expect(strong).toHaveText(['样板文字']);
+  expect(await aligns(r)).toEqual(before);
+
+  // 两下隔了 300 毫秒，系统没把它算成双击（系统的双击速度调快了就会这样）；编辑器照样当双击，这里也一样
+  await take();
+  await page.mouse.click(gamma.mid, gamma.y);
+  await page.waitForTimeout(300);
+  await page.mouse.click(gamma.mid, gamma.y, { clickCount: 1 });
+  await expect(strong).toHaveText(['样板文字', 'gamma']);
+  expect(await page.evaluate(() => getSelection()?.toString())).toBe('gamma');
+  expect(await aligns(r)).toEqual(before);
+  await page.keyboard.press(`${MOD}+z`);
+  await expect(strong).toHaveText(['样板文字']);
+
+  // 三击：整段都刷上，对齐也带上，一步撤销
+  await take();
+  const beta = await spot(r, 'beta');
+  await page.mouse.click(beta.mid, beta.y, { clickCount: 3, delay: 60 });
+  await expect(strong).toHaveText(['样板文字', '第一段 beta gamma delta']);
+  expect(await aligns(r)).toEqual(['center', 'center', 'left']);
+  await expect(painter(r)).not.toHaveClass(/on/);
+  await page.keyboard.press(`${MOD}+z`);
+  await expect(strong).toHaveText(['样板文字']);
+  expect(await aligns(r)).toEqual(before);
+
+  // 先把 gamma 刷成样板的文字格式（只选样板里两个字取的：不带对齐）。这是新的一步，“重做”灭了
+  await page.waitForTimeout(600);
+  await dragOver(r, '板文');
+  await painter(r).click();
+  await page.waitForTimeout(600);
+  await dragOver(r, 'gamma');
+  await expect(strong).toHaveText(['样板文字', 'gamma']);
+  await expect(page.getByTestId('tb-redo')).toBeDisabled();
+  // 再带着对齐去双击它：这个词本来就是样板的样子，双击又不带对齐——什么都不该变，“重做”也不该亮
+  for (const pick of ['click', 'dblclick'] as const) {
+    await page.waitForTimeout(600);
+    await clickOn(r, '样板文字');
+    await painter(r)[pick](); // 刷一次就放下的、一直拿着的，都一样
+    await page.waitForTimeout(600);
+    await page.mouse.dblclick(gamma.mid, gamma.y, { delay: 60 });
+    await page.waitForTimeout(200);
+    await expect(strong).toHaveText(['样板文字', 'gamma']);
+    expect(await aligns(r)).toEqual(before);
+    await expect(page.getByTestId('tb-redo')).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('save-state')).toHaveClass(/dirty/); // 之前的改动还在；没有多出别的
+  }
+  // 撤销一步，回去的正是刷 gamma 的那一步
+  await page.keyboard.press(`${MOD}+z`);
+  await expect(strong).toHaveText(['样板文字']);
+
+  // 拖着刷的是完整的一笔：紧接着在起点再按一下（编辑器把它当成双击），刚刷的不会被收回去
+  await page.waitForTimeout(600);
+  await dragOver(r, '板文');
+  await painter(r).dblclick(); // 只带文字格式，一直拿着
+  await page.waitForTimeout(600);
+  const delta = await spot(r, 'delta');
+  await page.mouse.move(beta.left, beta.y);
+  await page.mouse.down();
+  await page.mouse.move(delta.right, delta.y, { steps: 3 });
+  await page.mouse.up();
+  await page.mouse.click(beta.left + 2, beta.y);
+  await expect(strong).toHaveText(['样板文字', 'beta gamma delta']);
+  await page.keyboard.press('Escape');
+});
+
 test('选中段首的几个字当样板，再从那里拖过整段：刷的是拖过的字，不会把样板拖走；按着 ⌃ 点是右键，不算刷', async () => {
   r = await launch();
   await createFile(r);

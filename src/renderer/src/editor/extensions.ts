@@ -21,6 +21,7 @@ import { Mapping } from '@tiptap/pm/transform';
 import StarterKit from '@tiptap/starter-kit';
 import { t } from '../../../shared/i18n';
 import { ALIGNS, DEFAULT_ALIGN, isAlign, type Align } from '../../../shared/text';
+import { selectedBlocks } from './blocks';
 import { Chat, ChatMessage, ChatName } from './chat';
 import { Citation, type CiteHost } from './citation';
 import { Highlight, TextColor } from './color';
@@ -456,12 +457,33 @@ function alignPlugin(): Plugin {
   });
 }
 
+/**
+ * 对齐按钮管的是哪些段落、哪些物体（选中了一个物体、光标在它里面的情形另算，见 alignedFigure）：
+ * 选中了字的那几段——没有选区就是光标所在的那一段；选区的一头伸进了某一段、却一个字都没选中它的，那一段不算（见 blocks.ts，格式刷也是这样认的）。
+ * 再加上选区整个盖住的物体（比如全选之后）。
+ * 选中的只是两段之间的那一下换行、一个字都没有时，算换行前面那一段：按了按钮总得有个着落。
+ */
+export function alignTargets(selection: Selection): { node: PMNode; pos: number }[] {
+  const { $from, ranges } = selection;
+  const targets: { node: PMNode; pos: number }[] = selectedBlocks(selection).filter(({ node }) => node.type.name === 'paragraph');
+  for (const range of ranges) {
+    const { pos: from } = range.$from;
+    const { pos: to } = range.$to;
+    $from.doc.nodesBetween(from, to, (node, pos) => {
+      if (node.type.name === 'figure' && pos >= from && pos + node.nodeSize <= to) targets.push({ node, pos });
+      return !node.isTextblock;
+    });
+  }
+  if (!targets.length && $from.parent.type.name === 'paragraph') targets.push({ node: $from.parent, pos: $from.before() });
+  return targets;
+}
+
 const AlignExtension = TextAlign.extend({
   addCommands() {
     return {
       ...this.parent?.(),
       /**
-       * 把选区碰到的每一段（没有选区就是光标所在的那一段）设成这种对齐方式。本来就是的不动：什么都没变时，不留下撤销的一步。
+       * 把选中的每一段（没有选区就是光标所在的那一段，见 alignTargets）设成这种对齐方式。本来就是的不动：什么都没变时，不留下撤销的一步。
        * 物体：选中了它、或者光标在它里面（表格的格子除外，见 alignedFigure），改的是这个物体的对齐（题注跟着它）；
        * 选区整个盖住的物体（比如全选之后）也跟着改。“两端对齐”对物体没有意义，物体不动。
        * 改段落会让 ProseMirror 丢掉“接下来要输入的文字用什么格式”（比如在空行上刚点了斜体、选了字号，还没开始打字）。
@@ -479,13 +501,10 @@ const AlignExtension = TextAlign.extend({
           const fig = alignedFigure(tr.selection);
           if (fig) setFigure(fig.pos, fig.node);
           else {
-            for (const { $from, $to } of tr.selection.ranges) {
-              tr.doc.nodesBetween($from.pos, $to.pos, (node, pos) => {
-                if (node.type.name === 'figure' && pos >= $from.pos && pos + node.nodeSize <= $to.pos) setFigure(pos, node);
-                if (node.type.name !== 'paragraph') return true;
-                if (node.attrs.textAlign !== align) tr.setNodeAttribute(pos, 'textAlign', align);
-                return false;
-              });
+            // 改对齐不会挪动位置，所以可以先找齐、再逐个改。
+            for (const { node, pos } of alignTargets(tr.selection)) {
+              if (node.type.name === 'figure') setFigure(pos, node);
+              else if (node.attrs.textAlign !== align) tr.setNodeAttribute(pos, 'textAlign', align);
             }
           }
           if (pending) tr.ensureMarks(pending);

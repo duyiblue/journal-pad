@@ -46,7 +46,7 @@ import {
   type CiteTarget,
 } from './citation';
 import type { ColorMark, ColorName } from './color';
-import { createExtensions, normalizePt, sanitizeFontFamily, setFont } from './extensions';
+import { alignTargets, createExtensions, normalizePt, sanitizeFontFamily, setFont } from './extensions';
 import {
   alignedFigure,
   dispatchStep,
@@ -158,21 +158,17 @@ const SYNC_MAX_WAIT_MS = 1200;
 const STASH_LIMIT = 120;
 
 /**
- * 选区里的段落是什么对齐方式（工具栏上亮哪个按钮）；各段不一样时为 null。
- * 按钮管的是物体时（见 alignedFigure），是这个物体的对齐方式。选区整个盖住的物体也算在内（和 setTextAlign 改的范围一样）。
+ * 选中的段落是什么对齐方式（工具栏上亮哪个按钮）；各段不一样时为 null。
+ * 按钮管的是物体时（见 alignedFigure），是这个物体的对齐方式。看的就是按钮会去改的那些段落、物体（见 alignTargets）。
  */
 function selectionAlign(state: EditorState): Align | null {
   const sel = state.selection;
   const fig = alignedFigure(sel);
   if (fig) return isFigureAlign(fig.node.attrs.align) ? fig.node.attrs.align : 'center';
   const seen = new Set<Align>();
-  for (const { $from, $to } of sel.ranges) {
-    state.doc.nodesBetween($from.pos, $to.pos, (node, pos) => {
-      if (node.type.name === 'figure' && pos >= $from.pos && pos + node.nodeSize <= $to.pos && isFigureAlign(node.attrs.align)) seen.add(node.attrs.align);
-      if (node.type.name !== 'paragraph') return true;
-      if (isAlign(node.attrs.textAlign)) seen.add(node.attrs.textAlign);
-      return false;
-    });
+  for (const { node } of alignTargets(sel)) {
+    const value: unknown = node.type.name === 'figure' ? node.attrs.align : node.attrs.textAlign;
+    if (isAlign(value) && (node.type.name !== 'figure' || isFigureAlign(value))) seen.add(value);
   }
   return seen.size === 1 ? [...seen][0]! : null;
 }
@@ -336,8 +332,11 @@ export class EditorController {
   private brush: PainterMode | null = null;
   /** 拿着刷子在正文里按下鼠标时，屏幕上是哪一篇：松开时得还是这一篇才刷。没有按着时是 null。 */
   private pressedIn: string | null = null;
-  /** 鼠标刷的上一笔改过之后，正文是什么样；那一笔什么都没改是 null。 */
-  private painted: PMNode | null = null;
+  /**
+   * 鼠标刷的上一笔：刷之前、刷完之后编辑器各是什么状态（什么都没改的，两个是同一个），刷它的是不是刷一次就放下的刷子。
+   * 连着点的下一下靠它把这一笔收回去（见 painterPress）。接着在正文里按下鼠标、换了一篇文章、重新拿起刷子，它就不作数了。
+   */
+  private stroke: { before: EditorState; after: EditorState; once: boolean } | null = null;
 
   /**
    * “复制为引用”记下的那一处。和格式刷取下来的格式一样只在内存里：可以粘贴到任何一篇文章里，粘贴很多次。
@@ -769,7 +768,7 @@ export class EditorController {
   private swap(state: EditorState, editable: boolean): void {
     this.writing = null;
     this.pasted = null;
-    this.painted = null;
+    this.stroke = null;
     this.linkSpot = null;
     this.notesSeen = notesIn(state).placed;
     this.notesSynced = JSON.stringify(writtenNotes(state, null));
@@ -1093,14 +1092,13 @@ export class EditorController {
     return 'done';
   }
 
-  /** 把一份格式刷到当前选区上，独立成一步撤销。什么都不会变的话，不留下任何痕迹（不占撤销的一步，也不算改动）。返回正文变了没有。 */
-  private paint(format: PaintFormat): boolean {
+  /** 把一份格式刷到当前选区上，独立成一步撤销。什么都不会变的话，不留下任何痕迹（不占撤销的一步，也不算改动）。 */
+  private paint(format: PaintFormat): void {
     const view = this.editor.view;
     const tr = paintTransaction(view.state, format);
-    if (!tr) return false;
+    if (!tr) return;
     view.dispatch(closeHistory(tr));
     if (tr.docChanged) this.closeUndoGroup(); // 接下来的输入另起一步
-    return tr.docChanged;
   }
 
   /** 拿起格式刷：取下光标处（或选区）的格式；之后在正文里用鼠标选中哪里，就把格式刷到哪里。 */
@@ -1109,6 +1107,7 @@ export class EditorController {
     this.picked = pickFormat(this.editor.state);
     this.brush = mode;
     this.pressedIn = null;
+    this.stroke = null;
     this.editor.commands.focus();
     this.emitNow();
   }
@@ -1123,18 +1122,37 @@ export class EditorController {
   }
 
   /**
-   * 鼠标在正文里按下了（由 painter.ts 的插件调用）。返回 true 表示刷子正拿在手里、这篇文章也能改：等这一下松开就刷。
+   * 鼠标在正文里按下了（由 painter.ts 的插件调用）。返回 true 表示这一下是刷子的一笔、这篇文章也能改：等这一下松开就刷。
    * 只读的文章刷不了：在它上面点来点去不算用掉刷子。
    *
-   * again：连着点的第二下、第三下。它和前一下是同一笔，先收回前一下刷的，松开时再刷这一下选中的那个词、那一整段。
-   * 不收回的话，前一下改了对齐，字都挪了地方，同一个位置上已经是另一个词，双击就会把它也刷上。
+   * again：连着点的第二下、第三下。它和前一下是同一笔：先收回前一下刷的，松开时再刷这一下选中的那个词、那一整段。
+   * 不收回的话，前一下改了对齐，字都挪了地方，同一个位置上已经是另一个词，双击就会把它也刷上；
+   * 而且双击选中的是一个词，照规矩不带对齐，第一下（光标停在段里，带对齐）改的对齐也不该留下。
+   * 刷一次就放下的刷子在前一下松开时已经放下了，这一下照样算它的：双击刷的是那个词，三击刷的是那一整段。
    */
   painterPress(again = false): boolean {
-    this.pressedIn = this.brush !== null && this.canEdit ? this.currentId : null;
-    const { view } = this.editor;
-    if (again && this.pressedIn !== null && this.painted === view.state.doc) undoNoScroll(view.state, view.dispatch);
-    this.painted = null;
+    const last = this.stroke;
+    this.stroke = null;
+    const same = again && last !== null && (this.brush !== null || last.once);
+    this.pressedIn = (this.brush !== null || same) && this.canEdit ? this.currentId : null;
+    if (same && this.pressedIn !== null) this.takeBack(last);
     return this.pressedIn !== null;
+  }
+
+  /**
+   * 收回鼠标刷的上一笔，就当它没有刷过：正文、选区、撤销历史都回到刷之前的样子。
+   * 不走“撤销”：那会留下一步“重做”，接着的这一下要是什么都没改（双击的词本来就是样板的样子），“重做”就凭空亮了，按下去改的是没人要改的对齐。
+   * 那一笔之后正文又变过的，不收回。正文没变、别的状态变过的（比如正有一张图片在放进来），换回去会把它丢掉：这时才用撤销退回去。
+   */
+  private takeBack({ before, after }: { before: EditorState; after: EditorState }): void {
+    const { view } = this.editor;
+    const changed = before.doc !== after.doc;
+    if (view.state === after && before !== after) {
+      view.updateState(before);
+      if (changed) this.markDocPending(); // 没有事务，编辑器不会说“正文变了”：自己排上队交给主进程
+      this.noticeNotes();
+      this.scheduleEmit();
+    } else if (changed && view.state.doc === after.doc) undoNoScroll(view.state, view.dispatch);
   }
 
   /** 那一下松开了：这时的选区（或光标）就是要刷的地方。 */
@@ -1142,10 +1160,14 @@ export class EditorController {
     const pressedIn = this.pressedIn;
     this.pressedIn = null;
     // 按下之后屏幕上换了一篇（切换文章的内容正好这时候到），或者这一篇变得不能改了（正在被删除）：
-    // 现在的选区不是用刷子选出来的，这一下不算，刷子还拿着。
-    if (this.brush === null || !this.picked || pressedIn === null || pressedIn !== this.currentId || !this.canEdit) return;
-    this.painted = this.paint(this.picked) ? this.editor.state.doc : null;
+    // 现在的选区不是用刷子选出来的，这一下不算，刷子还拿着。（按下之后放下了刷子的，pressedIn 已经清掉了。）
+    if (!this.picked || pressedIn === null || pressedIn !== this.currentId || !this.canEdit) return;
+    const { view } = this.editor;
+    const before = view.state;
+    this.paint(this.picked);
+    const once = this.brush !== 'sticky'; // 刷一次就放下的那种：正拿着，或者连着点的前一下刚放下
     if (this.brush === 'once') this.stopPainter();
+    this.stroke = { before, after: view.state, once };
   }
 
   // ---- 引用 ----------------------------------------------------------------

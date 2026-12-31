@@ -7,21 +7,22 @@
  *   - 段落格式：段落的对齐方式。只在“涉及整段”时才取、才刷（见 wholeParagraphs），和 Word 的规矩一样：
  *     只选了一段话里的几个字，要的是这几个字的样子，不该连对齐方式一起带走；
  *     光标停在段落里（没有选区）、选中了整段、或者选中的字跨了段，才连段落格式一起。
- *     选区的一头伸进了某一段、却一个字都没选中它的，那一段不算（见 selectedBlocks）。
+ *     哪几段算选中了、怎样算选满了一整段，见 blocks.ts 的 selectedBlocks（对齐按钮用的也是它）：
+ *     选区的一头伸进了某一段、却一个字都没选中它的，那一段不算；字都选上了、只剩段末的手动换行没选的，算整段。
  *
  * 列表（项目符号、编号）不是格式，是文档的结构：格式刷不带它。
  *
  * 刷的范围就是选区。没有选区（只是点了一下）时刷光标挨着的那个词，同样和 Word 一样——
- * 这个词就是在那儿双击会选中的词，所以拿着刷子双击一个词，刷到的正是选中的那个。
- * 光标不挨着任何词（空行、空白处）时，改的是“接下来在这里输入的文字”用什么格式。
+ * 这个词就是在那儿双击会选中的词。光标不挨着任何词（空行、空白处）时，改的是“接下来在这里输入的文字”用什么格式。
  *
- * 刷子一直拿着时，连着点几下算一笔，刷的是最后选中的：双击是一个词，三击是一整段（见 EditorController.painterPress）。
- * 刷一次就放下的，第一下就用掉了。
+ * 连着点几下算一笔，刷的是最后选中的：双击是一个词（一段话里的几个字，不带对齐），三击是一整段（见 EditorController.painterPress）。
+ * 刷一次就放下的刷子也一样：它在第一下松开时放下，紧跟着的第二下、第三下还算这一笔。
  */
 
-import { Mark, type Node as PMNode, type ResolvedPos } from '@tiptap/pm/model';
+import { Mark, type ResolvedPos } from '@tiptap/pm/model';
 import { Plugin, PluginKey, Selection, type EditorState, type Transaction } from '@tiptap/pm/state';
 import { isAlign, type Align } from '../../../shared/text';
+import { selectedBlocks, type SelectedBlock } from './blocks';
 import { formatOf, MAC, reformat } from './link';
 
 /** 取下来的一份格式。 */
@@ -30,41 +31,6 @@ export interface PaintFormat {
   marks: readonly Mark[];
   /** 段落的对齐方式；null 表示这次没有取段落格式（只选了一段话的一部分）。 */
   align: Align | null;
-}
-
-/** 选中的一段。题注、一条消息也算一段。 */
-interface SelectedBlock {
-  node: PMNode;
-  pos: number;
-  /** 整段都选中了。 */
-  whole: boolean;
-  /** 其中选中了哪些文字、引用、换行。 */
-  inline: PMNode[];
-}
-
-/**
- * 选中了哪几段，按先后排。没有选区，就是光标所在的那一段。
- *
- * 一个字都没选中的那一段不算，哪怕选区的一头在它里面：按 ⇧↓ 选一行、拖到下一行的开头，选区就到了下一段的开头；
- * 从上一行的末尾拖起也一样。屏幕上看着选中的，只有中间那一段。空行没有字可选，选区越过了它就算。
- */
-function selectedBlocks({ $from, empty, ranges }: Selection): SelectedBlock[] {
-  const blocks: SelectedBlock[] = [];
-  for (const range of ranges) {
-    const { pos: from } = range.$from;
-    const { pos: to } = range.$to;
-    $from.doc.nodesBetween(from, to, (node, pos) => {
-      if (!node.isTextblock) return true;
-      const { size } = node.content;
-      const start = Math.max(from - pos - 1, 0);
-      const end = Math.min(to - pos - 1, size);
-      const inline: PMNode[] = [];
-      node.nodesBetween(start, end, (child) => void inline.push(child));
-      if (empty || inline.length || (size === 0 && to > pos + 1)) blocks.push({ node, pos, whole: end - start === size, inline });
-      return false;
-    });
-  }
-  return blocks.sort((a, b) => a.pos - b.pos); // 选中了表格里的几格时，ranges 里排在头一个的是拖到的那一格
 }
 
 /** 是不是“涉及整段”：没有选区（光标停在某一段里）、选中了一整段、或者选中了不止一段。只有选中的都在一段话里、又没选全时才不是。 */
@@ -175,6 +141,12 @@ export interface PainterHost {
 export function painterPlugin(host: PainterHost): Plugin {
   /** 按下之后、松开之前：用来收回登记的监听。没有按着时是 null。 */
   let forget: (() => void) | null = null;
+  /**
+   * 上一次在正文里按下鼠标：什么时候、在哪儿、哪个键，是连着点的第几下（1、2、3，再往下又从 1 数起）。
+   * 编辑器认双击、三击就是这样数的：半秒之内、挪动不到 10 像素、没按着“选中整个节点”的那个键。
+   * 它不看系统报的“第几下”（event.detail），那个跟着系统设置里的双击速度走；这里和它数得一样，两边才不会一个当双击、一个当单击。
+   */
+  let last = { time: 0, x: 0, y: 0, button: -1, count: 0 };
 
   return new Plugin({
     key: new PluginKey('jpPainter'),
@@ -185,9 +157,14 @@ export function painterPlugin(host: PainterHost): Plugin {
       handleDOMEvents: {
         mousedown(view, event) {
           forget?.(); // 上一次按下没等到松开（比如在窗口外面松的手）：不算了
+          const now = Date.now();
+          const near = (event.clientX - last.x) ** 2 + (event.clientY - last.y) ** 2 < 100;
+          const follows = now - last.time < 500 && near && last.button === event.button && !(MAC ? event.metaKey : event.ctrlKey);
+          const count = follows ? (last.count % 3) + 1 : 1;
+          last = { time: now, x: event.clientX, y: event.clientY, button: event.button, count };
           if (event.button !== 0 || (MAC && event.ctrlKey)) return false; // macOS 上按着 ⌃ 点是右键
           const win = view.dom.ownerDocument.defaultView;
-          if (!win || !host.press(event.detail === 2 || event.detail === 3)) return false; // 再往下的一下，编辑器又当成单击
+          if (!win || !host.press(count > 1)) return false;
           const at = view.posAtCoords({ left: event.clientX, top: event.clientY });
           if (!at) return false;
           // 按在选中的字上，编辑器会当成要把它们拖走。拿着刷子时总是从按下的地方重新选：先不选着它们。
@@ -197,6 +174,9 @@ export function painterPlugin(host: PainterHost): Plugin {
           // 这里等在 window 上：同一个事件先到 document、后到 window，轮到这里时选区已经是最终的。
           const up = (e: MouseEvent): void => {
             if (e.button !== 0) return;
+            // 这一下是拖出来的（松开的地方离按下的地方有一截）：它自己就是完整的一笔。紧接着在原处再按一下，编辑器照样当成双击，
+            // 可那不是“连着点”：从头数起，刚拖着刷的不会被收回去。
+            if ((e.clientX - last.x) ** 2 + (e.clientY - last.y) ** 2 >= 100) last.count = 3;
             forget?.();
             host.release();
           };

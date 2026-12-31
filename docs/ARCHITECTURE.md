@@ -368,8 +368,11 @@ These were all learned the hard way; please keep them when changing the interfac
 - **The format painter is a mode, and it never paints something the user didn’t select with it.** The rules for what is picked up and what is painted
   are at the top of `editor/painter.ts`; they follow Word (text formatting always, the paragraph’s alignment only when whole paragraphs are involved,
   a click paints the word under the cursor), except that lists are not carried: here a list is document structure, not a paragraph property.
-  A paragraph in which nothing is selected doesn’t count, even with one end of the selection in it (`selectedBlocks`): after ⇧↓, or a drag to the start of the next line,
-  the selection ends in the next paragraph, while what the user sees selected is the one before it.
+  A paragraph in which nothing is selected doesn’t count, even with one end of the selection in it (`selectedBlocks` in `editor/blocks.ts`): after ⇧↓, or a drag to the start of the next line,
+  the selection ends in the next paragraph, while what the user sees selected is the one before it. A paragraph counts as selected whole when all of its text is,
+  even if a manual line break at its end isn’t. The alignment buttons and Clear Formatting ask the same function which paragraphs are selected (`alignTargets` in `extensions.ts`,
+  which also decides which button is lit), so the three can’t disagree; when nothing but the break between two paragraphs is selected, the buttons act on the paragraph before it.
+  The list buttons still go by what the selection touches.
   The picked-up format and “the brush is in hand” live in `EditorController`, not in the editor state: editor states are stashed per entry,
   so a brush kept there would come back in hand whenever an old entry was reopened. Kept in the controller, the brush just stays in hand across entries
   (that is how a format is carried from one entry to another) and is dropped when the session is replaced (`reset`).
@@ -381,10 +384,17 @@ These were all learned the hard way; please keep them when changing the interfac
   otherwise a paragraph couldn’t be painted from a sample at its own beginning. Pressing beside an object and dragging still moves the object (`dragstart`), which is not a stroke; a release that never arrives (the button was let go outside the window)
   is settled by the next mouse move without a button, exactly as ProseMirror ends the drag. The entry on screen at the release must be the one that was on screen
   at the press (a switch of entries can land in between): otherwise the selection wasn’t made with the brush, and nothing is painted.
-  A click without a selection paints the word the cursor touches, found the same way ProseMirror finds the word for a double-click (`Intl.Segmenter`):
-  a one-shot brush is put down by the first click of a double-click, and this way it has already painted the word that the second click selects.
-  With the brush kept in hand, the clicks of a double or triple click are one stroke: each press first takes back what the click before it painted (`painterPress`).
-  Painting moves the text, above all when the alignment changes, so the second click would otherwise select, and paint, whichever word is under the pointer by then.
+  A click without a selection paints the word the cursor touches, found the same way ProseMirror finds the word for a double-click (`Intl.Segmenter`).
+  The clicks of a double or triple click are one stroke, and it paints what the last click selected: a word (part of a paragraph, so the alignment stays) or the whole paragraph.
+  Each press first takes back what the click before it painted (`painterPress`): painting moves the text, above all when the alignment changes,
+  so the second click would otherwise select, and paint, whichever word is under the pointer by then. A one-shot brush is put down when the first click is released;
+  the clicks that follow still belong to its stroke.
+  Taking back is not an undo. The editor state from before that click is put back as a whole, history included (`takeBack`): an undo would leave a redo step behind,
+  and when the next click changes nothing (the double-clicked word already looked like the sample), Redo would light up for a change nobody made.
+  Only when something other than the document has changed in between (an image still being placed, say) is that state not ours to put back, and the click is undone instead.
+  Whether a press continues the one before it is counted the way ProseMirror counts it (within half a second and 10 pixels; `last` in `painterPlugin`), not read from `event.detail`:
+  that follows the system’s double-click speed, and with another setting the editor would select a word while the painter still saw two separate clicks.
+  A stroke that was dragged is complete in itself: a press at its starting point right after it counts from one again, even though ProseMirror takes it for a double-click, so what was just painted isn’t taken back.
   Esc puts the brush down from anywhere: the listener sits on `window` in the bubble phase, behind everything else that uses Esc
   (popovers, the find bar and the search box stop propagation; with a dialog open it stands aside). It can’t treat `defaultPrevented` as “already used”:
   ProseMirror prevents the default of every Esc typed in the body.
@@ -766,7 +776,8 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   are wired to a “fake main process” (`tests/renderer/harness.ts`; inside it is a real `FileSession`), with the order and latency of messages controlled by the test,
   which can hold back a particular reply (`gateReply`) and release it later. Race conditions can only be reproduced reliably at this level: typing while switching, A → B → A round trips,
   editing during a save, sync failures, read-only protection, find and replace, and so on. `painter.test.ts` covers the format painter’s rules
-  (what is picked up, where it is painted, when the alignment comes along) and its state (one-shot and kept in hand, across entries, read-only entries, undo).
+  (what is picked up, where it is painted, when the alignment comes along) and its state (one-shot and kept in hand, double and triple clicks as one stroke that leaves nothing behind when it changes nothing,
+  across entries, read-only entries, undo).
   `color.test.ts` covers text color and highlight: with and without a selection, next to other formatting, with the painter, pasting, clearing, undo and read-only entries, and which of the colors one from elsewhere becomes.
   `link.test.ts` covers links: inserting at the cursor, on selected words and on several paragraphs, editing and removing, what the right-click menu offers, typing around one, formatting commands, copying, replacing, an image arriving or the entry changing while the dialog is open, and read-only entries.
   `paste.test.ts` covers pasting: what counts as formatting and what comes along, empty lines, lists, table cells, switching to the original formatting and back, until when that is possible, notes, undo, and switching entries meanwhile.
@@ -797,7 +808,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   (in both languages) that nothing in the list header is ever clipped, that long category names wrap and then end in an ellipsis, that the stars in a row are shown all or not at all,
   and that the find bar and every popover stay inside the narrowest editor, at any zoom, without the page reporting an error.
   `painter.e2e.ts` uses the format painter with the real mouse: click the brush and drag over text, click a word, double-click to keep it in hand, Esc, a whole paragraph
-  (dragged to the start of the next line, triple-clicked, painted from a sample at its own beginning),
+  (dragged to the start of the next line, triple-clicked, painted from a sample at its own beginning), a double and a triple click with a one-shot brush,
   the menu’s Copy / Paste Formatting, painting from one entry into another, and a read-only entry that can’t be painted.
   `color.e2e.ts` uses the color menu, the brush and an input method on colored text, and looks at the result: every color is readable in both appearances, and in every built-in font a highlight over several lines has no gaps and covers no letters.
   It also checks what other applications get when colored text is copied, and what becomes of colors from Word and web pages.
