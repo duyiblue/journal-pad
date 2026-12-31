@@ -15,12 +15,12 @@
  */
 
 import { Extension } from '@tiptap/core';
-import { Fragment, Mark, Slice, type Node as PMNode } from '@tiptap/pm/model';
+import { DOMParser, Fragment, Mark, Slice, type Node as PMNode, type ParseOptions, type Schema, type TagParseRule } from '@tiptap/pm/model';
 import { Plugin, PluginKey, Selection, TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state';
 import { isInTable } from '@tiptap/pm/tables';
 import { ReplaceStep } from '@tiptap/pm/transform';
 import type { EditorView } from '@tiptap/pm/view';
-import { DEFAULT_ALIGN, docToLines, isAlign, type Align } from '../../../shared/text';
+import { DEFAULT_ALIGN, docToLines, isAlign, LEAF_PLACEHOLDER, type Align } from '../../../shared/text';
 import type { DocJson } from '../../../shared/types';
 import { fitPasted, reopen, standsAlone } from './figure';
 import { onlyFiles } from './image';
@@ -32,6 +32,62 @@ export type PasteStyle = 'plain' | 'rich';
 export interface PasteHost {
   /** 粘贴了。tr：纯文本的那一步，这就要做；rich：带着原来的格式会是什么样，剪贴板上没有格式的是 null。 */
   paste(tr: Transaction, rich: EditorState | null): void;
+}
+
+// ---------------------------------------------------------------------------
+// 读网页上的内容
+// ---------------------------------------------------------------------------
+
+/** 自己占一块地方、前后都另起一行的标签。别的（<span>、<b>……）套在字外面，和字在一行里。 */
+const BLOCK = /^(ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|BODY|D[DLT]|DIV|FIGCAPTION|FIGURE|FOOTER|FORM|H[1-6R]|HEADER|LI|MAIN|NAV|[OU]L|P|PRE|SECTION|TABLE|T[DHR]|TBODY|TFOOT|THEAD)$/;
+
+/**
+ * 网页上的一个 <br> 算什么，照它看起来的样子：自己占着一行的，是一个空行；一段末尾的看不见，不算；别的是一段里换了行。
+ * 编辑器自己的认法对不上：<div> 里只有一个 <br> 的（Gmail 这样写空行）整个不要，两段之间单独的一个（谷歌文档）、
+ * 套着 <span> 的（公众号）又当成换行，一个空行成了两行。
+ */
+function lineBreak(br: Node): Omit<TagParseRule, 'tag'> | null {
+  if (br.nodeName !== 'BR') return null;
+  /** 同一行里挨着 node 的那个字、那个 <br>，空白不算；它就在这一行的头（尾）上的是 null。 */
+  const beside = (node: Node, sibling: 'previousSibling' | 'nextSibling', end: 'lastChild' | 'firstChild'): Node | null => {
+    do {
+      while (!node[sibling]) if (BLOCK.test((node = node.parentNode!).nodeName)) return null;
+      node = node[sibling]!;
+      while (!BLOCK.test(node.nodeName) && node[end]) node = node[end]!;
+      if (BLOCK.test(node.nodeName)) return null;
+    } while (node.nodeName !== 'BR' && !(node.nodeName === '#text' && /[^ \t\r\n\f]/.test(node.nodeValue!)));
+    return node;
+  };
+  let before: Node | null = br;
+  do before = beside(before, 'previousSibling', 'lastChild');
+  while (before?.nodeName === 'BR'); // 连着的几个，各是一个空行
+  let block = br.parentNode!;
+  while (!BLOCK.test(block.nodeName)) block = block.parentNode!;
+  if (!before && block.nodeName !== 'P') return { node: 'paragraph' };
+  return beside(br, 'nextSibling', 'firstChild') ? null : { ignore: true };
+}
+
+/**
+ * 内容自带的样式表，写进各个标签自己的 style 里。苹果的软件、Excel 把格式都放在那里面，而它在这里不会生效：CSP 不让（见 index.html）。
+ * 标签自己写着的优先，然后是排在后面的规则，所以从后往前，一条条垫在前面。链接的样子不要：粘贴进来只有字（见 link.ts）。
+ */
+function applyStyleSheets(dom: Element): void {
+  for (const { textContent } of dom.querySelectorAll('style')) {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(textContent!);
+    for (const rule of [...sheet.cssRules].reverse()) {
+      if (!(rule instanceof CSSStyleRule)) continue;
+      for (const el of dom.querySelectorAll<HTMLElement>(rule.selectorText)) if (!el.closest('a')) el.style.cssText = rule.style.cssText + el.style.cssText;
+    }
+  }
+}
+
+class ClipboardParser extends DOMParser {
+  override parseSlice(dom: Node, options: ParseOptions = {}): Slice {
+    const ours = options.preserveWhitespace; // 这个软件里复制的（见 isOurs）：每一个 <br> 都是换行
+    if (!ours) applyStyleSheets(dom as Element);
+    return super.parseSlice(dom, { ...options, ruleFromNode: ours ? undefined : lineBreak } as ParseOptions);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -79,19 +135,27 @@ const isOurs = (html: string): boolean => html.includes('data-pm-slice');
  */
 function linesOf(text: string, rich: Fragment | null): string[] {
   const words = (line: string): string => line.replace(/\s+/g, '');
-  let lines = text.split(/\r\n?|[\n\v\f]/);
+  // 占位符是备忘录这样的软件写在图片那里的，图片过不来。最后两种换行，是苹果的软件里按 ⇧⏎ 换的
+  let lines = text.replaceAll(LEAF_PLACEHOLDER, '').split(/\r\n?|[\n\v\f\p{Zl}\p{Zp}]/u);
   if (rich && lines.length > 1) {
-    /** 每一行字后面空着几行。 */
-    const blanks = new Map<string, number>();
-    let last = '';
-    for (const line of docToLines({ type: 'doc', content: rich.toJSON() as DocJson[] }).flatMap((l) => l.split('\n'))) {
-      if (words(line)) blanks.set((last = words(line)), 0);
-      else blanks.set(last, (blanks.get(last) ?? 0) + 1);
-    }
-    lines = lines.filter(words).flatMap((line) => [line, ...Array<string>(blanks.get(words(line)) ?? 0).fill('')]);
+    const type = rich.firstChild?.isInline ? 'paragraph' : 'doc'; // 从一段里复制的几行，外面没有套段落
+    const shown = docToLines({ type, content: rich.toJSON() as DocJson[] }).flatMap((l) => l.split('\n')).map(words);
+    const known = new Set(shown);
+    let at = 0; // 对到带格式的那一份的第几行了：同样的一行可能有好几处，各处后面空着几行不一样
+    lines = lines.filter(words).flatMap((line) => {
+      const found = known.has(words(line)) ? shown.indexOf(words(line), at) : -1;
+      if (found < 0) return line;
+      for (at = found + 1; at < shown.length && !shown[at]; ) at++;
+      return [line, ...Array<string>(at - found - 1).fill('')];
+    });
   }
   while (lines.length > 1 && !words(lines.at(-1)!)) lines.pop(); // 整段复制的，末尾带着换行：不是要另起一段
   return lines;
+}
+
+/** 一行一段。 */
+function paragraphs(schema: Schema, lines: string[], marks?: readonly Mark[]): Slice {
+  return Slice.maxOpen(Fragment.from(lines.map((line) => schema.nodes.paragraph!.create(null, line ? schema.text(line, marks) : null))));
 }
 
 /** 去掉内容自己的格式，换成粘贴处的。 */
@@ -120,9 +184,7 @@ function plainSlice(state: EditorState, rich: Slice, html: string, text: string)
   // 这个软件里复制的，里面的东西都认得出来，只去掉格式；几个格子粘贴到表格里也一样，还是一格对一格。别处复制的，要的是它自己给的纯文字
   const cells = isInTable(state) && !!rich.content.firstChild?.type.spec.tableRole;
   if (!text || cells || isOurs(html)) return asTyped(state, rich);
-  const { schema, selection } = state;
-  const lines = linesOf(text, html ? rich.content : null).map((line) => schema.nodes.paragraph!.create(null, line ? schema.text(line) : null));
-  return asTyped(state, fitPasted(Slice.maxOpen(Fragment.from(lines)), selection.$from));
+  return asTyped(state, fitPasted(paragraphs(state.schema, linesOf(text, html ? rich.content : null)), state.selection.$from));
 }
 
 // ---------------------------------------------------------------------------
@@ -167,6 +229,7 @@ export function Paste(host: PasteHost): Extension {
     name: 'jpPaste',
     priority: 1000, // 排在别的处理粘贴的插件前面
     addProseMirrorPlugins() {
+      const { schema } = this.editor;
       return [
         new Plugin({
           key: pasteKey,
@@ -186,6 +249,8 @@ export function Paste(host: PasteHost): Extension {
                 return true;
               },
             },
+            clipboardParser: new ClipboardParser(schema, DOMParser.fromSchema(schema).rules),
+            clipboardTextParser: (text, $at) => paragraphs(schema, linesOf(text, null), $at.marks()), // 从别的软件里拖进来的纯文字
             handlePaste({ state }, event, slice) {
               if (onlyFiles(event, slice).length) return false; // 截图、复制的一张图片：见 image.ts
               const { html, text } = copied(event);

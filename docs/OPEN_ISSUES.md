@@ -136,6 +136,7 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
     Table cells and messages hold text only. There is no cropping, rotating, borders, shading or caption numbering.
     Typing with an input method doesn’t replace a selected image, or several selected cells, as a letter key does: over an image the text goes into the caption, over cells it replaces only the last one.
     An entry that is nothing but an image, without even an empty line below it, has no place where a composition could start: after Select All a letter key or Backspace works there, an input method doesn’t.
+    A selection that runs from one empty caption to another can’t be typed over; with an input method, the first letters of the pinyin may stay behind there.
 18. **Copying images elsewhere.** Copying an object to another application gives its caption (and a table’s text, a tab between cells, or a chat’s messages, a line each), not the picture: “Save Image As…” is the way out.
     An image copied in one window and pasted in another, or after its file was closed or the app restarted, is left out and its caption becomes a line of text.
     Images inside HTML from other applications (a web page, Word) are left out as well, since the app fetches nothing; image files pasted or dropped on their own are inserted.
@@ -181,9 +182,8 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
     There is no shortcut for inserting one, since ⌘K already pastes a citation. Only web pages and email addresses can be linked to.
     Search finds the words a link shows, not an address behind them. Copied into an application that takes plain text only, a link is just its words.
     Replacing the last few characters of a link’s words puts the new ones outside it, like typing after it: use Edit Link…, or type in the middle.
-31. **⌘↑ or ⌘← pressed right after typing can get lost.** Within about 0.16 s of the last character, the cursor jumps and is put back where it was. The browser carries out these keys itself; the arrow keys alone aren’t affected.
-    Found with automated typing on 2026-12-29 and not looked into yet. It has nothing to do with what is typed: ⌘↑ pressed within a few hundredths of a second of a click can get lost in the same way.
-    In a text that begins with an image, ⌘↑ does nothing at all, however long one waits, and neither does ⌘↓ in one that ends with an image. ↑ and ↓ do get there.
+31. **⌘↑ does nothing in a text that begins with an image, and neither does ⌘↓ in one that ends with an image.** The browser carries out these keys itself. ↑ and ↓ do get there.
+    On 2026-12-29 ⌘↑ and ⌘← also seemed to get lost when pressed within 0.16 s of the last character; on 2026-12-31 that couldn’t be reproduced in 408 tries, with pauses from 0 to 0.4 s.
 32. **There are seven colors, and a color from elsewhere becomes the closest of them.** That happens when text is pasted with its formatting: pink becomes red, turquoise becomes blue, and Word’s “orange”, which is really a golden yellow, becomes yellow.
     Very dark text and very pale backgrounds are taken for ordinary black on white. The background of a paragraph or a table cell on a web page becomes a highlight behind its words.
     What a citation shows keeps the color of a link, whatever color the text around it has.
@@ -191,15 +191,17 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
     With a long password that makes no difference; a short one can be found by trying. Preview can’t open a PDF whose password contains emoji or very rare characters (outside the Basic Multilingual Plane); Chrome can.
 34. **An export has few options.** The paper is always A4, entries follow each other without starting a new page, notes are always included, and the order is that of the list, so newest first unless the list is sorted differently.
     Images wider than 1600 pixels are made smaller. Links work in the PDF, citations are only words. Plain text has no formatting; a table is one line per row, with tabs between the cells.
+35. **Backspace on a list that is selected from end to end removes the list, too**, and the cursor goes to whatever comes next. That is how the editor library does it, like the other list commands (item 9). Typing over such a selection keeps the first item and puts the text there.
+36. **Replacing a great many places at once has a limit.** Up to 50,000 it takes a second or two. Beyond about 70,000 in an entry of a million characters the interface runs out of memory and has to be reloaded; the entry is then as it was before the replacement.
 
 ## 3. Not yet verified
 
 - **A change of time zone while the app is open** was tested on macOS with a simulated change, not by changing the system’s setting, and not on Windows or Linux.
 - **Images and tables** were tested with images the tests generate (PNG, and HEIC files made with `sips`, one of them with an orientation flag), not with photos straight from an iPhone.
-  Dragging files in from Finder and pasting are tested with synthetic events in the page; moving an object by dragging it (the editor’s own drag and drop) isn’t automated.
+  In the tests, dragging files in from Finder and pasting are synthetic events in the page. On 2026-12-31 real pastes were checked too, of what Finder (one photo, several, a photo with a PDF), a screenshot, Preview and Notes put on the clipboard; a small tool put it there, not those applications.
   The native right-click menu is recorded instead of shown in test mode, so the menu itself has only been seen in the packaged app.
   Pasting tables is tested with plain HTML tables, not with what Word, Excel or Numbers actually put on the clipboard.
-- **Pasting from other applications** was checked with what Chromium itself puts on the clipboard for a web page, with an RTF document made by `textutil`, and with HTML written by hand in the manner of Word and Excel;
+- **Pasting from other applications** was checked with what Chromium itself puts on the clipboard for a web page, with RTF that macOS writes the way TextEdit does, and with HTML written by hand in the manner of Word, Excel, Gmail, Google Docs, VS Code and WeChat articles;
   nothing was copied in Word, Excel, Notes or a chat application themselves.
 - **Chats** were typed with keystrokes and input-method composition sent through the debugging interface, not with a real Chinese input method,
   and pasted into with plain text and the app’s own copies, not with what a chat application actually puts on the clipboard.
@@ -214,19 +216,10 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
 - **Colors** copied out of the app were checked with macOS’s own HTML converter (`textutil`), which reads both the text color and the highlight correctly, not by pasting into Word or Mail.
   Colors coming in were tested with HTML written by hand in the manner of Word and web pages.
 - **Notes** were typed with keystrokes and input-method composition sent through the debugging interface, not with a real Chinese input method.
-  Their shortcut (⌥⌘M) exists only as a menu accelerator, like the two of the format painter below: that the menu item carries it and that the command works is tested, pressing it on a real keyboard isn’t.
 
-- **System shortcuts pressed on a real keyboard with the app in front** (⌘S, ⌘Z, ⌘W, ⌘Q…) have never been driven directly by automation.
-  They’re verified by sending keystrokes through the debugging interface in end-to-end tests, triggering native menu items in the background, and hands-on walkthroughs of the packaged app.
-  The two format-painter shortcuts (⌥⌘C / ⌥⌘V) have had less than that. Unlike ⌘S they exist only as menu accelerators (the page does not handle them itself),
-  keystrokes sent through the debugging interface never reach menu accelerators, and the background automation used for the walkthroughs refuses both the two key combinations
-  and the two menu items (it takes anything called copy or paste for a clipboard operation). What is tested: the two menu items carry these accelerators,
-  the page lets the two combinations through instead of swallowing them, and the commands themselves, triggered the way the menu triggers them (`tests/e2e/painter.e2e.ts`).
-  On the packaged app (2026-12-10) the two menu items were seen in the Format menu, and the brush button and painting with a native mouse press were checked by hand.
-  Nobody has pressed the two shortcuts on a real keyboard yet.
-  The three citation shortcuts (⇧⌘K, ⌘K, ⌘[) are both menu accelerators and handled by the page, and the page’s handling is what the end-to-end tests exercise
-  (keystrokes sent through the debugging interface, and the menu items triggered the way the menu triggers them). They haven’t been pressed on a real keyboard either,
-  and ⌘[ in particular depends on the keyboard layout: on layouts where `[` needs a modifier it may not be reachable, and the Back strip or the Entry menu has to be used instead.
+- **Shortcuts on a real keyboard.** The end-to-end tests send keystrokes through the debugging interface, and those never reach the menus. So on 2026-12-31 every shortcut in the menus was sent once as a native key event,
+  made inside the app’s own process and passed on the way macOS does it: first to the window, where the page gets it, then to the menu. That includes ⌥⌘C, ⌥⌘V, ⌥⌘M and `⌘\`, which only the menu handles. Each took effect exactly once.
+  The keyboard layout was U.S.; on layouts where `[` needs a modifier, ⌘[ may not be reachable, and the Back strip or the Entry menu has to be used instead.
 - **Built and tested only on macOS (arm64).** The Windows and Linux packaging configurations have never been run;
   the platform-specific branches in the code (shortcuts, menus, behavior when the last window closes) are written for those two platforms only from the documentation.
   The built-in fonts have likewise been looked at only on a Mac with a high-resolution display: how they render on a low-resolution Windows screen,

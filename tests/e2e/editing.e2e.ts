@@ -611,6 +611,40 @@ test('按在选中的字上马上拖：从按下的地方重新选到松开的�
   await drag('庚辛', 20, 300);
   await expect(lines).toHaveText(['甲乙庚丙丁戊己辛', '子丑寅卯']);
   await expect.poll(selected).toBe('丙丁戊己');
+
+  // 两段都选中了，拖起来又放回到选中的字里面：就是没有拖。两段还是两段，也不多占撤销的一步
+  await page.waitForTimeout(600);
+  await page.keyboard.press(`${MOD}+a`);
+  const [up, down] = [await spot(r, '丙丁'), await spot(r, '寅卯')];
+  await mouse.move(up.mid, up.y);
+  await mouse.down();
+  await page.waitForTimeout(300);
+  await mouse.move(down.mid, down.y, { steps: 20 });
+  await mouse.up();
+  await page.waitForTimeout(200);
+  await expect(lines).toHaveText(['甲乙庚丙丁戊己辛', '子丑寅卯']);
+  await sendCommand(r, 'undo');
+  await expect(lines).toHaveText(['甲乙丙丁戊己庚辛', '子丑寅卯']);
+});
+
+test('把正文里选中的字拖进标题框、搜索框：放进去的是一份拷贝，正文里一个字不少', async () => {
+  const { page } = r;
+  await writeArticle(r, '周末', '今天去了海边散步');
+  for (const [field, want] of [['search-input', '海边'], ['title-input', '海边周末']] as const) {
+    await clickOn(r, '散步');
+    await dragOver(r, '海边');
+    await page.waitForTimeout(600); // 不然接着按的这一下算双击
+    const from = await spot(r, '海边');
+    const to = (await page.getByTestId(field).boundingBox())!;
+    await page.mouse.move(from.mid, from.y);
+    await page.mouse.down();
+    await page.waitForTimeout(300);
+    await page.mouse.move(from.mid + 8, from.y + 4, { steps: 2 });
+    await page.mouse.move(to.x + 12, to.y + to.height / 2, { steps: 20 });
+    await page.mouse.up();
+    await expect(page.getByTestId(field)).toHaveValue(want);
+    await expect(doc(r)).toHaveText('今天去了海边散步');
+  }
 });
 
 test('撤销与重做：文字、格式、列表都可以回退', async () => {
@@ -789,6 +823,24 @@ test('列表里选中了字按 Tab：缩进不了的（选区从最后一项伸�
   await keyboard.press('Tab');
   await expect(doc(r).locator('ul ul > li')).toHaveText('香蕉');
   await expect(lines).toHaveText(all);
+});
+
+test('一项的末尾按 ⌃K，和按删除键一样：它的下级还在，一个字不少', async () => {
+  r = await launch();
+  await createFile(r);
+  await writeArticle(r, '清单', '- 甲');
+  const { keyboard } = r.page;
+  for (const text of ['乙', '丙']) {
+    await keyboard.press('Enter');
+    await keyboard.press('Tab');
+    await keyboard.type(text);
+  }
+  await expect(doc(r).locator('li li li')).toHaveText('丙');
+  await clickOn(r, '甲');
+  await keyboard.press('Meta+ArrowRight');
+  await keyboard.press('Control+k');
+  await expect(doc(r).locator('li li li')).toHaveCount(0); // 往外升了一级
+  await expect(doc(r).locator('li p')).toHaveText(['甲', '乙', '丙']);
 });
 
 test('Tab 在列表外插入制表符而不是跳走焦点；中文输入法组合输入', async () => {

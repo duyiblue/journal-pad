@@ -319,13 +319,13 @@ const cellAttributes = {
   colspan: {
     default: 1,
     validate: 'number',
-    parseHTML: (el: HTMLElement) => Math.max(1, Number(el.getAttribute('colspan')) || 1),
+    parseHTML: (el: HTMLElement) => (el as HTMLTableCellElement).colSpan, // 不读写着的数：网页上写成几亿的，浏览器只当 1000
     renderHTML: (attrs: Record<string, unknown>) => (Number(attrs.colspan) > 1 ? { colspan: attrs.colspan } : {}),
   },
   rowspan: {
     default: 1,
     validate: 'number',
-    parseHTML: (el: HTMLElement) => Math.max(1, Number(el.getAttribute('rowspan')) || 1),
+    parseHTML: (el: HTMLElement) => Math.max(1, (el as HTMLTableCellElement).rowSpan),
     renderHTML: (attrs: Record<string, unknown>) => (Number(attrs.rowspan) > 1 ? { rowspan: attrs.rowspan } : {}),
   },
 };

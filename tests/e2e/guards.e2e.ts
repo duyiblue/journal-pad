@@ -985,6 +985,27 @@ test('保存还在写盘时关窗口：等它写完——写成了就直接关�
   await expect(doc(r2)).toHaveText('第一版。第二版。');
 });
 
+test('保存还在写盘时关窗口，等它写完的这会儿接着打的字：照样问要不要保存，一个字都不丢', async () => {
+  const { page } = r;
+  await writeArticle(r, '甲', '第一版。');
+  await save(r);
+
+  await slowWrites(r, 1000);
+  await page.keyboard.type('第二版。');
+  await page.keyboard.press(`${MOD}+s`);
+  await expect(page.getByTestId('save-state')).toContainText('正在保存');
+  await r.queueAnswer(0);
+  await clickWindowClose(r);
+  // 一直打到那次保存快写完：打字不停，界面就先攒着，这些字主进程还不知道
+  const more = 'abcdefghij';
+  await page.keyboard.type(more, { delay: 80 });
+  await expect.poll(() => windowCount(r).catch(() => 0), { timeout: 10_000 }).toBe(0);
+  await r.close();
+  r2 = await launch({ dir: r.dir });
+  await openFile(r2);
+  await expect(doc(r2)).toHaveText(`第一版。第二版。${more}`);
+});
+
 test('保存还在写盘时关窗口，而那次保存最后没写成：窗口不关，只报“保存没有成功”；内容都还在，之后能存上', async () => {
   const { page } = r;
   await writeArticle(r, '甲', '第一版。');

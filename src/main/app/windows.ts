@@ -281,11 +281,18 @@ export function createWindow(init: { offer?: Offer; info?: 'about' | 'help' } = 
   win.on('resize', scheduleBounds);
   win.on('move', scheduleBounds);
 
+  /** 界面卡死了，用户要重新加载：它的进程是我们结束的（见下面的 unresponsive），不用再告诉他一遍。 */
+  let restarting = false;
   wc.on('render-process-gone', (_e, details) => {
     ctx.ready = false;
     resolveAllFlushWaiters(ctx);
     logWarn('renderer.gone', `reason=${details.reason} exit=${details.exitCode}`);
     void ctx.session?.flushJournal().catch(() => undefined);
+    if (restarting) {
+      restarting = false;
+      wc.reload();
+      return;
+    }
     if (details.reason === 'clean-exit' || win.isDestroyed()) return;
     void (async () => {
       const d = t().mainDialogs;
@@ -310,7 +317,11 @@ export function createWindow(init: { offer?: Offer; info?: 'about' | 'help' } = 
         defaultId: 0,
         cancelId: 0,
       });
-      if (choice === 1 && !win.isDestroyed()) wc.reload();
+      if (choice !== 1) return;
+      await requestFlush(ctx, 500); // 问的这会儿它也许又动起来了：刚打的字先交过来
+      if (win.isDestroyed()) return;
+      restarting = true;
+      wc.forcefullyCrashRenderer(); // 卡死的界面不理会“重新加载”，得先结束它的进程
     })();
   });
 
@@ -444,7 +455,7 @@ export async function confirmCloseSession(ctx: WindowCtx): Promise<boolean> {
   let unsyncedAccepted = false;
   for (;;) {
     const failedBefore = s.failedSaves;
-    const flushed = await requestFlush(ctx);
+    let flushed = await requestFlush(ctx);
     if (ctx.session !== s) return ctx.session === null;
     // 有保存正在写盘的话，等它有了结果再看“有没有未保存的更改”：写成了就不必再问——
     // 而不是在“正在保存…”的时候被问一句“要保存吗”，随手点了“不保存”，结果那次保存又没成。
@@ -453,6 +464,9 @@ export async function confirmCloseSession(ctx: WindowCtx): Promise<boolean> {
     // 等的这会儿有一次保存没写成：发起保存的那一方会报“保存没有成功”。这次关闭作罢——
     // 用户按了保存才关的窗口，得先让他知道没存上；看完那条提示，要关再关，到时候照常询问。
     if (s.failedSaves !== failedBefore) return false;
+    // 等它写完的这会儿还能接着打字：那些字也得交过来。不然下面看着没有改动，窗口就带着它们关掉了。
+    if (flushed === 'done') flushed = await requestFlush(ctx);
+    if (ctx.session !== s) return ctx.session === null;
     if ((flushed === 'unsynced' || flushed === 'timeout') && !unsyncedAccepted && !s.recoveryInfo) {
       // 界面里有内容始终没能交给主进程（例如单篇文章过大）：关掉就真的没了，先问清楚。
       // 界面迟迟不回话时也一样：不知道它手里还有没有东西，不能当作“都交过来了”悄悄关掉。

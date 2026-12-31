@@ -342,7 +342,11 @@ function followAll(tr: Transaction, { placed, waypoints }: NotesState): Pick<Not
     // 只照着放地方：批注的文字是撤销管不着的
     return then ? follow({ ...then, note: { ...p.note, passage: then.note.passage } }, rest, change) : follow(p, mapping, change);
   });
-  const touched = next.some(({ note }, i) => note.passage?.quote !== placed[i]!.note.passage?.quote || (note.passage?.at === null) !== (placed[i]!.note.passage?.at === null));
+  const touched = next.some(({ note: { passage } }, i) => {
+    const { note, range } = placed[i]!;
+    // 整个没了，或者没了又在别处回来了（拖走、剪切了再粘贴）；剩下一截；原来没有、现在回来了
+    return (range ? 'step' in mapRange(range, mapping) : passage?.at !== note.passage?.at) || passage?.quote !== note.passage?.quote;
+  });
   return { placed: next, waypoints: touched ? [...waypoints, { doc: tr.before, placed }].slice(-WAYPOINT_LIMIT) : waypoints };
 }
 

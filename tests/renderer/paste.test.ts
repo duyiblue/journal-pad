@@ -124,6 +124,8 @@ describe('默认：只要文字，和自己在那里打出来的一样', () => {
     // 两份的字对不上（图片的替代文字、Markdown 的记号）：以纯文字的为准，空行还是不算
     expect(put(slice(p('标题'), p('说明'), p([text('重点', B)])), fromWeb('# 标题\n\n说明\n\n[一张图]\n\n**重点**'))).toEqual(['# 标题', '说明', '[一张图]', '**重点**']);
     expect(put(none, { text: '一\n\n二\n' })).toEqual(['一', '', '二']);
+    expect(put(none, { text: `一${String.fromCharCode(0x2028)}二` })).toEqual(['一', '二']); // 苹果的软件里按 ⇧⏎ 换的行
+    expect(put(slice(p('一'), p(''), p('二')), fromWeb(`一\n${String.fromCharCode(0xfffc)}\n二`))).toEqual(['一', '', '二']); // 备忘录：中间本来是一张图片
     expect(put(none, { text: '1. 买菜\n2. 做饭' })).toEqual(['1. 买菜', '2. 做饭']); // 还是文字，不变成编号列表
     expect(put(slice(p(' ')), fromWeb(' '))).toEqual([' ']);
   });

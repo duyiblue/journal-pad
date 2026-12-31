@@ -321,6 +321,23 @@ describe('文内查找与替换', () => {
     expect(rig.screen()).toBe('-b-a-b-a');
   });
 
+  it('很长的文章里一次替换两万处，再撤销：一两秒就好，不会卡住', async () => {
+    rig = await bootRenderer();
+    const { actions, controller } = rig;
+    await actions.newArticle();
+    const paragraph = { type: 'paragraph', attrs: { textAlign: 'left' }, content: [{ type: 'text', text: '天地玄黄，宇宙洪荒。'.repeat(10) }] };
+    controller.replaceContent({ type: 'doc', content: Array.from({ length: 2000 }, () => paragraph) });
+    const before = rig.screen();
+    controller.find('，', {});
+    const started = performance.now();
+    expect(controller.replaceEvery('、')).toBe(20_000);
+    await tick(); // 改完之后才轮到做的那些事，也算在内
+    controller.undo();
+    await tick();
+    expect(rig.screen()).toBe(before);
+    expect(performance.now() - started).toBeLessThan(5000);
+  });
+
   it('查找高亮不跟着文章走：关掉查找条之后回到之前查过的文章，不会再冒出高亮', async () => {
     rig = await bootRenderer();
     const { main, actions, controller, getState } = rig;

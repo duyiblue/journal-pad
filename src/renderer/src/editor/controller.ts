@@ -356,6 +356,7 @@ export class EditorController {
       // 只保留“行首输入 - 或 1. 自动变成列表”这类规则；不把 *星号* 之类自动变成格式。
       enableInputRules: ['bulletList', 'orderedList'],
       enablePasteRules: false,
+      enableCoreExtensions: { delete: false }, // 报告“删了什么”的，这里没有谁听；它却要把一次改动的每一处两两比过，替换两万处再撤销就卡死
       editorProps: {
         attributes: { class: 'jp-doc', spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off' },
         handleDOMEvents: { contextmenu: (view, event) => this.contextMenu(view, event) },

@@ -431,6 +431,92 @@ test('复制粘贴：剪贴板里的文字写明是谁说的；几条消息粘�
   await expect(message(r, 1)).toHaveText('还有两站标题甲乙');
 });
 
+/** 正文编辑器里用得到的那几样（TipTap 把编辑器挂在正文的元素上）。 */
+type Root = HTMLElement & {
+  editor: {
+    view: { state: { selection: { content(): unknown } }; dragging: unknown; posAtDOM(node: Node, offset: number): number };
+    commands: { setTextSelection(range: number | { from: number; to: number }): void; setNodeSelection(pos: number): void };
+  };
+};
+
+/** 选中从 from 的第 start 个字符，到 to 的第 end 个字符。 */
+async function selectAcross(from: Locator, start: number, to: Locator, end: number): Promise<void> {
+  const last = await to.elementHandle();
+  await from.evaluate(
+    (first, { last, start, end }) => {
+      const { editor } = first.closest('.ProseMirror') as Root;
+      const at = (el: Element, offset: number): number => editor.view.posAtDOM(document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode()!, offset);
+      editor.commands.setTextSelection({ from: at(first, start), to: at(last!, end) });
+    },
+    { last, start, end },
+  );
+}
+
+test('往聊天记录旁边的空白里拖放：放到它下面，不把它拆成两段；从名字选到消息，拖进另一条消息：那里放不下名字，就不挪', async () => {
+  await writeArticle(r, '拖放', '前面');
+  await insertChat(r, '小林', '<到了吗', '>到了');
+  const before = ['p:前面', '小林: <到了吗 >到了', 'p:'];
+  await expect.poll(() => blocks(r)).toEqual(before);
+  /** 在 (x, y) 松开鼠标，放下别处拖来的字；'chat' 是按住边线拖起来的整段聊天记录，选中的还是别处；没有给的，是正文里现在选中的。 */
+  const drop = (x: number, y: number, what?: string): Promise<void> =>
+    doc(r).evaluate(
+      (el, { x, y, what }) => {
+        const { view, commands } = (el as Root).editor;
+        const data = new DataTransfer();
+        if (what === 'chat') {
+          commands.setNodeSelection(view.posAtDOM(el.querySelector('figure')!, 0) - 1);
+          const node = view.state.selection;
+          commands.setTextSelection(1);
+          view.dragging = { slice: node.content(), move: true, node };
+        } else if (what) data.setData('text/plain', what);
+        else view.dragging = { slice: view.state.selection.content(), move: true };
+        el.dispatchEvent(new DragEvent('drop', { dataTransfer: data, clientX: x, clientY: y, bubbles: true, cancelable: true }));
+      },
+      { x, y, what },
+    );
+  const chat = (await doc(r).locator('.jp-chat').boundingBox())!;
+  for (const x of [chat.x - 20, chat.x + chat.width + 20]) {
+    await drop(x, chat.y + chat.height / 2, '拖来的');
+    await expect.poll(() => blocks(r)).toEqual(['p:前面', '小林: <到了吗 >到了', 'p:拖来的', 'p:']);
+    await sendCommand(r, 'undo');
+    await expect.poll(() => blocks(r)).toEqual(before);
+    await drop(x, chat.y + chat.height / 2, 'chat'); // 放回它自己旁边：没有挪，也不会多一份
+    expect(await blocks(r)).toEqual(before);
+  }
+
+  await selectAcross(nameOf(r), 1, message(r, 0), 2);
+  const to = (await message(r, 1).locator('.jp-bubble').boundingBox())!;
+  await drop(to.x + to.width - 4, to.y + to.height / 2);
+  expect(await blocks(r)).toEqual(before);
+});
+
+test('选中的从一条消息伸进题注：表情面板放进来的字、⌃K，和按字母键、退格一样，不会把聊天记录拆成两段', async () => {
+  const { page } = r;
+  await writeArticle(r, '替换', '前面');
+  await insertChat(r, '小林', '<到了吗', '>到了');
+  await doc(r).locator('figcaption').click();
+  await page.keyboard.type('题注');
+  const before = ['p:前面', '小林: <到了吗 >到了 #题注', 'p:'];
+  await expect.poll(() => blocks(r)).toEqual(before);
+  await page.waitForTimeout(600); // 下面的和刚打的字分成两步撤销
+  for (const [put, want] of [
+    [() => page.keyboard.insertText('😀'), '小林: <到了吗 >到😀注'],
+    [() => page.keyboard.press('Control+k'), '小林: <到了吗 >到注'],
+  ] as const) {
+    await selectAcross(message(r, 1), 1, doc(r).locator('figcaption'), 1);
+    await put();
+    await expect.poll(() => blocks(r)).toEqual(['p:前面', want, 'p:']);
+    await sendCommand(r, 'undo');
+    await expect.poll(() => blocks(r)).toEqual(before);
+  }
+  // 光标停在一条的末尾：下一条是另一个人说的，⌃K 不会把它并上来
+  await message(r, 0).click();
+  await page.keyboard.press(END);
+  await page.keyboard.press('Control+k');
+  await page.waitForTimeout(100);
+  expect(await blocks(r)).toEqual(before);
+});
+
 test('磁盘上没有明文；没保存就被强行杀掉，重新打开时恢复；历史版本里照样画成气泡；回收站里改不了', async () => {
   await writeArticle(r, '崩溃之前', '上面');
   await save(r);

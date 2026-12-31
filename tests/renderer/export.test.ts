@@ -88,6 +88,7 @@ describe('写成纯文字', () => {
     expect(body([figure(image, '傍晚的海'), figure(image)])).toBe('[图片] 傍晚的海\n[图片]');
     expect(body([figure(table(['时间', '做了什么'], ['18:00', '看日落']), '安排')])).toBe('时间\t做了什么\n18:00\t看日落\n安排');
     expect(body([figure(chat('小林', ['them', '到了吗', '2026-12-05T18:30:00'], ['me', '快了']))])).toBe('2026年12月5日 18:30\n小林：到了吗\n我：快了');
+    expect(body([figure(chat('小林', ['me', '在吗'], ['me', '到了说一声'], ['them', '']))])).toBe('小林\n我：在吗\n我：到了说一声'); // 对方没说话，也看得出是和谁
     setLang('en');
     expect(body([figure(image, 'Dusk')])).toBe('[Image] Dusk');
   });

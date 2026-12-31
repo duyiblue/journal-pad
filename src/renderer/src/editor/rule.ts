@@ -9,6 +9,8 @@
  */
 
 import { Node } from '@tiptap/core';
+import { isHistoryTransaction } from '@tiptap/pm/history';
+import { NodeSelection, Plugin, PluginKey, Selection, TextSelection } from '@tiptap/pm/state';
 import { dispatchStep } from './figure';
 
 export const HorizontalRule = Node.create({
@@ -39,5 +41,22 @@ export const HorizontalRule = Node.create({
         return $from.doc.resolve(at).nodeBefore?.type === this.type && this.editor.commands.deleteRange({ from: at - 1, to: at });
       },
     };
+  },
+
+  addProseMirrorPlugins() {
+    const { type } = this;
+    return [
+      new Plugin({
+        key: new PluginKey('jpRule'),
+        // 它旁边的一整个列表选中删掉了，编辑器把光标放到就近的东西上：那就选中了横线，接着打的字会把它换掉。挪到它下面去，下面没有字就补一行
+        appendTransaction(transactions, old, { doc, selection, tr, schema }) {
+          if (!(selection instanceof NodeSelection) || selection.node.type !== type || !(old.selection instanceof TextSelection) || old.selection.empty) return null;
+          if (!transactions.some((t) => t.docChanged && !isHistoryTransaction(t))) return null;
+          const { to } = selection;
+          const below = Selection.findFrom(doc.resolve(to), 1, true);
+          return below ? tr.setSelection(below) : tr.insert(to, schema.nodes.paragraph!.create()).setSelection(TextSelection.create(tr.doc, to + 1));
+        },
+      }),
+    ];
   },
 });

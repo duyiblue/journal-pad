@@ -434,6 +434,12 @@ test('按住物体旁边的空白拖它，光标本来就在它的题注、格�
   await sendCommand(r, 'undo');
   await expect.poll(() => blocks(r)).toEqual(before);
   expect(await dragged.jsonValue()).toEqual(['题注', '周六\t海边\n\t']);
+
+  // 光标在格子里，按住的是表格的边线：也拖得起来
+  await table.getByText('海边').click();
+  const dataTransfer = await page.evaluateHandle(() => new DataTransfer());
+  await table.locator('.jp-table').dispatchEvent('dragstart', { dataTransfer });
+  expect(await dataTransfer.evaluate((data) => [...data.types])).toEqual(['text/html', 'text/plain']);
 });
 
 test('输入法：在空着的题注、表格的空格子里组合输入，拼音阶段不被打断，上屏的字落在原处，可以撤销', async () => {
@@ -763,6 +769,48 @@ test('回收站里的文章也能全选了复制：开头的图片也在内；�
   expect((await copy(r)).html).toContain('data-jp-image=');
 });
 
+test('头尾都是图片的：全选了，真的复制、剪切、粘贴（不是模拟的事件）都作数；回收站里的也复制得到', async () => {
+  const { page } = r;
+  const real = (what: 'copy' | 'cut' | 'paste'): Promise<void> =>
+    r.app.evaluate(({ BrowserWindow }, what) => BrowserWindow.getAllWindows()[0]!.webContents[what](), what);
+  const pickAll = async (): Promise<void> => {
+    await sendCommand(r, 'selectAll');
+    await expect(page.getByTestId('word-count')).toHaveText('已选 3 / 3 字');
+  };
+  const { path } = await photo(r);
+  await writeArticle(r, '头尾', '一句话');
+  await insertPhoto(r, path);
+  await expect.poll(() => blocks(r)).toEqual(['p:一句话', 'image[]', 'p:']);
+  await page.keyboard.press('Backspace');
+  await doc(r).getByText('一句话').click();
+  await toStart(r);
+  await insertPhoto(r, path);
+  const all = ['image[]', 'p:一句话', 'image[]'];
+  await expect.poll(() => blocks(r)).toEqual(all);
+
+  await pickAll();
+  await real('cut');
+  await expect.poll(() => blocks(r)).toEqual(['p:']);
+  await real('paste');
+  await expect.poll(() => blocks(r)).toEqual(all);
+
+  await sendCommand(r, 'trashArticle');
+  await page.getByTestId('nav-trash').click();
+  await page.getByTestId('article-row').first().click();
+  await expect(page.getByTestId('trash-banner')).toBeVisible();
+  await r.app.evaluate(({ clipboard }) => clipboard.writeText('原来的'));
+  await pickAll();
+  await real('copy');
+  await page.getByTestId('nav-all').click();
+  await writeArticle(r, '另一篇', '');
+  await real('paste');
+  await expect.poll(() => blocks(r)).toEqual(all);
+  await r.app.evaluate(({ clipboard }) => clipboard.writeText('换掉'));
+  await pickAll();
+  await real('paste');
+  await expect.poll(() => blocks(r)).toEqual(['p:换掉']);
+});
+
 test('复制粘贴：这个窗口里复制的物体粘贴回来，图片还在；剪贴板里的文字是题注；别处来的图片不跟过来', async () => {
   const { page } = r;
   await writeArticle(r, '复制', '开头');
@@ -842,7 +890,7 @@ test('网页来的内容粘贴、拖进物体里：列表在格子里是几段�
     await expect(cell.locator('p')).toHaveText(['海一', '二边']);
     await put(how, caption, list);
     await expect.poll(() => caption.innerText()).toBe('行一\n二程表');
-    await put(how, caption, '<table><tr><td>子</td><td>丑</td></tr></table>');
+    await put(how, caption, '<table><tr><td>子</td><td colspan="100000000">丑</td></tr></table>'); // 离谱的列数：浏览器不当真，也不能让编辑器卡死
     await expect.poll(() => blocks(r)).toEqual(['p:前面这段', 'table2x2[行一二程表]', 'table1x2[]', 'p:']);
     for (let i = 0; i < 3; i++) await sendCommand(r, 'undo');
     await expect.poll(() => blocks(r)).toEqual(before);

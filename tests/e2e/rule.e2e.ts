@@ -4,7 +4,7 @@
  */
 
 import { expect, test } from '@playwright/test';
-import { createFile, doc, launch, openFile, save, sendCommand, writeArticle, type Running } from './helpers';
+import { clickOn, createFile, doc, launch, openFile, save, sendCommand, writeArticle, type Running } from './helpers';
 
 let r: Running;
 test.afterEach(async () => r.cleanup());
@@ -95,4 +95,33 @@ test('打 --- 按回车、点按钮放进来；点一下选中，按住拖走，
   await openFile(r);
   await page.getByTestId('article-row').click();
   await expect.poll(blocks).toEqual(now);
+});
+
+test('整个列表选中了用输入法打字：字留在列表里，和按字母键一样；它下面的横线、表格、段落都不动', async () => {
+  r = await launch();
+  await createFile(r);
+  const { page } = r;
+  const { keyboard } = page;
+  const cdp = await page.context().newCDPSession(page);
+  const rest = {
+    横线: async () => (await keyboard.type('---'), await keyboard.press('Enter'), await keyboard.type('下面')),
+    表格: async () => (await sendCommand(r, 'insertTable'), await keyboard.type('格子')),
+    段落: () => keyboard.type('下面'),
+  };
+  for (const [title, write] of Object.entries(rest)) {
+    await writeArticle(r, title, '- 第一项');
+    await keyboard.press('Enter');
+    await keyboard.type('第二项');
+    await keyboard.press('Enter');
+    await keyboard.press('Enter');
+    await write();
+    await clickOn(r, '第一项');
+    await keyboard.press('Meta+ArrowLeft');
+    await keyboard.press('Shift+ArrowDown');
+    await keyboard.press('Meta+Shift+ArrowRight');
+    for (const text of ['x', 'xin', 'xin de']) await cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+    await cdp.send('Input.insertText', { text: '新的' });
+    await expect.poll(blocks, title).toEqual({ 横线: ['新的', '――', '下面'], 表格: ['新的', '图', ''], 段落: ['新的', '下面'] }[title]);
+    expect(await doc(r).locator(':scope > ul > li').count(), title).toBe(1);
+  }
 });

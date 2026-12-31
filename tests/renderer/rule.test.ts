@@ -117,6 +117,11 @@ it('在它下面一行的开头按退格，一下就删掉，那一行有没有�
   await each((r) => typeText(r.controller, '新'), [['甲 [――] 乙', '甲 新| 乙'], ['[――] □', '新| □']]);
 });
 
+it('它旁边的整个列表选中着删掉：光标到横线下面，不会选中横线、让接着打的字把它换掉；下面没有字了就补一行', async () => {
+  const erase = (r: Rig) => (selectFrom(r, '一二', 0, '三四', 2), press(r, 'Backspace') || r.controller.editor.commands.deleteSelection());
+  await each(erase, [['甲 •一二 •三四 ―― 乙', '甲 ―― |乙'], ['•一二 •三四 ―― □', '―― |'], ['•一二 •三四 ―― ―― 乙', '―― ―― |乙'], ['―― •一二 •三四', '―― |']]);
+});
+
 it('复制的横线，粘贴成纯文本也还在；在文末粘贴，光标到它下面新的一行；光标在表格里，放到表格后面', async () => {
   const pasteAt = (needle: string, offset: number) => (r: Rig) => {
     pickFigure(r, 1);

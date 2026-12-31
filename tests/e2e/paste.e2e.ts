@@ -131,6 +131,69 @@ test('网页上的一段：空行按网页上真有的算；在列表里一行�
   await expect(doc(r).locator('> ul').last().locator('li li')).toHaveText('二');
 });
 
+test('空行一行不多、一行不少：同样的一句出现好几次，每次后面空几行各算各的；各家写空行的办法不一样，都认得；从一段里复制的几行，中间不多出空行；拖进来的纯文字也一样', async () => {
+  r = await launch();
+  await createFile(r);
+  await writeArticle(r, '歌词', '');
+  const cases = [
+    ['<p>副歌</p><p><br></p><p>副歌</p><p>完</p>', '副歌\n\n\n\n副歌\n\n完', ['副歌', '', '副歌', '完']],
+    ['<b style="font-weight:normal"><p>甲</p><br /><p>乙</p><br /><!--x--><br /><p>丙</p></b>', '甲\n\n乙\n\n\n丙', ['甲', '', '乙', '', '', '丙']], // 谷歌文档
+    ['<div>甲</div><br><div><span>乙</span></div>', '甲\n\n乙', ['甲', '', '乙']], // VS Code
+    ['<!--StartFragment--><div>甲<br></div><div><br></div><div>乙</div><!--EndFragment-->', '甲\n\n乙', ['甲', '', '乙']], // Gmail
+    ['<p><span>甲<br></span></p><p><span><br></span></p><section><br></section><p><span>乙</span></p>', '甲\n\n\n\n\n乙', ['甲', '', '', '乙']], // 公众号
+  ] as const;
+  for (const [html, text, want] of cases) {
+    await paste(`<meta charset="utf-8">${html.replace('甲', '<b>甲</b>').replace('副歌', '<b>副歌</b>')}`, text);
+    await expect(doc(r).locator('> p')).toHaveText([...want]);
+    await rich().click();
+    await expect(doc(r).locator('> p')).toHaveText([...want]);
+    await expect(doc(r).locator('br:not(.ProseMirror-trailingBreak)')).toHaveCount(0); // 空行就是空行，里面没有换行
+    await sendCommand(r, 'undo');
+    await sendCommand(r, 'undo');
+  }
+
+  // 从一段里复制的几行，浏览器给的外面没有套段落
+  await paste('<meta charset="utf-8"><span>甲</span><br><span>乙</span><br><br><span>丙</span>', '甲\n乙\n\n丙');
+  await expect(doc(r).locator('> p')).toHaveText(['甲', '乙', '', '丙']);
+  await rich().click();
+  await expect(doc(r).locator('> p')).toHaveCount(1);
+  await expect(doc(r).locator('br:not(.ProseMirror-trailingBreak)')).toHaveCount(3);
+
+  // 从别的软件里拖进来的纯文字，空行也还在
+  await sendCommand(r, 'undo');
+  await sendCommand(r, 'undo');
+  await doc(r).evaluate((el) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.setData('text/plain', '甲\n\n乙');
+    const { left, top } = el.querySelector('p')!.getBoundingClientRect();
+    el.dispatchEvent(new DragEvent('drop', { dataTransfer, clientX: left + 1, clientY: top + 5, bubbles: true, cancelable: true }));
+  });
+  await expect(doc(r).locator('> p')).toHaveText(['甲', '', '乙']);
+});
+
+test('带格式：苹果的软件、Excel 把格式写在自带的样式表里，也跟过来；字上自己写着的优先，链接的样子不要', async () => {
+  r = await launch();
+  await createFile(r);
+  await writeArticle(r, '样式表', '');
+  const css = 'p.p1 {text-align: center; color: #ff0000} span.s1 {text-decoration: underline} p.p1 {color: #0000ff} a {text-decoration: underline}';
+  await paste(
+    `<html><head><style><!-- ${css} --></style></head><body><p class="p1">标题</p><p class="p1" style="text-align: right">第一<span class="s1">段</span><a href="https://a.com">链接</a></p></body></html>`,
+    '标题\n第一段链接',
+  );
+  await rich().click();
+  const lines = doc(r).locator('> p');
+  await expect(lines).toHaveText(['标题', '第一段链接']);
+  expect(await lines.evaluateAll((els) => els.map((el) => getComputedStyle(el).textAlign))).toEqual(['center', 'right']);
+  expect(await lines.first().locator('.jp-color').getAttribute('style')).toContain('--c: #2864c7'); // 排在后面的那条规则说了算：蓝的
+  await expect(doc(r).locator('u')).toHaveText('段');
+  await sendCommand(r, 'undo');
+  await sendCommand(r, 'undo');
+
+  await paste('<html><head><style><!--td {color:black; font-weight:400} .xl65 {font-weight:700}--></style></head><body><table><tr><td class=xl65>项目</td><td>花费</td></tr></table></body></html>', '项目\t花费');
+  await rich().click();
+  await expect(doc(r).locator('td strong')).toHaveText('项目');
+});
+
 test('两个按钮紧跟在光标下面，不伸到编辑区外面，跟着正文滚动；粘贴的内容很长，也在看得见的地方；窗口再窄、放大到 300% 也一样', async () => {
   r = await launch();
   await createFile(r);

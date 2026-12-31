@@ -72,6 +72,8 @@ The code should stay short and easy to follow. Three rules:
   What is typed right before or after a link isn’t part of it, with an input method too.
 - **What is read from a chat screenshot goes into an entry only after the user has checked it, and nothing doubtful is dropped silently.** The text is read by macOS on this computer (`main/app/ocr.ts`), in memory; the screenshot isn’t stored.
   Section 6 of `docs/ARCHITECTURE.md` has the rules (`chatShot.ts`).
+- **The browser may change the text by itself only within one paragraph** (the emoji panel, dictation, ⌃K…): anything that reaches further is done by the editor (`NativeEdits` in `editor/extensions.ts`),
+  because the browser doesn’t know the structure of a table or a chat and can leave a document that no longer opens for editing.
 - **Pasting never brings in formatting by itself.** It puts in the words as if they had been typed there (objects, citations and links copied in the app come along); the formatted version is an offer, taken by clicking.
   Both are worked out at the moment of pasting without being carried out (`editor/paste.ts`), so a plugin that handles pastes may use only the `state` of the view it is given, and must do everything in one dispatched transaction.
 - **Only the user pressing Save writes the `.jp` file**. Unsaved changes go only into the recovery journal (application data folder, encrypted). Closing without saving = the file stays as it was when last saved.

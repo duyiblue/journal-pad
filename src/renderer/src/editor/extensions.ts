@@ -17,6 +17,7 @@ import { Placeholder } from '@tiptap/extensions';
 import { isHistoryTransaction } from '@tiptap/pm/history';
 import { Fragment, Slice, type Mark, type Node as PMNode, type ResolvedPos, type TagParseRule } from '@tiptap/pm/model';
 import { AllSelection, NodeSelection, Plugin, PluginKey, Selection, TextSelection, type Transaction } from '@tiptap/pm/state';
+import type { EditorView } from '@tiptap/pm/view';
 import { Mapping } from '@tiptap/pm/transform';
 import StarterKit from '@tiptap/starter-kit';
 import { t } from '../../../shared/i18n';
@@ -254,6 +255,53 @@ const EnterOverBlocks = Extension.create({
 });
 
 /**
+ * 有些输入不经过编辑器的按键处理，是浏览器自己改的页面：表情面板、听写、系统的“写作工具”、⌃K、把字拖出去。只准它在一段文字里面改。
+ * 要改的范围跨出了这一段的，拦下来由编辑器做：浏览器不懂表格、聊天记录的结构，会把它们拆开，甚至改出打不开的正文。
+ * 组字的不拦：选中的跨了几段时，编辑器在组字开始之前已经先去掉了。
+ */
+const NativeEdits = Extension.create({
+  name: 'jpNativeEdits',
+  addProseMirrorPlugins() {
+    /** 就当按了这个键（TipTap 的 keyboardShortcut 不行：分几步做的，它只照头一步的正文算，会多删）。 */
+    const press = (view: EditorView, key: string) => view.someProp('handleKeyDown', (handle) => handle(view, new KeyboardEvent('keydown', { key })));
+    return [
+      new Plugin({
+        key: new PluginKey('jpNativeEdits'),
+        props: {
+          handleDOMEvents: {
+            beforeinput(view, event) {
+              const { inputType, data, dataTransfer, isComposing } = event;
+              if (inputType === 'deleteByDrag') {
+                event.preventDefault(); // 拖到标题框、搜索框里的是一份拷贝，正文里的留着。在正文里面拖，是编辑器自己挪的，不走这里
+                return true;
+              }
+              if (isComposing || !view.editable) return false;
+              const ends = event.getTargetRanges().flatMap((r) => [view.posAtDOM(r.startContainer, r.startOffset), view.posAtDOM(r.endContainer, r.endOffset)]);
+              if (!ends.length || Math.min(...ends) < 0) return false;
+              const { doc, selection } = view.state;
+              const { isCollapsed } = getSelection()!;
+              // 选中着一截的，是编辑器的选区；不然看浏览器说的范围：刚按过方向键的，编辑器记着的光标要慢一拍才跟上
+              const known = !isCollapsed && !selection.empty;
+              const [$from, $to] = known ? [selection.$from, selection.$to] : [doc.resolve(Math.min(...ends)), doc.resolve(Math.max(...ends))];
+              if ($from.parent.inlineContent && $from.sameParent($to)) return false;
+              event.preventDefault();
+              if (!isCollapsed && !known) view.dispatch(view.state.tr.setSelection(TextSelection.between($from, $to)));
+              const { tr } = view.state;
+              const text = data ?? dataTransfer?.getData('text/plain');
+              if (text) text.includes('\n') ? view.pasteText(text) : view.dispatch(tr.insertText(text).scrollIntoView());
+              else if (inputType.startsWith('insert')) press(view, 'Enter');
+              else if (isCollapsed) press(view, inputType.endsWith('Backward') ? 'Backspace' : 'Delete');
+              else view.dispatch(tr.deleteSelection().scrollIntoView());
+              return true;
+            },
+          },
+        },
+      }),
+    ];
+  },
+});
+
+/**
  * 全选之后用输入法打字，正文里又有物体的：先由编辑器都去掉，留下第一段字空着的那一行（只有物体的，就是一个空行），再在那里开始组字，
  * 打的字和那一段的开头一个格式。没有物体的不用管：浏览器自己拿打的字去换选中的，也是这样。
  * 有物体它就换不好：物体还在，字加到了旁边，或者拼音也留在正文里。
@@ -272,6 +320,10 @@ const ComposeOverAll = Extension.create({
               if (selection instanceof NodeSelection && selection.node.type === schema.nodes.horizontalRule) {
                 tr.replaceWith(selection.from, selection.to, schema.nodes.paragraph!.create());
                 view.dispatch(tr.setSelection(TextSelection.create(tr.doc, selection.from + 1)));
+              }
+              // 选中的跨了几段：只去掉选中的字，开头那一段（那一项）留在原处，和按字母键一样。编辑器自己会连整个列表一起删掉，字就打到下面的东西里去了
+              if (selection instanceof TextSelection && !selection.$from.sameParent(selection.$to) && !getSelection()!.isCollapsed) {
+                view.dispatch(tr.delete(selection.from, selection.to));
               }
               if (!(selection instanceof AllSelection) || !touchesFigure(selection)) return false;
               while (standsAlone(tr.doc.firstChild!)) tr.delete(0, tr.doc.firstChild!.nodeSize);
@@ -354,6 +406,32 @@ const SelectReadOnly = Extension.create({
               });
             },
           },
+        },
+      }),
+    ];
+  },
+});
+
+/**
+ * 选中的两头都是图片时（⌘A 选中头尾都是照片的文章），浏览器说不出选中的在页面上的哪里，把复制、剪切、粘贴都发给了 <body>：
+ * 编辑器收不到，什么都不会发生。转交给它。
+ */
+const ClipboardFromBody = Extension.create({
+  name: 'jpClipboardFromBody',
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        key: new PluginKey('jpClipboardFromBody'),
+        view(view) {
+          const off = new AbortController();
+          const pass = (event: ClipboardEvent): void => {
+            // 只读的正文拿不到焦点，看页面的选区在不在它里面
+            if (event.target !== document.body || !(view.editable ? view.hasFocus() : view.dom.contains(getSelection()!.anchorNode))) return;
+            const { type, clipboardData } = event;
+            if (!view.dom.dispatchEvent(new ClipboardEvent(type, { clipboardData, cancelable: true }))) event.preventDefault();
+          };
+          for (const type of ['copy', 'cut', 'paste'] as const) document.addEventListener(type, pass, { signal: off.signal });
+          return { destroy: () => off.abort() };
         },
       }),
     ];
@@ -613,8 +691,10 @@ export function createExtensions(host: {
     ClearOnDelete,
     EnterOverBlocks,
     ComposeOverAll,
+    NativeEdits,
     DragFromSelected,
     SelectReadOnly,
+    ClipboardFromBody,
     AlignExtension.configure({
       types: ['paragraph'],
       alignments: [...ALIGNS],

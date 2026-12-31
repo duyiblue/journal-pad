@@ -495,6 +495,23 @@ describe('正文以后改了，批注跟着那段话走', () => {
     expect(at()).toBe(r.screen().lastIndexOf('小林'));
   });
 
+  it('批的那句话拖到了别的段落里，撤销：批注跟着它回到原处', async () => {
+    const r = await open('下午去看海。', '晚上回家了。');
+    const { controller } = r;
+    const { view } = controller.editor;
+    select(r, '看海');
+    const { from, to } = view.state.selection;
+    annotate(r, '那一次');
+    controller.closeUndoGroup();
+    const tr = view.state.tr.delete(from, to);
+    view.dispatch(tr.insert(tr.mapping.map(blockAt(r, 1).pos + 3), view.state.doc.slice(from, to).content).setMeta('uiEvent', 'drop'));
+    expect(r.screen()).toBe('下午去。\n晚上看海回家了。');
+    expect(await shown(r)).toEqual([['看海', '那一次']]);
+    controller.undo();
+    expect(r.screen()).toBe('下午去看海。\n晚上回家了。');
+    expect(await shown(r)).toEqual([['看海', '那一次']]);
+  });
+
   it('别处本来就有一模一样的话：批的那一处删掉了，批注留在文末，不挂到另一处；以后照样再写一遍的，也不是它', async () => {
     const long = '我爱你就像风走了八千里不问归期。';
     const r = await open('周一', '今天心情：很好', '今天天气：晴', long, '周二', '今天心情：很好', '今天天气：晴', long);

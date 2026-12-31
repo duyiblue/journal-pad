@@ -94,6 +94,20 @@ test('界面重新加载后回到原来的文件，未保存的内容还在', as
   await expect(doc(r)).toHaveText('第一段。未保存的第二句。继续写。');
 });
 
+/** 界面进程换了一个新的，Playwright 的 page 跟不过去：从主进程这边读新界面里的内容。界面还没好，或者卡住了，是 null。 */
+function readPage(run: Running, selector: string, prop: 'textContent' | 'value'): Promise<string | null> {
+  return run.app.evaluate(
+    async ({ BrowserWindow }, arg) => {
+      const wc = BrowserWindow.getAllWindows()[0]!.webContents;
+      if (wc.isCrashed() || wc.isLoading()) return null;
+      const script = `(() => { const el = document.querySelector(${JSON.stringify(arg.selector)}); return el ? el[${JSON.stringify(arg.prop)}] : null; })()`;
+      const read = (wc.executeJavaScript(script) as Promise<string | null>).catch(() => null); // 正读着，那个进程没了
+      return Promise.race([read, new Promise<null>((res) => setTimeout(() => res(null), 500))]);
+    },
+    { selector, prop },
+  );
+}
+
 test('界面进程崩溃：提示后重新加载，内容不丢', async () => {
   r = await launch();
   await createFile(r);
@@ -106,19 +120,22 @@ test('界面进程崩溃：提示后重新加载，内容不丢', async () => {
   // 主进程里的内容完好：恢复数据已经写盘
   await expect.poll(async () => (await recoveryFiles(r)).length).toBe(1);
 
-  // 界面进程换了一个新的；从主进程这边读取新界面里的内容来核对
-  const read = (selector: string, prop: 'textContent' | 'value'): Promise<string | null> =>
-    r.app.evaluate(
-      async ({ BrowserWindow }, arg) => {
-        const wc = BrowserWindow.getAllWindows()[0]!.webContents;
-        if (wc.isCrashed() || wc.isLoading()) return null;
-        return (await wc.executeJavaScript(
-          `(() => { const el = document.querySelector(${JSON.stringify(arg.selector)}); return el ? el[${JSON.stringify(arg.prop)}] : null; })()`,
-        )) as string | null;
-      },
-      { selector, prop },
-    );
-  await expect.poll(() => read('.page-body .jp-doc', 'textContent'), { timeout: 20_000 }).toBe('崩溃前写的内容。');
-  await expect.poll(() => read('[data-testid="title-input"]', 'value')).toBe('界面崩溃');
-  await expect.poll(() => read('[data-testid="dlg-open"]', 'textContent')).toBeNull(); // 没有再要求输入密码
+  await expect.poll(() => readPage(r, '.page-body .jp-doc', 'textContent'), { timeout: 20_000 }).toBe('崩溃前写的内容。');
+  await expect.poll(() => readPage(r, '[data-testid="title-input"]', 'value')).toBe('界面崩溃');
+  await expect.poll(() => readPage(r, '[data-testid="dlg-open"]', 'textContent')).toBeNull(); // 没有再要求输入密码
+});
+
+test('界面卡死：提示里点“重新加载”真的回得来，写的都在；不会再提示一次“意外退出”', async () => {
+  r = await launch();
+  await createFile(r);
+  await writeArticle(r, '卡死', '卡死前写的内容。');
+  await r.page.waitForTimeout(700);
+  void r.page.evaluate(() => setTimeout(() => { for (;;); }, 50)).catch(() => undefined); // 从此没有回应
+  await new Promise((res) => setTimeout(res, 300));
+  expect(await readPage(r, '.page-body .jp-doc', 'textContent')).toBeNull();
+
+  await r.queueAnswer(1);
+  await r.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.emit('unresponsive'));
+  await expect.poll(() => readPage(r, '.page-body .jp-doc', 'textContent'), { timeout: 20_000 }).toBe('卡死前写的内容。');
+  expect((await r.shownMessages()).map((m) => m.message)).toEqual(['界面暂时没有响应']);
 });

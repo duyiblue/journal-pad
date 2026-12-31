@@ -387,6 +387,31 @@ export function pasteAfterFigure(state: EditorState, slice: Slice): Transaction 
   return tr.setSelection(Selection.near(end, isObject(slice.content.lastChild!) ? 1 : -1)).scrollIntoView();
 }
 
+/**
+ * 拖放里不能照编辑器自己的办法放的几种（slice 是换成了放的地方装得下的样子，见 fitPasted；move：是挪过去，不是按着 ⌥ 复制）。返回 true：都做完了。
+ *   - 挪到它自己里面：就是没有挪，什么都不动。编辑器会先删掉、再从那里把段落分开放回去，段落就重新拼过了；
+ *   - 要挪的字有一些那里放不进去（对方的名字放不进一句话里）：不挪，不然那几个字就没了；
+ *   - 放在物体的空当里（聊天记录、表格两边的空白，标着时间的那一行）：放到物体下面。编辑器会从那里把物体拆成两个。
+ */
+function dropBeside(view: EditorView, { clientX, clientY }: DragEvent, slice: Slice, move: boolean): boolean {
+  const { tr } = view.state;
+  const dragging = view.dragging as { slice: Slice; node?: Selection } | null;
+  const dragged = dragging?.node ?? tr.selection; // 按住物体的边线就拖起来的，选中的不是它
+  const at = view.posAtCoords({ left: clientX, top: clientY })!.pos;
+  const letters = ({ content }: Slice): number => content.textBetween(0, content.size).length;
+  if (move && ((at >= dragged.from && at <= dragged.to) || letters(slice) < letters(dragging!.slice))) return true;
+  const $at = tr.doc.resolve(at);
+  const host = figureOf($at);
+  if (!host || !slice.size || $at.parent.inlineContent || /cell/.test($at.parent.type.spec.tableRole ?? '')) return false;
+  if (move) dragged.replace(tr);
+  const below = tr.mapping.map(host.pos + host.node.nodeSize);
+  const before = tr.steps.length;
+  tr.replace(below, below, slice);
+  view.dispatch(tr.setSelection(Selection.near(tr.doc.resolve(tr.mapping.slice(before).map(below)), -1)).scrollIntoView().setMeta('uiEvent', 'drop'));
+  view.focus();
+  return true;
+}
+
 /** 执行一步粘贴，记号和编辑器自己粘贴时的一样（对齐、TipTap 的粘贴规则都看它）。null 是没有要做的，返回 false。 */
 export function dispatchPaste(view: EditorView, tr: Transaction | null): boolean {
   if (tr) view.dispatch(tr.setMeta('paste', true).setMeta('uiEvent', 'paste'));
@@ -405,6 +430,7 @@ export function leafText(leaf: PMNode): string {
  * 只复制了物体里的一部分（几个格子里的几个字、一句话里的几个字）时，就是那一部分的字；复制了几句话，每一句前面也写着是谁说的。
  */
 export function figureText(node: PMNode, from: number, to: number): string {
+  if (from >= to) return ''; // 光标在物体里，拖的却是别的东西：TipTap 照样拿着空的选区来问
   const part = node.cut(from, to);
   const body = part.firstChild!;
   const isChat = body.type.name === 'chat';
@@ -414,11 +440,13 @@ export function figureText(node: PMNode, from: number, to: number): string {
   if (body.type.name === 'table') body.forEach((row) => lines.push(row.children.map(textOf).join('\t')));
   if (isChat) {
     const { me, them } = t().chat;
-    const name = textOf(node.firstChild!.firstChild!) || them;
+    const name = textOf(node.firstChild!.firstChild!);
+    // 对方一句话也没说，名字就没有哪一句带得上：单独写一行
+    if (part === node && name && !body.children.some((line) => line.attrs.side === 'them' && line.content.size)) lines.push(name);
     body.forEach((line) => {
       if (line.type.name !== 'chatMessage' || !line.content.size) return;
       if (line.attrs.time) lines.push(formatStamp(line.attrs.time, false));
-      lines.push(t().common.colon(line.attrs.side === 'me' ? me : name, textOf(line)));
+      lines.push(t().common.colon(line.attrs.side === 'me' ? me : name || them, textOf(line)));
     });
   }
   const caption = part.lastChild!;
@@ -775,6 +803,7 @@ function figurePlugin(): Plugin<DecorationSet> {
       handleDoubleClickOn: clickImage,
       handleTripleClickOn: clickImage,
       handlePaste: (view, _event, slice) => dispatchPaste(view, pasteAfterFigure(view.state, slice)),
+      handleDrop: dropBeside,
     },
     // 双击时，编辑器一按下就去选那里的词。图片上、图片旁边没有字，它也选，得到的是个不在文字里的光标，原来选中的就丢了。这样的不要
     filterTransaction: (tr) => !(tr.getMeta('pointer') && tr.selection instanceof TextSelection && !tr.selection.$from.parent.inlineContent),
