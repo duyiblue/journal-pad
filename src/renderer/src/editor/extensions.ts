@@ -16,7 +16,7 @@ import { TextStyle } from '@tiptap/extension-text-style';
 import { Placeholder } from '@tiptap/extensions';
 import { isHistoryTransaction } from '@tiptap/pm/history';
 import { Fragment, Slice, type Mark, type Node as PMNode, type TagParseRule } from '@tiptap/pm/model';
-import { AllSelection, Plugin, PluginKey, Selection, TextSelection, type Transaction } from '@tiptap/pm/state';
+import { AllSelection, NodeSelection, Plugin, PluginKey, Selection, TextSelection, type Transaction } from '@tiptap/pm/state';
 import { Mapping } from '@tiptap/pm/transform';
 import StarterKit from '@tiptap/starter-kit';
 import { t } from '../../../shared/i18n';
@@ -281,6 +281,50 @@ const ComposeOverAll = Extension.create({
   },
 });
 
+/**
+ * 按在选中的字上马上拖，是从按下的地方重新选，选到松开的地方；停一下再拖，才是把选中的字拖走（由浏览器分辨，拖走时它发 dragstart）。
+ * 编辑器按下时先当成要拖走。拖开了发现不是，它却没有记着是从哪儿按下的，只在鼠标底下放一个光标。这里跟在它后面，从按下的地方选到那里。
+ */
+const DragFromSelected = Extension.create({
+  name: 'jpDragFromSelected',
+  addProseMirrorPlugins() {
+    /** 按下之后一直跟着鼠标，到松开、拖走为止。 */
+    let following: AbortController | null = null;
+    return [
+      new Plugin({
+        key: new PluginKey('jpDragFromSelected'),
+        props: {
+          handleDOMEvents: {
+            mousedown(view, event) {
+              following?.abort();
+              const { doc, selection } = view.state;
+              // 选中的是物体（按在图片上，也已经选中了它）：拖的总是它，不会是重新选
+              if (selection.empty || selection instanceof NodeSelection || event.shiftKey || event.button !== 0) return;
+              const at = view.posAtCoords({ left: event.clientX, top: event.clientY });
+              if (!at) return;
+              const $from = doc.resolve(at.pos);
+              let settled = false;
+              const follow = ({ buttons }: MouseEvent): void => {
+                if (!buttons) following?.abort(); // 松开了；在窗口外面松的，鼠标回来时才知道
+                const { tr } = view.state;
+                const { empty, $head } = tr.selection;
+                if (!empty || $head.pos === $from.pos || $head.doc !== doc) return;
+                // 头一次先不动：浏览器这时才决定拖不拖。马上选过去的话，停过一下再猛地甩开的，它会把刚选上的几个字拖走
+                if (settled) view.dispatch(tr.setSelection(TextSelection.between($from, $head)));
+                settled = true;
+              };
+              const { signal } = (following = new AbortController());
+              // 等在 window 上：编辑器自己等在 document 上，轮到这里时它已经放好了光标
+              for (const type of ['mousemove', 'mouseup'] as const) window.addEventListener(type, follow, { signal });
+            },
+            dragstart: () => following?.abort(),
+          },
+        },
+      }),
+    ];
+  },
+});
+
 // ---------------------------------------------------------------------------
 // 对齐
 // ---------------------------------------------------------------------------
@@ -504,6 +548,7 @@ export function createExtensions(host: {
     ClearOnDelete,
     EnterOverBlocks,
     ComposeOverAll,
+    DragFromSelected,
     AlignExtension.configure({
       types: ['paragraph'],
       alignments: [...ALIGNS],

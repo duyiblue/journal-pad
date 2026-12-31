@@ -32,7 +32,7 @@ import { Fragment, Slice, type Node as PMNode, type ResolvedPos } from '@tiptap/
 import { NodeSelection, Plugin, PluginKey, Selection, TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state';
 import { isInTable } from '@tiptap/pm/tables';
 import { ReplaceAroundStep } from '@tiptap/pm/transform';
-import { Decoration, DecorationSet, type EditorView, type NodeView, type ViewMutationRecord } from '@tiptap/pm/view';
+import { Decoration, DecorationSet, type EditorProps, type EditorView, type NodeView, type ViewMutationRecord } from '@tiptap/pm/view';
 import { t } from '../../../shared/i18n';
 import { DEFAULT_ALIGN, isAlign, type Align } from '../../../shared/text';
 import { formatStamp } from '../../../shared/time';
@@ -727,6 +727,13 @@ function figurePlugin(): Plugin<DecorationSet> {
     const sel = view.state.selection;
     if (!(sel instanceof NodeSelection && sel.from === pos)) view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, pos)));
   };
+  /** 点（双击、三击）图片：选中整个物体，而不是把光标放到旁边的题注里。 */
+  const clickImage: EditorProps['handleClickOn'] = (view, _pos, node, nodePos, _event, direct) => {
+    if (!direct || node.type.name !== 'image') return false;
+    const fig = figureOf(view.state.doc.resolve(nodePos));
+    if (fig) selectFigure(view, fig.pos);
+    return true;
+  };
   return new Plugin<DecorationSet>({
     key: figureKey,
     state: {
@@ -755,17 +762,13 @@ function figurePlugin(): Plugin<DecorationSet> {
           return false;
         },
       },
-      // 点（双击、三击）图片：选中整个物体，而不是把光标放到旁边的题注里。
-      handleClickOn(view, _pos, node, nodePos, _event, direct) {
-        if (!direct || node.type.name !== 'image') return false;
-        const fig = figureOf(view.state.doc.resolve(nodePos));
-        if (fig) selectFigure(view, fig.pos);
-        return true;
-      },
-      handleDoubleClickOn: (_view, _pos, node, _nodePos, _event, direct) => direct && node.type.name === 'image',
-      handleTripleClickOn: (_view, _pos, node, _nodePos, _event, direct) => direct && node.type.name === 'image',
+      handleClickOn: clickImage,
+      handleDoubleClickOn: clickImage,
+      handleTripleClickOn: clickImage,
       handlePaste: (view, _event, slice) => dispatchPaste(view, pasteAfterFigure(view.state, slice)),
     },
+    // 双击时，编辑器一按下就去选那里的词。图片上、图片旁边没有字，它也选，得到的是个不在文字里的光标，原来选中的就丢了。这样的不要
+    filterTransaction: (tr) => !(tr.getMeta('pointer') && tr.selection instanceof TextSelection && !tr.selection.$from.parent.inlineContent),
     appendTransaction: (transactions, _oldState, state) => (transactions.some((t) => t.docChanged) ? dropHollow(state) : null),
   });
 }

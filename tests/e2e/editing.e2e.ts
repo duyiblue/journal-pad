@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { createFile, doc, DOC_END, launch, MOD, openFile, save, sendCommand, writeArticle, type Running } from './helpers';
+import { clickOn, createFile, doc, DOC_END, dragOver, launch, MOD, openFile, save, sendCommand, spot, writeArticle, type Running } from './helpers';
 
 let r: Running;
 test.beforeEach(async () => {
@@ -516,6 +516,62 @@ test('两个空段落都选上（⇧↑）：点居中就居中，点项目符�
   for (let i = 0; i < 4; i++) await page.keyboard.press(`${MOD}+z`);
   await expect(doc(r).locator('p')).toHaveCount(1);
   await expect(page.getByTestId('tb-undo')).toBeDisabled();
+});
+
+test('按在选中的字上马上拖：从按下的地方重新选到松开的地方；停一下再拖，才是把选中的字搬走；⇧ 还是延伸原来的选区', async () => {
+  const { page } = r;
+  const { mouse } = page;
+  await writeArticle(r, '重新选', '甲乙丙丁戊己庚辛');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('子丑寅卯');
+  const lines = doc(r).locator('p');
+  const selected = (): Promise<string> => page.evaluate(() => getSelection()!.toString().replace(/\n+/g, '/'));
+  /** 选中“丙丁戊己”，从“丁”和“戊”中间按下，停 hold 毫秒，分 steps 步拖到 to 的正中间，松开。 */
+  const drag = async (to: string, steps: number, hold = 0): Promise<void> => {
+    await clickOn(r, '寅卯'); // 先点到别处，不然又是按在选中的字上
+    await dragOver(r, '丙丁戊己');
+    await expect.poll(selected).toBe('丙丁戊己');
+    const from = await spot(r, '丁戊');
+    const end = await spot(r, to);
+    await mouse.move(from.mid, from.y);
+    await mouse.down();
+    if (hold) await page.waitForTimeout(hold);
+    await mouse.move(end.mid, end.y, { steps });
+    await mouse.up();
+  };
+
+  // 往后、往前、拖到下一段；一步就到的（甩得很快）也一样
+  await drag('庚辛', 10);
+  await expect.poll(selected).toBe('戊己庚');
+  await drag('庚辛', 1);
+  await expect.poll(selected).toBe('戊己庚');
+  await drag('子丑', 10);
+  await expect.poll(selected).toBe('戊己庚辛/子');
+  await drag('甲乙', 10);
+  await expect.poll(selected).toBe('乙丙丁');
+
+  // 起点是按下的地方：按住 ⇧ 点，从那里算起。⇧ 按在选中的字上再拖也是，拖回起点就什么都没选
+  const [start, inside, back, end] = [await spot(r, '丁戊'), await spot(r, '戊己'), await spot(r, '甲乙'), await spot(r, '庚辛')];
+  await page.keyboard.down('Shift');
+  await mouse.click(end.mid, end.y);
+  await expect.poll(selected).toBe('戊己庚');
+  await expect(page.getByTestId('word-count')).toHaveText('已选 3 / 12 字');
+  await mouse.move(inside.mid, inside.y);
+  await mouse.down();
+  await mouse.move(back.mid, back.y, { steps: 10 });
+  await expect.poll(selected).toBe('乙丙丁');
+  await mouse.move(start.mid, start.y, { steps: 10 });
+  await mouse.up();
+  await page.keyboard.up('Shift');
+  await expect.poll(selected).toBe('');
+
+  // 停一下再拖，选中的字搬过去。停过之后猛地一甩，没搬成的，也只是重新选，不会把刚选上的字搬走
+  await drag('庚辛', 3, 300);
+  await expect.poll(selected).toBe('戊己庚');
+  await expect(lines).toHaveText(['甲乙丙丁戊己庚辛', '子丑寅卯']);
+  await drag('庚辛', 20, 300);
+  await expect(lines).toHaveText(['甲乙庚丙丁戊己辛', '子丑寅卯']);
+  await expect.poll(selected).toBe('丙丁戊己');
 });
 
 test('撤销与重做：文字、格式、列表都可以回退', async () => {

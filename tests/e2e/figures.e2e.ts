@@ -337,6 +337,54 @@ test('键盘：方向键碰到物体先选中它，再按一下进去、出来�
   await expect.poll(() => blocks(r)).toEqual(['p:上面！', 'image[题注]', 'p:新的一段', 'p:下面·']);
 });
 
+test('双击、三击图片和点一下一样，从头到尾选中的都是它：接着按退格，删掉的是它，不是上面的字；甩开它也不会选上一截文字', async () => {
+  const { page } = r;
+  const { mouse } = page;
+  await writeArticle(r, '双击', '上面');
+  await insertPhoto(r, (await photo(r)).path);
+  await expect.poll(() => blocks(r)).toEqual(['p:上面', 'image[]', 'p:']);
+  await page.keyboard.type('下面');
+  const figure = doc(r).locator('.jp-figure');
+  const image = figure.locator('.jp-image');
+  for (const clickCount of [2, 3]) {
+    await image.click();
+    await expect(figure).toHaveClass(/ProseMirror-selectednode/);
+    await page.waitForTimeout(600); // 不和这一下连成一串
+    // 记下有没有一刻不是选中的：外框和把手会闪一下
+    const lost = await figure.evaluateHandle((el) => {
+      const seen: string[] = [];
+      new MutationObserver(() => el.classList.contains('ProseMirror-selectednode') || seen.push(el.className)).observe(el, { attributeFilter: ['class'] });
+      return seen;
+    });
+    if (clickCount === 2) await image.dblclick({ delay: 60 });
+    else await image.click({ clickCount, delay: 60 });
+    await expect(figure).toHaveClass(/ProseMirror-selectednode/);
+    expect(await lost.jsonValue()).toEqual([]);
+    await page.keyboard.press('Backspace');
+    await expect.poll(() => blocks(r)).toEqual(['p:上面', 'p:下面']);
+    await sendCommand(r, 'undo');
+    await expect.poll(() => blocks(r)).toEqual(['p:上面', 'image[]', 'p:下面']);
+  }
+
+  // 图片旁边的空白处也没有词可选：双击和点一下一样，接着按退格什么都不删
+  const row = (await figure.boundingBox())!;
+  await mouse.dblclick(row.x + 8, row.y + 40, { delay: 60 });
+  await page.keyboard.press('Backspace');
+  // 按住图片猛地甩开：编辑器没当成拖走，那也只是放下一个光标
+  const from = await center(image);
+  await mouse.move(from.x, from.y);
+  await mouse.down();
+  await mouse.move(from.x, row.y + row.height + 20, { steps: 2 });
+  await mouse.up();
+  expect(await page.evaluate(() => getSelection()!.toString())).toBe('');
+  // 拿着格式刷双击，最后选中的也是它
+  await page.waitForTimeout(600); // 不和刚才那一下连成一串
+  await page.getByTestId('tb-painter').dblclick();
+  await image.dblclick({ delay: 60 });
+  await expect(figure).toHaveClass(/ProseMirror-selectednode/);
+  expect(await blocks(r)).toEqual(['p:上面', 'image[]', 'p:下面']);
+});
+
 test('输入法：在空着的题注、表格的空格子里组合输入，拼音阶段不被打断，上屏的字落在原处，可以撤销', async () => {
   const { page } = r;
   await writeArticle(r, '输入法', '上面');
