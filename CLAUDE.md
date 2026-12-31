@@ -79,7 +79,9 @@ The code should stay short and easy to follow. Three rules:
   The old file must stay intact until the rename: never write into it.
 - **An image is encrypted once, with its own key, and saving must not read, write or hold in memory the images already in the file**: `ImageStore` moves only sealed bytes, and a save works on a clone of the file.
   Images are always the original bytes; nothing may compress or convert them (the JPEG next to a HEIC photo is only for display).
-- **No plaintext content on disk, ever**: files, recovery journals and backups are all encrypted; `config.json` and the logs must not contain titles, text, tag names or passwords. Logs record only the error type and call stack, never `error.message`.
+- **An export writes only the file the user chose, and only after the file’s password has been typed**, encrypted or not (`exportArticles` in `ipc.ts`). It is laid out in memory, in a hidden window, by the editor itself (`exportPage.ts`):
+  what an entry looks like in a PDF is not described anywhere else.
+- **No plaintext content on disk, ever** (apart from images and exports the user saves out): files, recovery journals and backups are all encrypted; `config.json` and the logs must not contain titles, text, tag names or passwords. Logs record only the error type and call stack, never `error.message`.
 - **No network**: don’t add dependencies or features that make requests; the renderer stays sandboxed with its CSP.
   The address of a link the user opens is handed to the system’s browser, and that is all: `openLink` in `ipc.ts`, for http, https and mailto only.
 - **Built-in fonts come only from version-locked npm packages** imported in `src/renderer/src/styles/fonts.ts`: licenses that allow redistribution, no install scripts, nothing fetched at run time, no font files committed to the repository.

@@ -83,6 +83,7 @@ export const en: Messages = {
     noRecent: 'No Recent Files',
     save: 'Save',
     saveAs: 'Save As…',
+    export: 'Export…',
     changePassword: 'Change Password…',
     revert: 'Discard Unsaved Changes…',
     closeFile: 'Close File',
@@ -236,7 +237,6 @@ export const en: Messages = {
     insideBackups: `This is where ${APP_NAME_EN} keeps automatic backups, and files here are cleaned up regularly. Copy the file to another folder first, then open the copy.`,
     selfCheckFailed: 'The pre-save self-check failed, so saving was stopped (the file on disk was not changed)',
     badPassword: 'Incorrect password',
-    badCurrentPassword: 'The current password is incorrect',
     fileMissing: 'The file doesn’t exist (it may have been moved, renamed, or deleted)',
     fileClosed: 'The file has been closed',
     lastSaveFailed: 'The last save didn’t succeed',
@@ -850,6 +850,26 @@ export const en: Messages = {
     change: 'Change Password',
   },
 
+  export: {
+    title: 'Export',
+    submit: 'Export…',
+    working: 'Exporting…',
+    what: 'Entries to export',
+    scope: { entry: 'This Entry', list: 'Current List', all: 'All Entries' },
+    count: (n) => `${entries(n)}, in list order`,
+    filterHint: 'To export just a category, a tag, a number of stars or a period, click it in the sidebar first. “Current List” then appears here.',
+    format: 'Save as',
+    formats: { pdf: 'PDF', txt: 'Plain Text (TXT)' },
+    encrypt: 'Encrypt this PDF',
+    encrypted: 'Opening the PDF takes a password, the same one as this file’s.',
+    plain: 'The exported file is **not encrypted**: anyone who gets hold of it can read it. To export it all the same, enter the password for this file.',
+    done: (n, name) => `Exported ${entries(n)}: ${name}`,
+    unsynced: 'Some of the latest changes couldn’t be synced and would be missing. Click the red message in the status bar and sort out that entry first.',
+    category: (name) => `Category: ${name}`,
+    tags: (names) => `Tags: ${names.join(', ')}`,
+    image: '[Image]',
+  },
+
   recovery: {
     title: 'Unsaved Changes Found',
     later: 'Decide Later (Close File)',
@@ -1127,6 +1147,13 @@ export const en: Messages = {
           ['Note', mac ? '[[⌥⌘M]]' : '[[Ctrl+Alt+M]]'],
           ['New Entry', `[[${mod}N]]`],
           ['Save / Save As', `[[${mod}S]] / [[${mod}⇧S]]`],
+        ],
+      },
+      {
+        heading: 'Exporting',
+        items: [
+          'File › Export… saves entries as a PDF or as plain text: the one you have open, all of them, or those in the current list. To export just a category, a tag, a number of stars or a period, click it in the sidebar first.',
+          'A PDF can be encrypted; opening it then takes the same password as this file. Anyone can read plain text or a PDF without encryption, so you have to enter the password before it’s exported.',
         ],
       },
       {

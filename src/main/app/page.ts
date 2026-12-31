@@ -13,8 +13,10 @@ import { isInside } from '../fileSession';
 
 const PAGE_DIR = join(__dirname, '../renderer');
 
-/** 窗口打开的页面。 */
-export const PAGE_URL = pathToFileURL(join(PAGE_DIR, 'index.html')).href;
+/** 界面的一个页面：index.html 是窗口里打开的，export.html 是导出时排版用的（见 export.ts）。 */
+export function pageUrl(name: 'index.html' | 'export.html'): string {
+  return pathToFileURL(join(PAGE_DIR, name)).href;
+}
 
 /** 这个网址指的是不是 dir 里的文件。 */
 export function isFileIn(dir: string, url: string): boolean {

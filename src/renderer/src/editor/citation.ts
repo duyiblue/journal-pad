@@ -276,7 +276,7 @@ export function Citation(host: CiteHost): Node {
     selectable: false,
 
     addAttributes() {
-      // 每一项都写明类型：从文件里读出来的引用要是哪一项类型不对，这篇文章会按“含有不认识的内容”只读打开（见 controller.ts 的 buildDoc），
+      // 每一项都写明类型：从文件里读出来的引用要是哪一项类型不对，这篇文章会按“含有不认识的内容”只读打开（见 buildDoc.ts），
       // 而不是带着怪数据继续编辑。
       // parseHTML / renderHTML 管的是复制、粘贴：引的是谁、显示成什么样写在剪贴板里，粘回来还是一处引用；
       // 被引的那段话（quote、before、after）不写进去，粘贴时凭号码取回（见 carry / claim）。

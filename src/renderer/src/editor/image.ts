@@ -160,7 +160,7 @@ export function ImageNode(host?: ImageHost): Node {
     selectable: false,
 
     addAttributes() {
-      // 每一项都写明类型：从文件里读出来的哪一项不对，这篇文章就按“含有不认识的内容”只读打开（见 controller.ts 的 buildDoc）。
+      // 每一项都写明类型：从文件里读出来的哪一项不对，这篇文章就按“含有不认识的内容”只读打开（见 buildDoc.ts）。
       return {
         src: { default: '', validate: 'string', parseHTML: (el: HTMLElement) => el.getAttribute('data-jp-image') ?? '', renderHTML: () => ({}) },
         width: { default: 0, validate: 'number', parseHTML: (el: HTMLElement) => Number(el.getAttribute('width')) || 0 },

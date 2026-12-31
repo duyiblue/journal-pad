@@ -17,6 +17,7 @@ import { searchVault } from '../../src/main/search';
 import { saveResultOf, stateOf } from '../../src/main/sessionView';
 import type { ConfirmOptions, ContextMenuSpec, EventMap, EventName } from '../../src/shared/api';
 import { toErrorInfo, JournalPadError } from '../../src/shared/errors';
+import type { ExportRequest } from '../../src/shared/export';
 // 主进程那一侧的“当前语言”：这里静态导入的这一份和 FileSession / Vault 用的是同一份；
 // 界面那一侧的在 bootRenderer 里随界面模块一起重新加载，是另一份——正像真实应用里两个进程各有一份。
 import { setLang as setMainLang, type Lang } from '../../src/shared/i18n';
@@ -37,7 +38,7 @@ export function mulberry32(a: number): () => number {
   };
 }
 
-const PW = 'correct-horse-battery';
+export const PW = 'correct-horse-battery';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Handler = (...args: any[]) => unknown;
@@ -70,6 +71,9 @@ export class FakeMain {
   imageChoices: { name: string; bytes: Uint8Array }[][] = [];
   /** “图片另存为”存出去的图片（id）。 */
   savedImages: string[] = [];
+  /** 界面要求导出过什么；“存到哪儿”依次选中的文件名，用完了就按“取消”算。 */
+  exported: ExportRequest[] = [];
+  exportNames: string[] = [];
   /** 界面要求弹出的右键菜单。 */
   menus: ContextMenuSpec[] = [];
   /** 要系统打开的网址、放进剪贴板的网址。 */
@@ -330,6 +334,13 @@ export class FakeMain {
       await this.need().readImage(id, true);
       this.savedImages.push(id);
       return true;
+    },
+    // 核对密码、选位置照着 ipc.ts；排版和打印要真的窗口，见 tests/e2e/export.e2e.ts
+    exportArticles: async (request: ExportRequest) => {
+      await this.need().checkPassword(request.password);
+      const name = this.exportNames.shift() ?? null;
+      if (name !== null) this.exported.push(request);
+      return name;
     },
     contextMenu: (spec: ContextMenuSpec) => {
       this.menus.push(spec);

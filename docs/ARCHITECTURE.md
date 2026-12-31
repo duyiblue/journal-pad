@@ -666,6 +666,20 @@ These were all learned the hard way; please keep them when changing the interfac
   *Several screenshots* are joined where the end of one repeats the start of the next (`addShot`), comparing what was read, not what the user has made of it since. The same message is often read slightly differently the second time, but its bubble has the same width and position in both screenshots,
   even where only half of it is visible; so where the bubbles agree the texts needn’t quite. Of a message that is cut off in one of them, the complete copy is kept.
   *The dialog* (`ChatShotDialog.tsx`) puts the screenshot beside the messages, because a wrong character in a journal is unlikely ever to be noticed later. A message the user takes out stays in the list, grayed, and can be put back; the time above it goes to the next one (`linesOf`). What is inserted is an ordinary chat, in one undo step; the screenshot isn’t stored.
+- **An export is laid out by the editor itself, in a window that is never shown.** File › Export… writes entries to a PDF or a plain-text file: the one on screen, those in the list, or all of them. The dialog has no choice of categories, tags and so on:
+  the sidebar and the search already do that, and “Current List” is whatever they leave, in the order shown (`exportIds` in `actions.ts`; “All Entries” leaves out the Trash, as everywhere).
+  What an entry looks like is spread over the editor’s schema, its node views and `app.css`. Instead of describing it a second time, `main/app/export.ts` opens a hidden window on a page of its own (`exportPage.ts`) and hands it one entry after another.
+  A single read-only editor draws each of them, notes included, and a copy of what it drew stays on the page; then Chromium prints the page (`printToPDF`), with the titles as bookmarks. So whatever the editor learns to show later is in the PDF too. `styles/export.css` only adds what paper needs.
+  The images come last, one at a time, reduced to what can be told apart on paper (`forPaper`), or a journal full of photos would make a PDF of gigabytes.
+  Plain text (`exportText.ts`) is written on the same page, because notes have to be placed for it as well: lists keep their bullets and numbers, an image is `[Image]`, the address of a link comes after its words,
+  and a note stands below its passage with a `>` in front of every line, as in Markdown.
+  Everything happens in memory; the only file written is the one the user chose, and only if the `.jp` file is still open by then (otherwise images would be missing).
+  *It has to stay proportional to the number of entries* (ten thousand take about 15 s, a thousand 2 s): the entries are put on the page only when all of them are drawn, or each one would lay out all those before it again,
+  and `.jp-doc` is no stacking context there, or printing a page would go through every entry.
+  *The password is always asked for*, and the main process checks it before anything else. An encrypted PDF needs it (the app keeps only keys, not the password); without encryption, typing it is the moment to realize that anybody can read what comes out, which is what the user wanted.
+  *Encrypting* is done by `encryptPdf.ts`, because Chromium can’t. macOS can (PDFKit), but only with an old scheme: a 128-bit key worked out so quickly that passwords are easily guessed, and no password with Chinese characters in it.
+  So this is the PDF standard’s AES-256 with Node’s `crypto`: it goes through the file Chromium made and replaces every string and stream. It knows only the structure Chromium writes, and refuses anything else rather than leave a piece readable.
+  A PDF can have two passwords, and both are set, to the same one written in two ways, because applications turn what is typed into bytes differently.
 - **What pops up from a date or time field is drawn by the app.** The fields themselves are the browser’s (`<input type="date">` and the like): the year, month and day are typed one after the other, in the order the language uses.
   But the calendar Chromium opens from them is a separate little window with square corners that no style sheet reaches, so it never looked like the app’s other menus.
   `addDatePicker` (`datePicker.ts`) hides Chromium’s icon, puts in one of its own, and opens a calendar, with the hours and minutes beside it, that is an ordinary `.menu`. It also takes over the keys that open Chromium’s (Space, F4, ⌥↓), which work even with the icon hidden.
@@ -719,7 +733,8 @@ The interface has Chinese and English text, both compiled into the program (the 
 - **Threat model**: someone has the app and a `.jp` file (and the application data folder) but not the password, and doesn’t control your computer while you use it.
 - Files, recovery journals (with the images next to them) and automatic backups are all ciphertext. From the outside a file shows how much of it is images, but not how many there are or how large each is; the configuration in the application data folder (interface language, paths of recently opened files, interface preferences) and the logs contain no entry content. Logs record only “when, which component, what kind of error, call stack”, never error messages (a message may contain fragments of data).
 - Renderer process: `sandbox`, `contextIsolation`, no `nodeIntegration`; CSP `default-src 'none'`, `connect-src 'none'`, images only from the app itself, `data:` and `blob:` (the images in the text are `blob:` URLs made in the page); opening new windows and navigating are forbidden (the only exception is reloading the current page).
-- Images that the user saves out (“Save Image As…”) are the only content the app writes unencrypted, and only where the user chose. HEIC photos are converted, and chat screenshots read, in memory, never through a temporary file.
+- Images that the user saves out (“Save Image As…”) and exports without encryption are the only content the app writes unencrypted, and only where the user chose; for an export, the file’s password has to be typed first.
+  An encrypted PDF takes the same password as the file, but the PDF standard fixes how the key is worked out from it: trying one password takes a fraction of a millisecond instead of half a second. Whoever has both files will attack the PDF. HEIC photos are converted, and chat screenshots read, in memory, never through a temporary file.
 - The interface can’t choose paths to read or write on its own: it can only open / create the path the main process hands it (chosen by the user in a system dialog, double-clicked, or passed on the command line), or name a file from the recent-files list.
 - Network: startup switches turn off Chromium’s various kinds of background networking, all host name resolution fails immediately (`--host-resolver-rules`), and every non-local request is blocked at the session level. No auto-update, crash reporting or analytics.
 - Local files: the page can load only the interface’s own (`page.ts`). They are recognized by where they are, not by the text of the URL: Node and Chromium write the same path differently (`%5B` and `[`), and the app may sit in a folder of any name.
@@ -751,11 +766,13 @@ src/main/
   timeZone.ts    makes the main process follow a change of the computer’s time zone
   app/           windows.ts · ipc.ts · menu.ts · dialogs.ts · config.ts · language.ts · log.ts ·
                  images.ts (adding images, HEIC conversion) · ocr.ts (the text in an image) ·
-                 osascript.ts · page.ts (the interface’s own files)
+                 osascript.ts · page.ts (the interface’s own files) · export.ts (exporting)
+  encryptPdf.ts  puts a password on a PDF
   index.ts       entry point: offline hardening, single instance, lifecycle
 src/preload/     the narrow bridge to the interface
 src/renderer/    the interface, with the calendar of the date and time fields (datePicker.ts)
-                 and reading chats from screenshots (readShot.ts, chatShot.ts);
+                 and reading chats from screenshots (readShot.ts, chatShot.ts); export.html is the page
+                 on which an export is laid out (exportPage.ts, exportText.ts);
                  src/editor/ holds the editor: the document model (extensions.ts), colors (color.ts),
                  objects (figure.ts, image.ts, table.ts, chat.ts, images.ts), horizontal lines (rule.ts), citations, links, notes, describing
                  a passage and finding it again (passage.ts), find, the format painter, pasting (paste.ts)
@@ -786,6 +803,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   `time-zone.test.ts` changes the time zone while the app is running: new entries, “By day written”, thinning and backups go by the new one, and existing entry dates stay. (Another thread sets `TZ`, which leaves the `Date` of the main one behind, just as a real change does.)
   `naming.test.ts` checks that the names in `package.json`, `electron-builder.yml` and `index.html` match `src/shared/brand.ts`.
   `install.test.ts` checks that `npm install` also fetches Electron itself (`postinstall`): its npm package no longer does that on its own, and without it `npm run dev` fails in a fresh clone, though not on a computer that already has it.
+  `encrypt-pdf.test.ts` puts a password on a small PDF and has macOS’s own PDFKit open it (`tests/pdfkit.ts`): only the right password works, and words, title and bookmarks are what they were. Nothing readable is left, and a PDF with another structure is refused.
   `page.test.ts` checks which files count as the interface’s own: in folders with all kinds of names, and not when a URL leads elsewhere.
   `i18n.test.ts` checks the two sets of interface strings, and that no Chinese text has slipped outside the string catalogs in the source (see section 7).
   `layout.test.ts` checks that the limits of the three columns (section 6) are consistent with each other and with the window’s minimum width.
@@ -813,6 +831,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   the dialog with a file that isn’t an image, alignment, the table operations with their widths and the alignment of new cells, plain text and word counts, blank drafts and read-only entries.
   `chat.test.ts` covers chats: Enter, Tab, Backspace and Delete at every kind of place, the menu operations, the date and time of a message (one undo step, where it goes when messages are split, joined and copied, edits elsewhere while it is being filled in), what each kind of paste turns into, plain text and word counts, blank drafts and read-only entries.
   `chat-shot.test.ts` covers reading a chat from screenshots, with screenshots painted as blocks of color: messages, speakers, times and what gets marked, line breaks, keyboards, whole windows, where a tall one is cut, how several are joined after the user has corrected some, every way of writing a time, and inserting the result.
+  `export.test.ts` covers exporting: what every kind of content and every note becomes in plain text, which entries are exported and in which order, that what was just typed is in it, and that an entry whose changes couldn’t be synced isn’t exported in an old state.
   `rule.test.ts` covers horizontal lines: which hyphens turn into one, where the button puts it, deleting, copying and pasting it, and that it isn’t text.
   `undo.test.ts` is a random test of undo: typing, keys, formatting, the format painter, links, lists, objects, horizontal lines, copying and pasting (as plain text and with formatting) in random order, checking after every step that the document is valid and that undo and redo lead back to exactly what was there.
   100 seeds by default; run more with `UNDO_SEEDS=3000 npm run test:renderer -- undo`, and replay one with `UNDO_ONLY=<seed>`.
@@ -855,6 +874,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   `chat.e2e.ts` does the same for chats: laying out the messages before inserting, writing one with Enter and Tab, which side the bubbles are on, a click beside a bubble, an input method, both menus, setting, changing and removing the date and time of a message and leaving halfway,
   the clipboard, saving and reopening, `kill -9`, the history preview, a read-only entry, and a narrow window at 300 %.
   `chat-shot.e2e.ts` (macOS only) draws chat screenshots, has the system read them for real, and corrects and inserts what comes out: choosing, pasting and dropping files, two overlapping screenshots, a whole window, English, files that can’t be read, and leaving halfway.
+  `export.e2e.ts` exports from the menu and reads the result with PDFKit: encrypted and not, in dark mode, a filtered list, a cancelled or failed export, the window closed halfway, no plaintext left anywhere else, and the English interface.
   `date-picker.e2e.ts` covers the calendar in its three places: that it looks like the other menus in both appearances and that Chromium’s own never opens, picking days, months, years and times with the mouse and the keyboard,
   that closing it leaves the menu or dialog around it open, a double click, losing the focus, English and a language switch while it is open,
   and that it stays inside the window, at its own size and off its field, in a default-sized and in the smallest window at 50, 100 and 300 %.
@@ -876,6 +896,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   A button starts out bare (`button` in `app.css`); the looks that several controls share are in one section near the top of that file, and so is the size of the icon in toolbar buttons and `.icon-btn`, which the components don’t set.
 - **New formats or nodes (superscript, headings)**: add the extension in `src/renderer/src/editor/extensions.ts`; the plain-text extraction in `src/shared/text.ts` must recognize the new node
   (an inline one must be listed in `INLINE_TYPES`, or the paragraph around it falls apart into several lines), and so must `doc_to_text` in `tools/decrypt.py`; update `docs/FILE_FORMAT.md`.
+  An exported PDF shows it without further work; in exported plain text it is whatever its `renderText` returns.
   The citation node (`editor/citation.ts`) is a worked example of an inline node with attributes, the colors (`editor/color.ts`) of marks with one.
   The format painter carries every mark automatically, unless it is content like a link (`formatOf` in `editor/link.ts`); a new paragraph attribute (indentation, spacing) has to be added to it by hand (`PaintFormat` in `editor/painter.ts`). If older versions of the app would lose information when opening such a file, bump `PAYLOAD_VERSION`:
   a node or mark they don’t know makes them open the entry read-only, but a new attribute on a node they do know is dropped without a word (the `time` of a chat message is the example).

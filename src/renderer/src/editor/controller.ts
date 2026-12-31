@@ -9,7 +9,7 @@
 
 import { Editor } from '@tiptap/core';
 import { closeHistory, redoDepth, undoDepth, undoNoScroll } from '@tiptap/pm/history';
-import type { Mark, Node as PMNode, Schema } from '@tiptap/pm/model';
+import type { Mark, Node as PMNode } from '@tiptap/pm/model';
 import { EditorState, NodeSelection, Selection, TextSelection, type SelectionBookmark, type Transaction } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 import { type Mappable, Step, StepMap, StepResult } from '@tiptap/pm/transform';
@@ -33,6 +33,7 @@ import { t } from '../../../shared/i18n';
 import { stampDay } from '../../../shared/time';
 import { api, errorCode, errorMessage, reportError } from '../api';
 import { inNativeField } from '../fieldHistory';
+import { buildDoc } from './buildDoc';
 import { chatFigure, chatState, chatTransaction, editTime, stripTimeEdit, type ChatLine, type ChatState } from './chat';
 import {
   citationsAt,
@@ -66,7 +67,7 @@ import { clearFind, getFindState, replaceActive, replaceAll, selectActiveMatch, 
 import { relabelImages } from './image';
 import { resetImages } from './images';
 import { linkAround, linksTouched, unlink, wordsIn, writeLink, type LinkRef } from './link';
-import { changeNotes, notesIn, placeNew, placeNotes, writtenNote, writtenNotes, type NoteGroup, type PlacedNote, type WritingNote } from './notes';
+import { changeNotes, notesIn, placeNew, placeNotes, quoteOf, writtenNote, writtenNotes, type NoteGroup, type PlacedNote, type WritingNote } from './notes';
 import { paintTransaction, pickFormat, type PaintFormat } from './painter';
 import { locate, passageAt } from './passage';
 import { turnInto, type PasteStyle } from './paste';
@@ -89,7 +90,7 @@ export interface NoteGroupView {
   key: string;
   kind: NoteGroup['kind'];
   inside: boolean;
-  /** 批的是哪句。只在看不出来的时候有：同一段文字下面有好几组，或者正文里已经没有那段话了。 */
+  /** 要写明的话，批的是哪句（见 notes.ts 的 quoteOf）。 */
   quote: string | null;
   notes: NoteView[];
 }
@@ -240,55 +241,6 @@ type ErrorSink = (message: string) => void;
 
 /** “复制为引用”的结果：引了选中的那段话 / 引了整篇文章 / 这篇文章还是空的，没有可引的 / 屏幕上没有文章。 */
 export type CopyCitation = 'passage' | 'entry' | 'empty' | 'none';
-
-// ---------------------------------------------------------------------------
-// 把 JSON 变成文档节点；遇到不认识的内容时尽量保住文字
-// ---------------------------------------------------------------------------
-
-function sanitizeJson(schema: Schema, node: DocJson): DocJson[] {
-  const type = schema.nodes[node.type];
-  const children = Array.isArray(node.content) ? node.content.flatMap((c) => sanitizeJson(schema, c)) : undefined;
-  if (!type) {
-    // 不认识的节点：行内的丢掉，块级的把其中的文字保留为普通段落。
-    if (!children) return [];
-    return children;
-  }
-  const out: DocJson = { type: node.type };
-  if (node.attrs) out.attrs = node.attrs;
-  if (typeof node.text === 'string') out.text = node.text;
-  if (children) out.content = children;
-  if (Array.isArray(node.marks)) {
-    const marks = node.marks.filter((m) => m && schema.marks[m.type]);
-    if (marks.length) out.marks = marks;
-  }
-  return [out];
-}
-
-export function buildDoc(schema: Schema, json: DocJson): { node: PMNode; exact: boolean } {
-  try {
-    const node = schema.nodeFromJSON(json);
-    node.check();
-    return { node, exact: true };
-  } catch {
-    /* 继续尝试修复 */
-  }
-  try {
-    const cleaned = sanitizeJson(schema, json)[0];
-    if (cleaned) {
-      const node = schema.nodeFromJSON(cleaned);
-      node.check();
-      return { node, exact: false };
-    }
-  } catch {
-    /* 继续 */
-  }
-  const lines = docToLines(json);
-  const paragraphs = (lines.length ? lines : ['']).map((line) => {
-    const text = line.split('\n').join(' ');
-    return schema.node('paragraph', { textAlign: DEFAULT_ALIGN }, text ? [schema.text(text)] : []);
-  });
-  return { node: schema.node('doc', null, paragraphs), exact: false };
-}
 
 // ---------------------------------------------------------------------------
 
@@ -1554,14 +1506,13 @@ export class EditorController {
   private viewNotes(state: EditorState): NotesView {
     const { groups } = notesIn(state);
     const find = getFindState(state);
-    const passages = groups.filter((g) => g.kind === 'passage');
     const view: NotesView = {
-      groups: groups.map(({ key, kind, at, inside, notes }) => ({
-        key,
-        kind,
-        inside,
-        quote: kind === 'gone' || (kind === 'passage' && passages.some((g) => g.at === at && g.key !== key)) ? (notes[0]!.passage?.quote ?? null) : null,
-        notes: notes.map(({ id, text, createdAt, editedAt }) => {
+      groups: groups.map((group) => ({
+        key: group.key,
+        kind: group.kind,
+        inside: group.inside,
+        quote: quoteOf(group, groups),
+        notes: group.notes.map(({ id, text, createdAt, editedAt }) => {
           const found = find.matches.filter((m) => m.note?.id === id);
           return { id, text, createdAt, editedAt, found: found.map((m) => m.note!.range), foundActive: found.indexOf(find.matches[find.active]!) };
         }),

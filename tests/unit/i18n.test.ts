@@ -105,6 +105,12 @@ const SAMPLES: Record<string, unknown[][]> = {
     [A, 5],
   ],
   'actions.recoverySkipped': [[1], [3]],
+  'export.count': [[1], [3]],
+  'export.done': [
+    [1, A],
+    [3, A],
+  ],
+  'export.tags': [[[A]], [[A, B]]],
   'actions.emptyTrashQuestion': [[1], [3]],
   'actions.deleteTagDetail': [[0], [1], [4]],
   'actions.replaced': [[1], [12]],

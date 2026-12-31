@@ -1,6 +1,6 @@
 # Known limitations and things not yet verified
 
-Updated 2026-12-30.
+Updated 2026-12-31.
 
 The 16 issues recorded here from the 2026-12-08 code review (“editor ↔ main-process syncing, switching entries, the close flow”) **have all been fixed**.
 Two more independent reviews followed (2026-12-09, archived locally in `.review-repros/round3` and `round4`, not in the repository), and the issues they found were fixed as well; each one is guarded by automated tests.
@@ -187,6 +187,10 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
 32. **There are seven colors, and a color from elsewhere becomes the closest of them.** That happens when text is pasted with its formatting: pink becomes red, turquoise becomes blue, and Word’s “orange”, which is really a golden yellow, becomes yellow.
     Very dark text and very pale backgrounds are taken for ordinary black on white. The background of a paragraph or a table cell on a web page becomes a highlight behind its words.
     What a citation shows keeps the color of a link, whatever color the text around it has.
+33. **An encrypted PDF is easier to break into than the `.jp` file it came from.** Both take the same password, but the PDF standard allows only a quick way of working out the key (see section 8 of `ARCHITECTURE.md`).
+    With a long password that makes no difference; a short one can be found by trying. Preview can’t open a PDF whose password contains emoji or very rare characters (outside the Basic Multilingual Plane); Chrome can.
+34. **An export has few options.** The paper is always A4, entries follow each other without starting a new page, notes are always included, and the order is that of the list, so newest first unless the list is sorted differently.
+    Images wider than 1600 pixels are made smaller. Links work in the PDF, citations are only words. Plain text has no formatting; a table is one line per row, with tabs between the cells.
 
 ## 3. Not yet verified
 
@@ -205,6 +209,8 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
 - **Links** were typed around with input-method composition sent through the debugging interface, not with a real Chinese input method. In tests an address is recorded instead of handed to the browser.
   In the packaged app a ⌘-click was checked on 2026-12-29 with a page served on the same computer: Chrome opened exactly the link’s address, Chinese characters and spaces included.
   Other browsers and `mailto:` links haven’t been tried, nor what Word or Mail make of a copied link.
+- **Exported PDFs** were opened with macOS’s PDFKit (which Preview uses) and with Chrome’s viewer, encrypted ones as well, not with Acrobat. Nothing was printed on paper.
+  The system’s save panel does open for an export, but its Save button hasn’t been pressed by hand there: the tests answer in its place.
 - **Colors** copied out of the app were checked with macOS’s own HTML converter (`textutil`), which reads both the text color and the highlight correctly, not by pasting into Word or Mail.
   Colors coming in were tested with HTML written by hand in the manner of Word and web pages.
 - **Notes** were typed with keystrokes and input-method composition sent through the debugging interface, not with a real Chinese input method.

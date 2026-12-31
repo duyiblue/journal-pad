@@ -394,7 +394,7 @@ export function dispatchPaste(view: EditorView, tr: Transaction | null): boolean
 }
 
 /** 行内的叶子节点（引用、硬换行）在纯文字里写成什么：用它自己的 renderText（TipTap 把它放在节点规格的 toText 上）。 */
-function leafText(leaf: PMNode): string {
+export function leafText(leaf: PMNode): string {
   const toText = (leaf.type.spec as { toText?: (props: { node: PMNode }) => string }).toText;
   return toText ? toText({ node: leaf }) : '';
 }
@@ -404,7 +404,7 @@ function leafText(leaf: PMNode): string {
  * 聊天记录一句一行，前面写着是谁说的（“小林：到了吗”“我：到了”），标着日期和时间的，写在它上面一行；题注单独一行；图片本身没有文字。
  * 只复制了物体里的一部分（几个格子里的几个字、一句话里的几个字）时，就是那一部分的字；复制了几句话，每一句前面也写着是谁说的。
  */
-function figureText(node: PMNode, from: number, to: number): string {
+export function figureText(node: PMNode, from: number, to: number): string {
   const part = node.cut(from, to);
   const body = part.firstChild!;
   const isChat = body.type.name === 'chat';

@@ -45,7 +45,7 @@ export const formatOf = (marks: readonly PMMark[]): readonly PMMark[] => marks.f
 export const reformat = (marks: readonly PMMark[], format: readonly PMMark[]): readonly PMMark[] => linkOf(marks)?.addToSet(formatOf(format)) ?? formatOf(format);
 
 /** 一段字里的各处链接；start 是这段字开头的位置。一处链接里有几个字加粗，还是一处。 */
-function linksIn(block: PMNode, start: number): LinkRef[] {
+export function linksIn(block: PMNode, start: number): LinkRef[] {
   const out: LinkRef[] = [];
   block.forEach((node, offset) => {
     const href = linkOf(node.marks)?.attrs.href as string | undefined;

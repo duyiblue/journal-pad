@@ -13,8 +13,8 @@ import { elapsed, formatStamp, formatStampDate, stampDay, toLocalStamp } from '.
 import { NOTE_MAX_CHARS, type ArticleMeta } from '../../../shared/types';
 import { deleteNote, toggleNotes } from '../actions';
 import { afterRelease } from '../afterRelease';
-import { brief } from '../editor/citation';
 import { controller, type NoteGroupView, type NotesView, type NoteView } from '../editor/controller';
+import { noteLabel } from '../editor/notes';
 import { useT } from '../i18n';
 import { imeKey } from '../ime';
 import { useStore } from '../store';
@@ -139,11 +139,10 @@ function NoteCard(props: { note: NoteView; inherent: string; writing: boolean; e
 }
 
 function NoteGroup({ group, inherent, writing }: { group: NoteGroupView; inherent: string; writing: string | null }): React.JSX.Element {
-  const t = useT();
+  useT(); // 换了语言，小标题跟着重写
   const editable = useSyncExternalStore(controller.subscribe, () => controller.getSnapshot().editable);
   const { kind, quote, notes } = group;
-  const line = quote === null ? '' : brief(quote, kind === 'gone' ? 200 : 40);
-  const label = kind === 'entry' ? t.note.onEntry : kind === 'gone' ? (line ? t.note.gone(line) : t.note.goneObject) : line && t.common.quote(line);
+  const label = noteLabel(kind, quote);
   return (
     <>
       {label && (

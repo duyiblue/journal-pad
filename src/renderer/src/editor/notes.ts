@@ -24,8 +24,10 @@ import type { Node as PMNode } from '@tiptap/pm/model';
 import { Plugin, PluginKey, Selection, type EditorState, type Transaction } from '@tiptap/pm/state';
 import type { Mapping } from '@tiptap/pm/transform';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
+import { t } from '../../../shared/i18n';
 import { isSpace, LEAF_PLACEHOLDER } from '../../../shared/text';
 import type { Note, NotePassage } from '../../../shared/types';
+import { brief } from './citation';
 import { figureOf } from './figure';
 import { findAgain, flatten, isAt, passageIn, rangeOf, spanOf, type DocRange, type FlatText, type Span } from './passage';
 
@@ -376,6 +378,21 @@ function groupNotes(doc: PMNode, placed: readonly PlacedNote[]): NoteGroup[] {
       return { ...g, key: notes[0]!.id, notes };
     })
     .sort((a, b) => order[a.kind] - order[b.kind] || a.at - b.at || (a.range?.from ?? 0) - (b.range?.from ?? 0) || (a.range?.to ?? 0) - (b.range?.to ?? 0));
+}
+
+/** 要不要写明这一组批的是哪句。看得出来的不用（null）：那段话画着线，它下面又只有这一组。 */
+export function quoteOf(group: NoteGroup, groups: readonly NoteGroup[]): string | null {
+  const alike = groups.some((g) => g !== group && g.kind === 'passage' && g.at === group.at);
+  return group.kind === 'gone' || (group.kind === 'passage' && alike) ? (group.notes[0]!.passage?.quote ?? null) : null;
+}
+
+/** 一组批注的小标题：批的是什么。quote：要写明的那句。没有什么要写的，是空的。 */
+export function noteLabel(kind: NoteGroup['kind'], quote: string | null): string {
+  const { note, common } = t();
+  if (kind === 'entry') return note.onEntry;
+  const line = quote === null ? '' : brief(quote, kind === 'gone' ? 200 : 40);
+  if (kind === 'gone') return line ? note.gone(line) : note.goneObject;
+  return line && common.quote(line);
 }
 
 /** 批注和编辑器之间的那点联系。 */

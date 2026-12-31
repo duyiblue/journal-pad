@@ -108,6 +108,7 @@ export function buildMenu(config: AppConfig): void {
       { type: 'separator' },
       { label: m.save, accelerator: 'CmdOrCtrl+S', click: command('save') },
       { label: m.saveAs, accelerator: 'CmdOrCtrl+Shift+S', click: command('saveAs') },
+      { label: m.export, click: command('export') },
       { type: 'separator' },
       { label: m.changePassword, click: command('changePassword') },
       { label: m.revert, click: command('revert') },

@@ -1,0 +1,65 @@
+/* 导出成 PDF 时的纸面（见 exportPage.ts）。正文、批注的样子在 app.css 里，和软件里是同一套；打印时总是浅色的。 */
+
+@page {
+  size: A4;
+  margin: 20mm;
+  @bottom-center {
+    content: counter(page);
+    font: 9pt -apple-system, 'PingFang SC', sans-serif;
+    color: #999;
+  }
+}
+html,
+body {
+  height: auto;
+  background: none;
+}
+body {
+  overflow: visible;
+}
+.entry + .entry {
+  margin-top: 30pt;
+  padding-top: 24pt;
+  border-top: 1px solid var(--border);
+}
+.entry > h1 {
+  margin: 0;
+  font-family: var(--doc-font);
+  font-size: 18pt;
+  line-height: 1.35;
+  color: var(--text-doc);
+  overflow-wrap: anywhere;
+  break-after: avoid;
+}
+.entry-about {
+  margin: 4pt 0 14pt;
+  font-size: 9.5pt;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+  break-after: avoid;
+}
+/* 软件里正文自成一层（见 app.css）；这里没有东西会盖上来，文章又可能上万篇，一层一层的，每打印一页都要把它们数一遍。 */
+.jp-doc {
+  position: static;
+  isolation: auto;
+}
+/* 一张图片、表格的一行、一个气泡、一条批注的头一行，不从中间断开。 */
+.jp-image,
+.jp-table tr,
+.jp-bubble {
+  break-inside: avoid;
+}
+.jp-image,
+.jp-table,
+.jp-chat-time,
+.jp-note-head {
+  break-after: avoid;
+}
+/* 图片高得一页放不下的，缩到放得下；长截图那样又细又长的，缩了就看不清，照原来的宽度断成几页。 */
+.jp-image {
+  width: min(var(--fig-width, var(--img-width)), 100%, max(80mm, calc(235mm * var(--img-ratio))));
+}
+.jp-grip,
+.jp-handle {
+  display: none;
+}

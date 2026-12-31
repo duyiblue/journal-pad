@@ -18,7 +18,7 @@ import { canonicalPath, isInAppData, type FileSession, type SessionEnv } from '.
 import type { AppConfig } from './config';
 import { isAsking, showMessage } from './dialogs';
 import { logError, logWarn } from './log';
-import { PAGE_URL } from './page';
+import { pageUrl } from './page';
 
 
 export interface WindowCtx {
@@ -190,6 +190,12 @@ function initialBounds(): { width: number; height: number; x?: number; y?: numbe
 // 创建窗口
 // ---------------------------------------------------------------------------
 
+/** 在一个窗口里打开界面的一个页面。开发时页面由本机的 Vite 服务给出。 */
+export function loadPage(win: BrowserWindow, name: Parameters<typeof pageUrl>[0]): Promise<void> {
+  const devUrl = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL;
+  return win.loadURL(devUrl ? new URL(name, devUrl).href : pageUrl(name));
+}
+
 export function createWindow(init: { offer?: Offer; info?: 'about' | 'help' } = {}): WindowCtx {
   const b = initialBounds();
   const win = new BrowserWindow({
@@ -325,9 +331,7 @@ export function createWindow(init: { offer?: Offer; info?: 'about' | 'help' } = 
     if (items.length) Menu.buildFromTemplate(items).popup({ window: win });
   });
 
-  const devUrl = process.env.ELECTRON_RENDERER_URL;
-  if (!app.isPackaged && devUrl) void win.loadURL(devUrl);
-  else void win.loadURL(PAGE_URL);
+  void loadPage(win, 'index.html');
 
   return ctx;
 }

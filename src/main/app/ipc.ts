@@ -2,18 +2,22 @@
 
 import { app, clipboard, ipcMain, shell } from 'electron';
 import { mkdir } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import { IMAGE_EXTENSIONS, MAX_IMAGE_BYTES } from '../../shared/assets';
 import { IPC_FLUSH_DONE, IPC_INVOKE, type InvokeApi, type InvokeMethod } from '../../shared/api';
 import { toErrorInfo, JournalPadError } from '../../shared/errors';
 import { isLang, t, type Lang } from '../../shared/i18n';
 import { openable } from '../../shared/link';
+import { stampDay } from '../../shared/time';
 import type { BootState, Change, IpcResult } from '../../shared/types';
+import { encryptPdf } from '../encryptPdf';
 import { canonicalPath, FileSession } from '../fileSession';
 import { searchVault } from '../search';
 import { saveResultOf, stateOf } from '../sessionView';
 import { writeFileAtomic } from '../storage/atomic';
 import type { AppConfig } from './config';
 import { ensureExtension, pickImagePaths, pickImageSavePath, pickOpenPath, pickSavePath, showMessage } from './dialogs';
+import { renderArticles } from './export';
 import { addImage, addImageFiles, heicToJpeg } from './images';
 import { systemLanguage } from './language';
 import { logError, logWarn, scrubStack } from './log';
@@ -79,6 +83,12 @@ function imageBytes(v: unknown): Uint8Array {
 function strList(v: unknown): string[] {
   if (!Array.isArray(v) || !v.every((x) => typeof x === 'string')) throw new JournalPadError('INVALID', t().errors.invalidArg);
   return v as string[];
+}
+
+/** 用一篇文章的标题（一个文件的名字）给导出的文件起名：文件名里不能有的字换成空格。 */
+function fileNameOf(name: string, ext: string): string {
+  const safe = name.replace(/[\\/:*?"<>|\p{Cc}]+/gu, ' ').replace(/^[\s.]+/, '').replace(/^(.{60}).+/u, '$1').trim();
+  return `${safe || t().common.untitled}.${ext}`;
 }
 
 function changed(ctx: WindowCtx, s: FileSession, change: Omit<Change, 'info'>): Change {
@@ -368,6 +378,23 @@ export function registerIpc(deps: Deps): void {
 
     getWritingLog(ctx, ids) {
       return need(ctx).vault.writingLog(strList(ids));
+    },
+
+    // ---- 导出 ----------------------------------------------------------------
+    async exportArticles(ctx, request) {
+      const { ids, format, encrypt, password } = request ?? {};
+      if (strList(ids).length === 0 || (format !== 'pdf' && format !== 'txt')) throw new JournalPadError('INVALID', t().errors.invalidArg);
+      const s = need(ctx);
+      await s.checkPassword(password);
+      const only = ids.length === 1 ? s.vault.getMeta(ids[0]!) : null;
+      const name = only ? only.title.trim() || stampDay(only.inherent) : s.name;
+      const { title } = t().export;
+      const path = await pickSavePath(ctx.win, { title, defaultPath: join(app.getPath('documents'), fileNameOf(name, format)), buttonLabel: title, ext: format });
+      if (!path) return null;
+      const bytes = await renderArticles(need(ctx), ids, format, name, config.prefs);
+      need(ctx); // 排版的这一会儿文件被关掉了：图片取不全，不写
+      await writeFileAtomic(path, format === 'pdf' && encrypt === true ? encryptPdf(bytes, password) : bytes);
+      return basename(path);
     },
 
     // ---- 图片 ----------------------------------------------------------------

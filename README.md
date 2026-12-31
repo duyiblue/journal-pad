@@ -22,6 +22,7 @@ The Chinese name 日本 is taken from 日记本 (“diary”), the English name 
 - **Notes**: when you reread an old entry, write down what you think of it now, about a passage, a single word or the whole entry. Every note is dated, the same passage can be annotated again years later, and the original text is never touched.
 - **Search**: exact matching across the titles, text and notes of all entries; find and replace within an entry; filter by category, tag, stars and entry date, with filters that combine.
 - **Word count**: how many Chinese characters, punctuation marks, English words and numbers an entry has, and how many paragraphs and sentences; how much was written in each month, on each day, in each category and tag across the whole file.
+- **Export**: save one entry, a filtered list or everything as a PDF, encrypted with the file’s own password if you like, or as plain text.
 - **Manual saving**: like Word, nothing is written to the file until you press ⌘S / Ctrl+S. Close without saving and the file stays as it was when last saved; you are asked before closing.
 - **No lost work**: after a crash, a power cut or a force-quit, reopening the file offers to recover what you hadn’t saved. Every save keeps the previous version, which you can view and restore at any time. Saving is atomic and won’t corrupt the file.
 - **Each file encrypted separately**: you set a password when creating a file and can change it later (the old password is required). Without the password, nothing can be learned from the file except its approximate size.
@@ -278,6 +279,16 @@ Word counts appear in other places as well:
 
 **What counts as a word.** Each English word and each number counts as one word, with the punctuation attached to it left out. In Chinese text each character and each punctuation mark counts as one (…… and —— are two characters each, so they count as two). The title, the numbers of a numbered list and the words a citation shows aren’t counted. Notes aren’t part of an entry’s word count either; **This Entry** gives their number and length on a line of their own. Looking at the statistics never changes an entry.
 
+### Exporting
+
+**File › Export…** saves entries as a PDF or as a plain-text (TXT) file.
+
+- **Which entries.** The one you have open, all of them, or the current list: filter by category, tag, stars, date or search first, and exactly the entries in the list are exported. The order is always that of the list; to have the oldest first, turn the order around with the button above the list. Entries in the Trash are left out, unless the Trash is what you are looking at.
+- **What is in it.** The title, entry date, category, tags and stars, then the text with its notes. The version history and who cites the entry aren’t exported.
+- **A PDF looks like the entry does in the app**, with its fonts, colors, images, tables and chats. The titles become the PDF’s table of contents, and links can be clicked.
+- **Plain text is words only.** An image is just `[Image]`, the address of a link follows its words, and a note stands below the passage it is about, with a `>` in front of every line, as in Markdown.
+- **Encryption.** A PDF can be encrypted, and is unless you uncheck it: opening it then takes the same password as this file. Plain text can’t be. Anyone who gets hold of an unencrypted file can read it, so you are told so, and nothing is exported until you have entered this file’s password.
+
 ### Keyboard shortcuts
 
 | Action | macOS | Windows / Linux |
@@ -344,7 +355,7 @@ Recovery data and automatic backups belong to “**a particular file at a partic
 
 One thing to be aware of: macOS automatically adds a few of **its own** features to every app’s Edit menu (Writing Tools, AutoFill, Dictation, Emoji & Symbols). They aren’t part of this app, and the app itself still never goes online; but if Apple Intelligence is turned on, using Writing Tools on selected text hands that text to the system (according to Apple, some requests go through its servers). If you don’t want diary content to leave this computer, don’t use that item, or turn it off in System Settings › Apple Intelligence & Siri. These items aren’t in the right-click menu.
 
-Images you save out with “Save Image As…” are ordinary, unencrypted image files, wherever you put them.
+Images you save out with “Save Image As…” are ordinary, unencrypted image files, wherever you put them. So is what you export as plain text, or as a PDF without encryption. An encrypted PDF is protected by the same password, but less strongly: the PDF format works out its key much faster than a `.jp` file does, so passwords can be tried much faster, and a short one doesn’t last long.
 
 **What it can’t protect against.** Malware that already controls your computer (key loggers, memory readers); the system’s hibernation image and swap files; passwords that are too simple; and disk failure. Automatic backups usually sit on the same drive as the original file and share its data, so **copy your `.jp` files somewhere else regularly** (they’re encrypted, so they’re safe anywhere).
 
@@ -369,7 +380,7 @@ To change the code, start with [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - Audio, video and other kinds of objects (the existing kinds share one design, so more can join them); text flowing around an image; images inside table cells; cropping and rotating images; numbered captions.
 - Group chats, and pictures or avatars in a chat; turning text copied from a chat application into separate messages; reading chat screenshots on Windows and Linux.
 - Heading styles, headers and footers, pagination, printing.
-- Bulk import from Word documents; export to Word / PDF (for now you can copy and paste from Word directly, and With Formatting keeps the common formatting; you can also export plain text with `tools/decrypt.py`).
+- Bulk import from Word documents; export to Word (for now you can copy and paste from Word directly, and With Formatting keeps the common formatting).
 - Editing the same file on several computers at the same time.
 - Formatting and images in notes; a page that lists the notes of all entries by the day they were written.
 - Picking the entry to cite from within the entry you’re writing (for now you copy the citation from the cited entry).

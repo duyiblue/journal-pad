@@ -712,7 +712,16 @@ export class FileSession {
     this.vault.forgetImage(id);
   }
 
-  // ---- 修改密码 -------------------------------------------------------------
+  // ---- 密码 -----------------------------------------------------------------
+
+  /** 是不是这个文件的密码；不是就抛错。 */
+  async checkPassword(password: string): Promise<void> {
+    if (typeof password !== 'string') throw new JournalPadError('BAD_PASSWORD', t().errors.badPassword);
+    const probe = await deriveKeys(password, this.km.salt, this.km.kdf);
+    const matches = keysEqual(probe, this.km.keys);
+    zeroKeys(probe);
+    if (!matches) throw new JournalPadError('BAD_PASSWORD', t().errors.badPassword);
+  }
 
   /**
    * 修改密码：验证旧密码 → 用新密码派生全新的密钥和盐 → 把“上次保存的那一版”的正文块重新加密写盘。
@@ -727,11 +736,7 @@ export class FileSession {
     return this.enqueue(async () => {
       this.assertOpen();
       assertPasswordOk(newPassword);
-      if (typeof oldPassword !== 'string') throw new JournalPadError('BAD_PASSWORD', t().errors.badCurrentPassword);
-      const probe = await deriveKeys(oldPassword, this.km.salt, this.km.kdf);
-      const matches = keysEqual(probe, this.km.keys);
-      zeroKeys(probe);
-      if (!matches) throw new JournalPadError('BAD_PASSWORD', t().errors.badCurrentPassword);
+      await this.checkPassword(oldPassword);
       await this.assertDiskUnchanged();
 
       const next = await newKeyMaterial(newPassword, this.env.kdf ?? DEFAULT_KDF);

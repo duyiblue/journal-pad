@@ -38,6 +38,7 @@ export type DialogState =
   | { kind: 'link'; articleId: string; edit: boolean; url: string; name: string | null }
   /** 从聊天截图里取出一段聊天记录（见 ChatShotDialog.tsx）。 */
   | { kind: 'chat-shot'; articleId: string }
+  | { kind: 'export' }
   | { kind: 'time-range' }
   | { kind: 'defaults' }
   | { kind: 'about' }

@@ -4,6 +4,7 @@
  */
 
 import type { ImageInfo, ImageType } from './assets';
+import type { ExportRequest } from './export';
 import type { Lang } from './i18n';
 import type {
   ArticleFull,
@@ -107,6 +108,10 @@ export interface InvokeApi {
   /** ids 这些文章每天实际写了多少字（正文从历史版本推算，批注算在写它的那天），按日期从旧到新；没动笔的日子不在里面。 */
   getWritingLog(ids: string[]): DayWords[];
 
+  // ---- 导出 ----
+  /** 核对密码，弹出保存对话框，把这些文章导出成 PDF 或者纯文字。返回导出成的文件名；用户在保存对话框里取消了是 null。密码不对抛 BAD_PASSWORD。 */
+  exportArticles(request: ExportRequest): string | null;
+
   // ---- 类别与标签 ----
   addCategory(name: string): Change & { created: Category };
   renameCategory(id: string, name: string): Change;
@@ -160,6 +165,7 @@ export type Command =
   | 'save'
   | 'saveAs'
   | 'closeFile'
+  | 'export'
   | 'changePassword'
   | 'revert'
   | 'newArticle'

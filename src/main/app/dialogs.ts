@@ -7,6 +7,7 @@ import { app, dialog, type BrowserWindow, type MessageBoxOptions } from 'electro
 import { existsSync } from 'node:fs';
 import { basename, extname } from 'node:path';
 import { FILE_EXTENSION } from '../../shared/brand';
+import type { ExportFormat } from '../../shared/export';
 import { t } from '../../shared/i18n';
 
 export interface MessageOptions {
@@ -115,34 +116,37 @@ export async function showMessage(win: BrowserWindow | null | undefined, opts: M
   }
 }
 
+type Extension = typeof FILE_EXTENSION | ExportFormat;
+
 /** 文件对话框里的“文件类型”（随界面语言，所以每次现取）。 */
-function filters(): { name: string; extensions: string[] }[] {
-  return [{ name: t().files.filterName, extensions: [FILE_EXTENSION] }];
+function filters(ext: Extension = FILE_EXTENSION): { name: string; extensions: string[] }[] {
+  return [{ name: ext === FILE_EXTENSION ? t().files.filterName : t().export.formats[ext], extensions: [ext] }];
 }
 
-export function ensureExtension(path: string): string {
-  return extname(path).toLowerCase() === `.${FILE_EXTENSION}` ? path : `${path}.${FILE_EXTENSION}`;
+export function ensureExtension(path: string, ext: Extension = FILE_EXTENSION): string {
+  return extname(path).toLowerCase() === `.${ext}` ? path : `${path}.${ext}`;
 }
 
 export async function pickSavePath(
   win: BrowserWindow | null | undefined,
-  opts: { title: string; defaultPath?: string; buttonLabel?: string },
+  opts: { title: string; defaultPath?: string; buttonLabel?: string; ext?: Extension },
 ): Promise<string | null> {
+  const { ext } = opts;
   const hooks = globalThis.__journalPadTest;
   if (hooks) {
     const p = hooks.savePaths.shift();
-    return p ? ensureExtension(p) : null;
+    return p ? ensureExtension(p, ext) : null;
   }
   const o = {
     title: opts.title,
     defaultPath: opts.defaultPath ?? `${app.getPath('documents')}/${t().files.defaultName}.${FILE_EXTENSION}`,
     buttonLabel: opts.buttonLabel,
-    filters: filters(),
+    filters: filters(ext),
     properties: ['createDirectory', 'showOverwriteConfirmation'] as ('createDirectory' | 'showOverwriteConfirmation')[],
   };
   const result = alive(win) ? await dialog.showSaveDialog(win, o) : await dialog.showSaveDialog(o);
   if (result.canceled || !result.filePath) return null;
-  const finalPath = ensureExtension(result.filePath);
+  const finalPath = ensureExtension(result.filePath, ext);
   // 系统对话框只对“用户输入的那个名字”做过覆盖确认。如果扩展名是我们补上的（有些系统不会自动补），
   // 补完之后恰好撞上一个已有的文件，必须再问一次——否则会悄悄把它覆盖掉。
   if (finalPath !== result.filePath && existsSync(finalPath)) {

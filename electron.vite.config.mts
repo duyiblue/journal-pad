@@ -12,7 +12,7 @@ function devContentSecurityPolicy(): Plugin {
     "default-src 'self'",
     "script-src 'self' 'unsafe-inline'",
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data:",
+    "img-src 'self' data: blob:",
     "font-src 'self' data:",
     "connect-src 'self' ws://localhost:* ws://127.0.0.1:*",
     "base-uri 'none'",
@@ -58,6 +58,8 @@ export default defineConfig({
     build: {
       // 所有界面资源都打包进应用，运行时不从任何地方下载东西。
       assetsInlineLimit: 0,
+      // 两个页面：窗口里打开的；导出时排版用的（见 src/main/app/export.ts）。
+      rolldownOptions: { input: ['src/renderer/index.html', 'src/renderer/export.html'] },
     },
   },
 });

@@ -1,6 +1,6 @@
 import { Editor } from '@tiptap/core';
 import { EditorState } from '@tiptap/pm/state';
-import { ArrowDown, ArrowUp, Eye, EyeOff, Pencil, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Pencil, Plus, Trash2 } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { APP_NAME, FILE_EXTENSION } from '../../../shared/brand';
 import { formatInstant } from '../../../shared/time';
@@ -26,7 +26,8 @@ import {
 } from '../actions';
 import { api, errorCode, errorMessage } from '../api';
 import { buildCounts } from '../derive';
-import { buildDoc, controller } from '../editor/controller';
+import { buildDoc } from '../editor/buildDoc';
+import { controller } from '../editor/controller';
 import { createExtensions } from '../editor/extensions';
 import { availableLocalFonts, BUNDLED_FONTS, choiceLabel, fontLabel, namedSizes, NUMERIC_SIZES } from '../editor/fonts';
 import { Rich, useT } from '../i18n';
@@ -35,59 +36,16 @@ import { citeTarget, closeDialog, openDialog, useStore, type DialogState } from 
 import { ChatShotDialog } from './ChatShotDialog';
 import { CitedDialog, RankingDialog } from './CitedDialog';
 import { DateField } from './DateField';
+import { ExportDialog } from './ExportDialog';
 import { FormDialog } from './FormDialog';
 import { LinkDialog } from './LinkDialog';
 import { Modal } from './Modal';
+import { PasswordField } from './PasswordField';
 import { StatsDialog } from './StatsDialog';
 
 // ---------------------------------------------------------------------------
 // 基础部件
 // ---------------------------------------------------------------------------
-
-function PasswordField(props: {
-  value: string;
-  onChange: (v: string) => void;
-  placeholder?: string;
-  autoFocus?: boolean;
-  testId?: string;
-  disabled?: boolean;
-  inputRef?: React.RefObject<HTMLInputElement | null>;
-}): React.JSX.Element {
-  const t = useT();
-  const [visible, setVisible] = useState(false);
-  const [caps, setCaps] = useState(false);
-  return (
-    <div className="pw-field">
-      <div className="pw-input">
-        <input
-          ref={props.inputRef}
-          type={visible ? 'text' : 'password'}
-          value={props.value}
-          placeholder={props.placeholder}
-          autoFocus={props.autoFocus}
-          disabled={props.disabled}
-          data-testid={props.testId}
-          autoComplete="off"
-          spellCheck={false}
-          onChange={(e) => props.onChange(e.target.value)}
-          onKeyDown={(e) => setCaps(e.getModifierState('CapsLock'))}
-          onKeyUp={(e) => setCaps(e.getModifierState('CapsLock'))}
-          onBlur={() => setCaps(false)}
-        />
-        <button
-          type="button"
-          className="icon-btn subtle"
-          tabIndex={-1}
-          title={visible ? t.password.hide : t.password.show}
-          onClick={() => setVisible((v) => !v)}
-        >
-          {visible ? <EyeOff /> : <Eye />}
-        </button>
-      </div>
-      {caps && <div className="pw-caps">{t.password.capsLock}</div>}
-    </div>
-  );
-}
 
 const MIN_PASSWORD = 6;
 
@@ -967,6 +925,8 @@ export function DialogHost(): React.JSX.Element | null {
       return <LinkDialog dialog={dialog} />;
     case 'chat-shot':
       return <ChatShotDialog />;
+    case 'export':
+      return <ExportDialog />;
     case 'history':
       return <HistoryDialog key={dialog.articleId} articleId={dialog.articleId} />;
     case 'stats':

@@ -2,6 +2,7 @@
 
 import type { Command, ConfirmOptions } from '../../shared/api';
 import type { ImageInfo } from '../../shared/assets';
+import type { ExportRequest } from '../../shared/export';
 import { getLang, setLang, t, type Lang, type Messages } from '../../shared/i18n';
 import { isHref, toHref } from '../../shared/link';
 import type { SearchOptions } from '../../shared/search';
@@ -409,6 +410,39 @@ export async function revertFile(): Promise<void> {
   if (!getState().info) return;
   if (keep && getState().articles.has(keep)) await selectArticle(keep, wasWriting ? { focus: 'body' } : {});
   else await selectInitial();
+}
+
+// ---------------------------------------------------------------------------
+// 导出
+// ---------------------------------------------------------------------------
+
+/** 导出哪些：屏幕上这一篇、列表里现在列着的这些、文件里的全部（回收站里的不算）。 */
+export type ExportScope = 'entry' | 'list' | 'all';
+
+/** 要导出的文章，顺序和列表里的一样。 */
+export function exportIds(scope: ExportScope): string[] {
+  const { currentId, articles, prefs } = getState();
+  if (scope === 'entry') return currentId ? [currentId] : [];
+  if (scope === 'list') return visibleIds.current;
+  const all = [...articles.values()].filter((a) => a.deletedAt === null);
+  return sortArticles(all, prefs.sortKey, prefs.sortDesc).map((a) => a.id);
+}
+
+/** 由“导出”对话框调用。返回为什么没有导出（选位置时又取消了的，不必说：空的）；导出好了是 null。 */
+export async function submitExport(scope: ExportScope, options: Omit<ExportRequest, 'ids'>): Promise<string | null> {
+  controller.keepNote();
+  await controller.flush();
+  const ids = exportIds(scope);
+  if (ids.some((id) => controller.isUnsynced(id))) return t().export.unsynced;
+  try {
+    const name = await api.exportArticles({ ids, ...options });
+    if (name === null) return '';
+    closeDialog();
+    toast(t().export.done(ids.length, name));
+    return null;
+  } catch (err) {
+    return errorCode(err) === 'BAD_PASSWORD' ? t().password.wrong : errorMessage(err);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1363,6 +1397,9 @@ export async function runCommand(cmd: Command): Promise<void> {
       break;
     case 'closeFile':
       await closeFile();
+      break;
+    case 'export':
+      openDialog({ kind: 'export' });
       break;
     case 'changePassword':
       openDialog({ kind: 'password-change' });

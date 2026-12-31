@@ -86,6 +86,7 @@ export const zh = {
     noRecent: '（空）',
     save: '保存',
     saveAs: '另存为…',
+    export: '导出…',
     changePassword: '修改密码…',
     revert: '放弃未保存的修改…',
     closeFile: '关闭文件',
@@ -245,7 +246,6 @@ export const zh = {
     insideBackups: `这个位置是${APP_NAME}存放自动备份的地方，里面的文件会被定期清理。请先把这个文件复制到别的文件夹，再打开复制出来的那一份。`,
     selfCheckFailed: '保存前的自检没有通过，已中止保存（磁盘上的文件没有被改动）',
     badPassword: '密码不正确',
-    badCurrentPassword: '当前密码不正确',
     fileMissing: '文件不存在（可能已被移动、改名或删除）',
     fileClosed: '文件已关闭',
     lastSaveFailed: '刚才的保存没有成功',
@@ -921,6 +921,31 @@ export const zh = {
     change: '修改密码',
   },
 
+  /** 导出成 PDF、纯文本（见 components/ExportDialog.tsx）。 */
+  export: {
+    title: '导出',
+    submit: '导出…',
+    working: '正在导出…',
+    what: '导出哪些文章',
+    scope: { entry: '这篇文章', list: '当前列表', all: '全部文章' },
+    count: (n: number) => `${n} 篇，按列表里的顺序`,
+    /** 没有在筛选时：告诉他怎样只导出一部分。 */
+    filterHint: '只想导出某个类别、标签、几颗星或某段时间的：先在左侧栏点它，再来导出，这里会多出一项“当前列表”。',
+    format: '存成',
+    formats: { pdf: 'PDF', txt: '纯文本（TXT）' },
+    encrypt: '加密这份 PDF',
+    encrypted: '打开这份 PDF 时要输入密码，和这个文件的密码一样。',
+    plain: '导出的文件**没有加密**，谁拿到它都能看。确定要这样导出，请输入这个文件的密码。',
+    done: (n: number, name: string) => `已导出 ${n} 篇文章：${name}`,
+    unsynced: '有文章最新的修改没能存进后台，导出来会缺掉它们。请先点状态栏上的红字，处理好那一篇。',
+
+    // ---- 写在导出的文件里的 ----
+    category: (name: string) => `类别：${name}`,
+    tags: (names: string[]) => `标签：${names.join('、')}`,
+    /** 纯文本里，图片写成这样。 */
+    image: '[图片]',
+  },
+
   recovery: {
     title: '发现上次没有保存的内容',
     later: '稍后再决定（关闭文件）',
@@ -1212,6 +1237,13 @@ export const zh = {
           ['批注', mac ? '[[⌥⌘M]]' : '[[Ctrl+Alt+M]]'],
           ['新建文章', `[[${mod}N]]`],
           ['保存 / 另存为', `[[${mod}S]] / [[${mod}⇧S]]`],
+        ],
+      },
+      {
+        heading: '导出',
+        items: [
+          '菜单“文件 › 导出…”把文章存成 PDF 或者纯文本：正开着的这一篇、全部，或者列表里现在列着的这些。只想导出某个类别、标签、几颗星或某段时间的，先在左侧栏点它。',
+          'PDF 可以加密，打开时要输入和这个文件一样的密码。纯文本和不加密的 PDF 谁拿到都能看，所以要先输入一遍密码才导出。',
         ],
       },
       {

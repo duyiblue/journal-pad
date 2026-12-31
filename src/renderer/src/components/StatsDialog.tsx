@@ -14,36 +14,12 @@ import { controller } from '../editor/controller';
 import { useT } from '../i18n';
 import { calendarOf, daysByDate, groupWords, levelsOf, longestOf, totalsOf, yearsOf, type GroupWords, type YearWords } from '../stats';
 import { closeDialog, openDialog, useStore, type DialogState } from '../store';
+import { Choice } from './Choice';
 import { Modal } from './Modal';
 
 type StatsState = Extract<DialogState, { kind: 'stats' }>;
 /** 一年的图按什么看：文章的固有时间，还是实际动笔的那天。 */
 type Basis = 'date' | 'writing';
-
-/** 几选一的一排小按钮。 */
-function Choice<K extends string>(props: {
-  value: K;
-  options: readonly { key: K; label: string; title?: string }[];
-  onChange: (key: K) => void;
-  testId: string;
-}): React.JSX.Element {
-  return (
-    <div className="stats-choice">
-      {props.options.map(({ key, label, title }) => (
-        <button
-          key={key}
-          className={key === props.value ? 'on' : ''}
-          aria-pressed={key === props.value}
-          title={title}
-          onClick={() => props.onChange(key)}
-          data-testid={`${props.testId}-${key}`}
-        >
-          {label}
-        </button>
-      ))}
-    </div>
-  );
-}
 
 /** 这些文章另外有多少批注：批注不算在文章的字数里，单独写一行。 */
 function NotesLine({ articles }: { articles: readonly ArticleMeta[] }): React.JSX.Element | null {
