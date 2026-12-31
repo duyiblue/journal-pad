@@ -437,6 +437,7 @@ export const zh = {
     syncFailed: (reason: string) => `刚才的修改没能存进后台（${reason}）。内容还在这个窗口里，请先不要关闭。`,
     replaced: (n: number) => `已替换 ${n} 处。可以用撤销一次还原。`,
     noFormatCopied: '还没有可以粘贴的格式：先在带格式的文字上用一次“复制格式”（或格式刷）。',
+    notInText: '没有插入：光标不在正文里。先在正文里点一下要放的地方。',
   },
 
   /** 让用户输入一个名字的对话框。 */

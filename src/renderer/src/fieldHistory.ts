@@ -37,6 +37,11 @@ export function inNativeField(): boolean {
   return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement;
 }
 
+/** 光标是不是在标题里、在正写着的批注里。它们和正文是分开的：光标在那儿时，工具栏、“插入”菜单都不碰正文。 */
+export function inTitleOrNote(): boolean {
+  return document.activeElement?.matches('.title-input, .jp-note-input') ?? false;
+}
+
 /** 取这个输入框的历史；如果它的内容被程序改过（换了一篇文章、清空了搜索……），从现在的内容重新记起。 */
 function ensure(el: Field): Hist {
   let h = hists.get(el);

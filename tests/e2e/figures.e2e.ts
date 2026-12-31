@@ -256,7 +256,8 @@ test('“正在放入图片…”落在写着提示的空行里（空白文章�
   await expect(page.getByTestId('title-input')).toBeFocused();
   const first = doc(r).locator('p').first();
   await expect.poll(() => hint(first)).toBe('在这里开始写…');
-  // 点“插入图片”，对话框开着、还没选：标记已经在光标处，提示让开
+  // 到正文里点“插入图片”，对话框开着、还没选：标记已经在光标处，提示让开
+  await first.click();
   await r.holdMessages(true);
   await page.getByTestId('tb-image').click();
   await expect(marker).toHaveText('正在放入图片…');

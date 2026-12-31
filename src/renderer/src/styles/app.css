@@ -375,9 +375,9 @@ mark {
   background: var(--bg-hover);
 }
 
-/* 开着的、选着的那一个。 */
+/* 开着的、选着的那一个。工具栏灰着时不亮：光标在标题里，正文里选中的字是什么格式，和眼前的标题没有关系。 */
 .icon-btn.toggle.on,
-.tb-btn.on,
+.tb-btn.on:enabled,
 .menu-item.on,
 .stats-choice button.on,
 .paste-options > button.on {

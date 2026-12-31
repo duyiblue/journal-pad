@@ -50,6 +50,8 @@ The code should stay short and easy to follow. Three rules:
 - **The real content of an entry lives in the main process** (the saved / working states in `src/main/vault.ts`). The interface is only a view; what the editor shows must equal the content in the main process (lagging by at most one sync).
 - **The entry highlighted in the list, the one in the title field and the one in the editor are the same entry at every moment** (`store.currentId === controller.articleId`). Switching entries goes only through `actions.selectArticle`; while content is on its way, the screen stays entirely on the previous entry. Content whose sync failed must never be silently lost, nor reported as “Saved” before it has been handed over.
 - **Nobody can change a read-only entry** (Trash, degraded read-only): every command that changes the text must go through `canEdit` in `EditorController`.
+- **Nothing done while the cursor is in the title, or in a note being written, changes the text.** The whole toolbar is greyed out then, and a menu command that changes the text checks where the cursor is
+  (`inNativeField`, `inTitleOrNote` in `fieldHistory.ts`; see `runCommand` in `actions.ts`).
 - **Operations that invalidate what’s on screen must not leave an interface that can be typed into or switched until they finish**: deleting freezes that entry (`removing`);
   “Discard Unsaved Changes” locks the whole page (`store.busy`) and first waits for in-progress saves to have a result (if they didn’t succeed, nothing is discarded);
   in the main process it also waits in the same queue as saving (`FileSession.revert()`).

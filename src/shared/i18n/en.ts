@@ -423,6 +423,7 @@ export const en: Messages = {
       `Your latest changes couldn’t be synced (${reason}). They’re still in this window, so please don’t close it yet.`,
     replaced: (n) => `Replaced ${matches(n)}. A single Undo reverts it.`,
     noFormatCopied: 'There’s no formatting to paste yet: use Copy Formatting (or the Format Painter) on some formatted text first.',
+    notInText: 'Nothing was inserted: the cursor isn’t in the text. First click in the text where it should go.',
   },
 
   ask: {

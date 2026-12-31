@@ -74,6 +74,7 @@ The first time you open the app on a computer, choose the interface language: Ch
 - A `.jp` file is one “notebook”. When creating a file you choose where it goes and set a password; you enter the password every time you open it.
 - A new file has no categories or tags. When you write the first entry, you’ll be asked to create a category first (for example “Diary”).
 - Every entry belongs to **exactly one** category; it can have no tags or several. Change them in the bar below the title.
+- The look of the title is fixed; it takes no formatting of its own. While the cursor is in it (or in a note you are writing), the whole toolbar is greyed out. Click in the text, or press Enter in the title, to use it again.
 - An entry can have one, two or three stars, and a new one has none. Click the first, second or third star below the title; click the same one again to remove them. Like changing the tags, this doesn’t count as modifying the entry.
 - Click a category, tag, number of stars, year or month in the sidebar to filter. Hold ⌘ / Ctrl to select several tags, and toggle between “Match all” and “Match any”; or to select several numbers of stars, such as two and three. Filters combine with each other and with search.
 - What is highlighted in the sidebar is what you are filtering by; click it again to remove it. With no filters, All Entries is highlighted, and clicking it clears every filter and the search. A month hidden inside a collapsed year highlights its year, and a custom date range highlights the calendar icon next to “Entry Date”.

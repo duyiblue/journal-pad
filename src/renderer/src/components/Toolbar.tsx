@@ -49,7 +49,7 @@ import {
   parseSizeInput,
   sizeLabel,
 } from '../editor/fonts';
-import { inNativeField } from '../fieldHistory';
+import { inNativeField, inTitleOrNote } from '../fieldHistory';
 import { useT } from '../i18n';
 import { citeTarget, openDialog, useStore } from '../store';
 import { Popover } from './Popover';
@@ -666,11 +666,21 @@ const ALIGNS: { value: Align; title: 'alignLeft' | 'alignCenter' | 'alignRight' 
   { value: 'justify', title: 'justify', icon: <AlignJustify /> },
 ];
 
+/** 焦点一换地方就说一声。 */
+function watchFocus(fn: () => void): () => void {
+  const watching = new AbortController();
+  for (const type of ['focusin', 'focusout']) document.addEventListener(type, fn, { signal: watching.signal });
+  return () => watching.abort();
+}
+
 export function Toolbar(): React.JSX.Element {
   const t = useT();
   const m = t.menu;
   const tip = t.common.shortcut;
-  const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
+  const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
+  // 工具栏管的是正文。光标在标题、批注里时，照没有文章开着的样子：整排都灰
+  const aside = useSyncExternalStore(watchFocus, inTitleOrNote);
+  const snap = aside ? { ...state, articleId: null, editable: false } : state;
   const mac = useStore((s) => s.platform === 'darwin');
   const mod = mac ? '⌘' : 'Ctrl+';
   const off = !snap.editable;
@@ -680,7 +690,8 @@ export function Toolbar(): React.JSX.Element {
   const onFigure = inFigure && snap.table === null;
 
   return (
-    <div className="toolbar" data-testid="toolbar">
+    // 点在灰按钮上，浏览器也会把焦点从标题里拿走，工具栏跟着又亮了，再点一下改的就是正文：这时点它，焦点不动
+    <div className="toolbar" data-testid="toolbar" onPointerDown={aside ? keepFocus : undefined}>
       <TbButton title={tip(m.undo, `${mod}Z`)} disabled={off || !snap.canUndo} onClick={() => controller.undo()} testId="tb-undo">
         <Undo2 />
       </TbButton>

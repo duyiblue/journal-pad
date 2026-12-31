@@ -12,6 +12,7 @@ import {
   clickWindowClose,
   createFile,
   doc,
+  dragOver,
   launch,
   MOD,
   openFile,
@@ -19,6 +20,7 @@ import {
   sendCommand,
   windowCount,
   writeArticle,
+  writePng,
   type Running,
 } from './helpers';
 
@@ -369,6 +371,81 @@ test('搜索框、查找框里的撤销同样只管自己；正文自己的撤�
   await doc(r).click();
   await page.keyboard.press(`${MOD}+z`);
   await expect(doc(r)).not.toHaveText('正文第一句。');
+});
+
+// ---------------------------------------------------------------------------
+// 标题、批注和正文是分开的
+// ---------------------------------------------------------------------------
+
+test('光标在标题里、在批注里：工具栏整排都灰，怎么点正文都不变，标题还选中着，批注还能接着写；点回正文又能用了', async () => {
+  const { page } = r;
+  const title = page.getByTestId('title-input');
+  const note = page.getByTestId('note-input');
+  const live = page.getByTestId('toolbar').locator('button:enabled');
+  /** 每个按钮、按钮之间的空当都连点两下：头一下要是把焦点带走了，工具栏又亮起来，第二下改的就是正文。 */
+  const clickEverything = async (): Promise<void> => {
+    const boxes = await page.getByTestId('toolbar').locator('button, .tb-sep').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON() as DOMRect));
+    for (const { x, y, width, height } of boxes) for (let i = 0; i < 2; i++) await page.mouse.click(x + width / 2, y + height / 2);
+  };
+  await writeArticle(r, '标题', '第一行普通文字');
+  await dragOver(r, '普通');
+
+  await title.click();
+  await page.keyboard.press(`${MOD}+a`);
+  await expect(live).toHaveCount(0);
+  const before = await doc(r).innerHTML();
+  await clickEverything();
+  await page.keyboard.type('新标题'); // 换掉的是选中的标题，不是正文里选着的那两个字
+  await expect(title).toHaveValue('新标题');
+  expect(await doc(r).innerHTML()).toBe(before);
+
+  await dragOver(r, '第一');
+  await page.getByTestId('tb-annotate').click();
+  await page.keyboard.type('写到');
+  await expect(live).toHaveCount(0);
+  await clickEverything();
+  await page.keyboard.type('一半');
+  await expect(note).toHaveValue('写到一半');
+  await expect(doc(r).locator('p')).toHaveCSS('text-align', 'justify');
+
+  await dragOver(r, '文字');
+  await page.getByTestId('tb-bold').click();
+  await expect(doc(r).locator('strong')).toHaveText('文字');
+
+  // 拿着刷子点进标题：只有刷子还点得动，好把它放下
+  await page.getByTestId('tb-painter').click();
+  await title.click();
+  await expect(live).toHaveCount(1);
+  await page.getByTestId('tb-painter').click();
+  await expect(live).toHaveCount(0);
+  await expect(title).toBeFocused();
+});
+
+test('光标在标题里：菜单“插入”不往正文里放东西，说一声先点哪儿；工具栏的菜单开着时按 ⌘N，光标去了新的标题，菜单也收起', async () => {
+  const { page } = r;
+  const title = page.getByTestId('title-input');
+  await writeArticle(r, '标题', '第一行');
+  const path = r.file('a.png');
+  await writePng(path, 40, 30, () => [200, 80, 80]);
+  await r.queueImages([path]);
+  await title.click();
+  for (const command of ['insertImage', 'insertTable', 'insertChat', 'chatFromShot', 'insertLink']) await sendCommand(r, command);
+  await expect(page.locator('.toast')).toHaveText('没有插入：光标不在正文里。先在正文里点一下要放的地方。');
+  await page.waitForTimeout(300);
+  await expect(page.locator('.modal')).toHaveCount(0);
+  await expect(doc(r).locator('figure')).toHaveCount(0);
+  await expect(title).toBeFocused();
+
+  await doc(r).click();
+  await sendCommand(r, 'insertTable');
+  await expect(doc(r).locator('table')).toHaveCount(1);
+
+  await page.getByTestId('tb-font').click();
+  await expect(page.getByTestId('font-menu')).toBeVisible();
+  await page.keyboard.press(`${MOD}+n`);
+  await expect(title).toHaveValue('');
+  await expect(title).toBeFocused();
+  await expect(page.getByTestId('font-menu')).toHaveCount(0);
 });
 
 // ---------------------------------------------------------------------------

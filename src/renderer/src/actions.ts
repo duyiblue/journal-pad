@@ -15,7 +15,7 @@ import { NEW_CHAT } from './editor/chat';
 import { brief, refreshCitations, type CiteSource } from './editor/citation';
 import { controller, type ToggleCommand } from './editor/controller';
 import { measureImage } from './editor/images';
-import { fieldUndo, inNativeField } from './fieldHistory';
+import { fieldUndo, inNativeField, inTitleOrNote } from './fieldHistory';
 import { applyDocumentLang } from './i18n';
 import { imageBytesOf } from './readShot';
 import {
@@ -1348,6 +1348,11 @@ export async function runCommand(cmd: Command): Promise<void> {
   if (s.phase !== 'workspace' || s.recovery || s.busy !== null) return;
   // 有对话框开着时，只响应编辑类命令（让对话框里的输入框也能撤销）。
   if (s.dialog && cmd !== 'undo' && cmd !== 'redo') return;
+  // 光标在标题、批注里：“插入”菜单也不往正文里放东西，说一声先点哪儿，免得像是坏了
+  if ((cmd.startsWith('insert') || cmd === 'chatFromShot') && inTitleOrNote()) {
+    toast(t().actions.notInText);
+    return;
+  }
 
   switch (cmd) {
     case 'save':

@@ -321,6 +321,8 @@ test('引用显示成日期、标题还是两样都要，放不放进括号：�
   await expect(cites(r)).toHaveText(['《自己引自己》']);
   await title(r).fill('换了个标题');
   await expect(cites(r)).toHaveText(['《换了个标题》']);
+  await title(r).press('Enter');
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End');
   await citeMenu(r, 'cite-show-both');
   await page.keyboard.press('Escape');
   await expect(cites(r)).toHaveText(['《换了个标题》（2026年12月10日）']);

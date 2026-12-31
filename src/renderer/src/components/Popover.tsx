@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { inNativeField } from '../fieldHistory';
 import { imeKey } from '../ime';
 
 /** 浮层离它所在区域的左右边缘至少这么远。 */
@@ -67,8 +68,13 @@ export function Popover(props: {
 
   useEffect(() => {
     if (!open) return;
-    const onDown = (e: MouseEvent): void => {
+    const onDown = (e: Event): void => {
       if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    // 光标去了外面的输入框也一样（按 ⌘N 是新文章的标题，⌘F 是查找框）：浮层还开着的话，点里面的一项，改的就是看不见光标的正文。
+    // 焦点回到正文不算：切到别的软件再回来也会这样
+    const onFocus = (e: FocusEvent): void => {
+      if (inNativeField()) onDown(e);
     };
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape' && !imeKey(e)) {
@@ -77,9 +83,11 @@ export function Popover(props: {
       }
     };
     document.addEventListener('mousedown', onDown, true);
+    document.addEventListener('focusin', onFocus);
     document.addEventListener('keydown', onKey, true);
     return () => {
       document.removeEventListener('mousedown', onDown, true);
+      document.removeEventListener('focusin', onFocus);
       document.removeEventListener('keydown', onKey, true);
     };
   }, [open]);
