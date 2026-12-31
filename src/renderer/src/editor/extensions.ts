@@ -2,7 +2,7 @@
  * 编辑器的文档模型（schema）与行为。
  *
  * 节点：段落、项目符号列表、编号列表、列表项、硬换行、文本、引用（指向另一篇文章的行内节点，见 citation.ts），
- * 以及物体（图片、表格、聊天记录，独占一行，自带题注，见 figure.ts）。
+ * 物体（图片、表格、聊天记录，独占一行，自带题注，见 figure.ts），以及横线（见 rule.ts）。
  * 标记：加粗、斜体、下划线、删除线、textStyle（字体、字号）、textColor 和 highlight（字的颜色、底色，见 color.ts），
  * 以及链接（它是内容，不是格式，见 link.ts）。段落可设对齐方式，物体也可以（左、中、右）。
  * 新加的格式要不要跟着格式刷走，见 painter.ts（标记自动跟着走；段落上的属性要在那里写明）。
@@ -25,13 +25,14 @@ import { selectedBlocks } from './blocks';
 import { Chat, ChatMessage, ChatName } from './chat';
 import { Citation, type CiteHost } from './citation';
 import { Highlight, TextColor } from './color';
-import { alignedFigure, Caption, Doc, Figure, figureOf, fitPasted, touchesFigure } from './figure';
+import { alignedFigure, Caption, Doc, Figure, figureOf, fitPasted, standsAlone, touchesFigure } from './figure';
 import { findPlugin } from './find';
 import { ImageNode, type ImageHost } from './image';
 import { Link, type LinkHost } from './link';
 import { Notes, type NotesHost } from './notes';
 import { painterPlugin, type PainterHost } from './painter';
 import { alignAt, Paste, type PasteHost } from './paste';
+import { HorizontalRule } from './rule';
 import { Table, TableCell, TableHeader, TableRoles, TableRow } from './table';
 
 /** 撤销历史的深度：尽可能多地保留每一步。 */
@@ -160,7 +161,7 @@ const CursorMarks = Extension.create({
 });
 
 /**
- * 物体放不进列表，列表也放不进物体：选区碰到物体时，列表的开关什么都不做。TipTap 不知道这一点，不拦的话，
+ * 物体（和横线）放不进列表，列表也放不进物体：选区碰到它们时，列表的开关什么都不做。TipTap 不知道这一点，不拦的话，
  * toggleList 发现包不成列表，会先把选中的每一块还原成最普通的样子再试一次——列表照样没有，段落的对齐、
  * 聊天记录里每一句是谁说的，却都被它还原掉了。
  */
@@ -256,6 +257,7 @@ const EnterOverBlocks = Extension.create({
  * 全选之后用输入法打字，正文里又有物体的：先由编辑器都去掉，留下第一段字空着的那一行（只有物体的，就是一个空行），再在那里开始组字，
  * 打的字和那一段的开头一个格式。没有物体的不用管：浏览器自己拿打的字去换选中的，也是这样。
  * 有物体它就换不好：物体还在，字加到了旁边，或者拼音也留在正文里。
+ * 只选中一条横线（rule.ts）的，它也换不好，拼音会漏到上一段里：先换成一个空行，字打在那里。
  */
 const ComposeOverAll = Extension.create({
   name: 'jpComposeOverAll',
@@ -266,9 +268,13 @@ const ComposeOverAll = Extension.create({
         props: {
           handleDOMEvents: {
             compositionstart(view) {
-              const { selection, tr } = view.state;
+              const { schema, selection, tr } = view.state;
+              if (selection instanceof NodeSelection && selection.node.type === schema.nodes.horizontalRule) {
+                tr.replaceWith(selection.from, selection.to, schema.nodes.paragraph!.create());
+                view.dispatch(tr.setSelection(TextSelection.create(tr.doc, selection.from + 1)));
+              }
               if (!(selection instanceof AllSelection) || !touchesFigure(selection)) return false;
-              while (tr.doc.firstChild!.type.name === 'figure') tr.delete(0, tr.doc.firstChild!.nodeSize);
+              while (standsAlone(tr.doc.firstChild!)) tr.delete(0, tr.doc.firstChild!.nodeSize);
               const { $from } = Selection.atStart(tr.doc);
               tr.delete($from.pos, tr.doc.content.size);
               tr.setSelection(Selection.atStart(tr.doc)).ensureMarks($from.marks());
@@ -540,10 +546,11 @@ const ExtraKeys = Extension.create({
       'Mod-y': () => this.editor.commands.redo(),
       // 列表之外，Tab 插入一个制表符，而不是把焦点移出编辑区。
       // 选区有一头在列表里的，Tab 只管缩进：列表缩进不了（第一项、选区伸出了列表、选中的几项不同级），就什么都不做。
-      // 轮到这里打制表符的话，它会把选中的字顶替掉。
+      // 轮到这里打制表符的话，它会把选中的字顶替掉。选中了一张图片、一条横线的也一样，不打。
       Tab: () => {
-        const { $from, $to } = this.editor.state.selection;
-        return inList($from) || inList($to) || this.editor.commands.insertContent({ type: 'text', text: '\t' });
+        const { selection } = this.editor.state;
+        const { $from, $to } = selection;
+        return selection instanceof NodeSelection || inList($from) || inList($to) || this.editor.commands.insertContent({ type: 'text', text: '\t' });
       },
       'Shift-Tab': () => true,
     };
@@ -592,8 +599,8 @@ export function createExtensions(host: {
       heading: false,
       horizontalRule: false,
       link: false,
-      // 不自动在文末补空段落：文档只在用户动手时才会变。
-      trailingNode: false,
+      // 正文以横线结尾的，下面补一个空行：总得有地方接着写。以别的东西结尾的都不补
+      trailingNode: { notAfter: ['bulletList', 'orderedList', 'figure'] },
       undoRedo: { depth: UNDO_DEPTH, newGroupDelay: 500 },
       bulletList: { keepMarks: true },
       orderedList: { keepMarks: true },
@@ -628,6 +635,7 @@ export function createExtensions(host: {
     Chat,
     ChatName,
     ChatMessage,
+    HorizontalRule,
     ExtraKeys,
     Find,
     ...(notes ? [Notes(notes)] : []),

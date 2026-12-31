@@ -85,7 +85,7 @@ when the user leaves it (switches to another entry), the interface asks the main
 or any changed metadata, it’s an ordinary new entry, **and stays one even if all the text is deleted later**: it has undo history,
 the user most likely just wants to rewrite it, and it mustn’t be wiped out together with its undo history while they glance at another entry.
 (Content consisting only of spaces, empty lines or empty lists doesn’t count as “having had content”.
-A citation or an object (an image, a table, a chat) does: an entry holding nothing else has no words, but it is not blank; `hasContent` in `src/shared/text.ts`, used by both processes.)
+A citation, a horizontal line or an object (an image, a table, a chat) does: an entry holding nothing else has no words, but it is not blank; `hasContent` in `src/shared/text.ts`, used by both processes.)
 
 ## 4. From keystroke to disk
 
@@ -323,7 +323,7 @@ These were all learned the hard way; please keep them when changing the interfac
 
 - **Tab in a list only indents; it never types a tab character there.** Outside lists Tab types one, so that the focus doesn’t leave the text (`ExtraKeys` in `editor/extensions.ts`).
   That handler comes last, after the list’s own, which declines whenever it can’t indent: in the first item, when the selection reaches out of the list (⇧↓ over the last item ends in the paragraph below), or when the selected items are on different levels.
-  The tab character was then typed over whatever was selected, and those words were gone. So when either end of the selection is in a list item, the handler does nothing, and still counts the key as handled.
+  The tab character was then typed over whatever was selected, and those words were gone. So when either end of the selection is in a list item, the handler does nothing, and still counts the key as handled. Nor does it when an object or a horizontal line is selected: a tab character took the place of the image.
   Which items the list commands act on is left to TipTap (see the format painter below, and item 9 of `docs/OPEN_ISSUES.md`): this only keeps our own fallback out of lists.
   `format.test.ts` covers it for every such kind of selection, `editing.e2e.ts` with the real keys.
 
@@ -414,7 +414,7 @@ These were all learned the hard way; please keep them when changing the interfac
   there the pointer isn’t a brush and a press isn’t a stroke, so a one-shot brush isn’t used up on text it can’t paint.
 - **Pasting puts in the words, as if they had been typed there; the original formatting is one click away.** The rules are at the top of `editor/paste.ts`.
   Font, size, bold and so on are what typing at the cursor would use (including a format that was just switched on and hasn’t been typed with yet), and every line becomes a paragraph aligned like the one it lands in, or an item when it lands in a list.
-  Images, tables, chats, citations and links copied in the app are content, not formatting: they come along, and an object keeps what is inside it.
+  Images, tables, chats, horizontal lines, citations and links copied in the app are content, not formatting: they come along, and an object keeps what is inside it.
   *Which text.* From another application it is the clipboard’s own plain text, not the HTML with its formatting stripped. The two can differ (a copied link may be a title in one and the address in the other), and this way both can be had.
   Only the empty lines are taken from the HTML (`linesOf`): browsers write an empty line between any two paragraphs of the plain text, and three where the page really has one.
   What was copied in this app is recognized (`isOurs`) and just loses its formatting, since its plain text has neither the objects nor the citations.
@@ -564,6 +564,15 @@ These were all learned the hard way; please keep them when changing the interfac
   (one undo step, `dispatchStep`). They check `view.editable`, which is what `canEdit` checks besides “an entry is open” (with no entry open there are no node views);
   a change made while editing isn’t allowed would not be synced anyway (section 4).
   The page is scaled with CSS `zoom`, so pointer distances are divided by `currentCSSZoom` before they become widths.
+- **A horizontal line is a thing of its own, not a border of some paragraph.** In Word, `---` and Enter gives the paragraph above a bottom border: it can’t be selected, it comes along when that paragraph is copied or split, and few people find out where to turn it off.
+  Here it is a node without content or attributes (`editor/rule.ts`), as in Markdown, and nearly everything about it is what ProseMirror does with such a node anyway: it is selected, dragged, cut, copied and deleted like an image.
+  Like an object it stands only at the top level of the text (`standsAlone` in `figure.ts` means both), so it goes where an object would go (`insertFigures`), a paste never puts it inside one, and the list commands leave a selection with a line in it alone. But it is no `figure`: there is nothing to align, to resize or to caption.
+  *Typing one*: three hyphens or more, alone on a line outside lists and objects, turn into it on Enter. That is an undo step of its own, so one undo gives the hyphens back. Hyphens that are pasted stay text.
+  *It is easy to hit*: the element is a band almost two lines high, and only a thin line in the middle of it is drawn. Pressing the mouse on it selects it at once (`pickedAt`), as with an image.
+  *Backspace* at the start of the text below removes it. The library does that too, except on an empty line, where it removes the empty line and only selects the horizontal one.
+  *There is always a line of text below it* (`trailingNode`), or there would be no place to go on writing after one at the end. For the same reason Enter in the title goes to the first text, not to a horizontal line above it: that would select the line, and the first key would replace it.
+  *Typing with an input method while it is selected* replaces it, as a letter key does. The browser can’t do that by itself (the pinyin ended up in the paragraph above), so `ComposeOverAll` puts an empty paragraph in its place first.
+  *It isn’t text.* In plain text it is nothing, not even a line, so it isn’t counted or found, a passage that is cited or annotated can reach across it, and a note written while it is selected is about the whole entry.
 - **An image is stored once, and kept only while something uses it.** Images live next to the entries in the file (`assets` in the index, see `FILE_FORMAT.md`),
   identified by a hash of their bytes, so pasting the same photo three times stores it once. Text refers to an image by that id; the image itself never travels through the sync of an entry.
   Adding an image is not a change: the entry that starts using it is. A save lists exactly the images that the entries and their kept versions use,
@@ -666,7 +675,7 @@ These were all learned the hard way; please keep them when changing the interfac
   A day picked by double-clicking closes it with the first click; the second would land on whatever is underneath, possibly a dialog’s Cancel, and is swallowed (`secondClick.ts`).
   *It is in the browser’s top layer* (the `popover` attribute), so neither the editor nor a dialog clips it, and the style sheet places it with anchor positioning: below the field, else above it, else beside it. It stays at interface size when the page is zoomed.
 - **The right-click menu in the text is chosen by the interface.** Only the interface knows whether the click was on an image, in a table or in a chat, so the editor handles `contextmenu` itself:
-  a right-click on an image selects it, one outside the selection moves the cursor there, and then `contextMenu` asks the main process to pop up a native menu with exactly those items
+  a right-click on an image or a horizontal line selects it, one outside the selection moves the cursor there, and then `contextMenu` asks the main process to pop up a native menu with exactly those items
   (cut, copy, paste and Select All always; on a link, opening it, copying its address, editing and removing it; a note, saying whether it will be on the selected passage or on the whole entry; inserting a link; “Save Image As…”; the operations of the table or chat, greyed where they can’t apply. In a read-only entry nothing that would change it). Its items come back as ordinary commands.
   In test mode the main process records the menu instead of showing it (`hooks.menus`), and tests send the commands.
 
@@ -748,7 +757,7 @@ src/preload/     the narrow bridge to the interface
 src/renderer/    the interface, with the calendar of the date and time fields (datePicker.ts)
                  and reading chats from screenshots (readShot.ts, chatShot.ts);
                  src/editor/ holds the editor: the document model (extensions.ts), colors (color.ts),
-                 objects (figure.ts, image.ts, table.ts, chat.ts, images.ts), citations, links, notes, describing
+                 objects (figure.ts, image.ts, table.ts, chat.ts, images.ts), horizontal lines (rule.ts), citations, links, notes, describing
                  a passage and finding it again (passage.ts), find, the format painter, pasting (paste.ts)
 tests/unit/      storage, model, search and more (vitest; includes interoperability tests with the
                  Python decryption tool)
@@ -804,12 +813,13 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   the dialog with a file that isn’t an image, alignment, the table operations with their widths and the alignment of new cells, plain text and word counts, blank drafts and read-only entries.
   `chat.test.ts` covers chats: Enter, Tab, Backspace and Delete at every kind of place, the menu operations, the date and time of a message (one undo step, where it goes when messages are split, joined and copied, edits elsewhere while it is being filled in), what each kind of paste turns into, plain text and word counts, blank drafts and read-only entries.
   `chat-shot.test.ts` covers reading a chat from screenshots, with screenshots painted as blocks of color: messages, speakers, times and what gets marked, line breaks, keyboards, whole windows, where a tall one is cut, how several are joined after the user has corrected some, every way of writing a time, and inserting the result.
-  `undo.test.ts` is a random test of undo: typing, keys, formatting, the format painter, links, lists, objects, copying and pasting (as plain text and with formatting) in random order, checking after every step that the document is valid and that undo and redo lead back to exactly what was there.
+  `rule.test.ts` covers horizontal lines: which hyphens turn into one, where the button puts it, deleting, copying and pasting it, and that it isn’t text.
+  `undo.test.ts` is a random test of undo: typing, keys, formatting, the format painter, links, lists, objects, horizontal lines, copying and pasting (as plain text and with formatting) in random order, checking after every step that the document is valid and that undo and redo lead back to exactly what was there.
   100 seeds by default; run more with `UNDO_SEEDS=3000 npm run test:renderer -- undo`, and replay one with `UNDO_ONLY=<seed>`.
   `stats.test.ts` covers the word count: the details, the status bar and the main process agree for any selection, looking at statistics syncs nothing and changes nothing, and the sums behind the charts are right.
   `stars.test.ts` covers filtering by stars: together with other conditions, how each filter is cleared, and creating an entry or going to one that the filter hides.
   `save-race.test.ts` holds back (or fails) the “write the .jp file” step
-  to test what happens when other operations arrive while a save is still being written (there’s also a unit test of the same name that tests the session layer). `fuzz.test.ts` is a randomized interleaving test: it mixes typing, pasting (and switching to the original formatting a moment later), formatting, the format painter, links (other things may happen while the address is typed), citations (copy, paste, restyle, follow, go to one from the list of what cites an entry, back), notes (on passages and entries, more on the same passage, editing, deleting, hiding), objects (images that arrive asynchronously, tables and chats and their operations, alignment, captions), title, date and star changes, switching, creating, deleting,
+  to test what happens when other operations arrive while a save is still being written (there’s also a unit test of the same name that tests the session layer). `fuzz.test.ts` is a randomized interleaving test: it mixes typing, pasting (and switching to the original formatting a moment later), formatting, the format painter, links (other things may happen while the address is typed), citations (copy, paste, restyle, follow, go to one from the list of what cites an entry, back), notes (on passages and entries, more on the same passage, editing, deleting, hiding), objects (images that arrive asynchronously, tables and chats and their operations, alignment, captions), horizontal lines, title, date and star changes, switching, creating, deleting,
   undo and saving in random order and at random intervals (with varying wire latency and write times), checks invariants that should always hold, such as “the content of each entry in the main process is exactly how it last looked on screen”,
   and finally saves and reads everything back from disk to compare (including that every image the texts use is in the file). Three rhythms: `any` (typing may happen at any moment), `human` (at the pace of human hands),
   and `chaos` (adding rejected syncs, failed saves, discards, permanent deletion, emptying the Trash, restoring versions, and find and replace).
@@ -841,6 +851,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   `figures.e2e.ts` goes through images and tables in the real app: the dialog, inserting into a nested list, pasting a screenshot, dropping a file, a HEIC photo, clicking, double-clicking, the caption, alignment, dragging an object by the blank space beside it, a corner and a column line,
   the arrow keys, Enter and Backspace around objects, Select All with an object at either end and what Backspace, Enter and an input method then do, typing a caption and table cells with an input method, Tab in a table, the table and right-click menus, copy and paste, web content pasted and dropped into a cell and a caption, saving and reopening with identical image bytes,
   the HEIC original coming back out through “Save Image As…”, no plaintext on disk, `kill -9` with an unsaved image, the history preview, a read-only entry, and a narrow window at 300 %.
+  `rule.e2e.ts` does it for horizontal lines: typing one and inserting one, dragging it with the mouse, the right-click menu, copy and paste, an input method over it, and saving.
   `chat.e2e.ts` does the same for chats: laying out the messages before inserting, writing one with Enter and Tab, which side the bubbles are on, a click beside a bubble, an input method, both menus, setting, changing and removing the date and time of a message and leaving halfway,
   the clipboard, saving and reopening, `kill -9`, the history preview, a read-only entry, and a narrow window at 300 %.
   `chat-shot.e2e.ts` (macOS only) draws chat screenshots, has the system read them for real, and corrects and inserts what comes out: choosing, pasting and dropping files, two overlapping screenshots, a whole window, English, files that can’t be read, and leaving halfway.

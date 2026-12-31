@@ -727,6 +727,7 @@ describe('正文以后改了，批注跟着那段话走', () => {
           paste(r, slice);
           if (rnd(2)) controller.setPasteStyle('rich');
         } else if (k < 9) controller.undo();
+        else if (rnd(2)) controller.insertRule();
         else controller.setAlign('center');
         controller.closeUndoGroup();
         const notes = (await shown(r)).flatMap(([, ...texts]) => texts).sort();

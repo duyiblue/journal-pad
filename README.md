@@ -10,7 +10,7 @@ The Chinese name 日本 is taken from 日记本 (“diary”), the English name 
 
 ![Main window: categories, tags, stars and entry dates on the left, the entry list in the middle, the editor on the right](docs/images/main.png)
 
-- **Write like in Word**: fonts, font sizes, text color and highlight, bold, italic, underline, strikethrough, bulleted and numbered lists, alignment, a format painter; undo / redo covers every change, formatting included, and each entry keeps its own complete undo history.
+- **Write like in Word**: fonts, font sizes, text color and highlight, bold, italic, underline, strikethrough, bulleted and numbered lists, alignment, horizontal lines, a format painter; undo / redo covers every change, formatting included, and each entry keeps its own complete undo history.
 - **Pasting that fits in**: pasted text takes on the look of the place it lands in; one click brings back its original formatting.
 - **Images and tables**: paste a screenshot, drop in a photo (iPhone HEIC photos included) or insert a table; align it left, center or right, drag a corner to resize it, and give it a caption that stays with it.
 - **Chats**: write a conversation down as speech bubbles, instead of pasting one chat screenshot after another. It can be any length, messages can carry their date and time, and it can be edited, searched and counted. Already have a screenshot? On a Mac, the app reads the messages out of it, on your computer and without a network connection.
@@ -154,7 +154,7 @@ Pasting brings in the words only, just as if you had typed them there: font, siz
 
 - **With Formatting** brings back the original look on the spot: fonts, sizes, colors, bold, alignment, lists and tables. **Plain Text** switches back. Each switch is one step of Undo.
 - Keep writing, move the cursor or press Esc, and the buttons go away.
-- Images, tables, chats, citations and links copied in this app aren’t formatting: they come along either way.
+- Images, tables, chats, horizontal lines, citations and links copied in this app aren’t formatting: they come along either way.
 - A table from a web page or a spreadsheet comes in as lines of text with tabs; With Formatting makes it a table. Pasted into a table, it fills the cells one by one.
 - Dragging text to another place keeps its formatting.
 
@@ -169,6 +169,14 @@ The brush in the toolbar copies the look of one piece of text onto another. Put 
 - **Lists aren’t copied**: bullets and numbering are part of the document’s structure, not of its formatting.
 - **From the keyboard**: Format › Copy Formatting and Paste Formatting (⌥⌘C / ⌥⌘V, or Ctrl+Alt+C / Ctrl+Alt+V) work on the same copied format: copy once, paste as many times as you like.
 - Each stroke of the brush is one step of Undo.
+
+### Horizontal lines
+
+Type three hyphens `---` on an empty line and press Return, and they become a horizontal line that separates the paragraphs above and below. Or click the line button in the toolbar (Insert › Horizontal Line), which puts one at the cursor.
+
+- **Removing it.** Put the cursor at the start of the line of text below and press Backspace. Or click the horizontal line, which highlights it, and press Backspace.
+- **Moving it.** Just drag it. You can also select it and cut or copy it, then paste it elsewhere.
+- If you did want three hyphens, undo once and they are back. Hyphens typed in a list or a table stay hyphens.
 
 ### Images, tables and chats
 
@@ -292,7 +300,7 @@ Word counts appear in other places as well:
 
 “Close File” returns to the welcome page (the window stays open); press ⌘W / Ctrl+W again on the welcome page to close the window.
 
-Typing `- ` or `1. ` at the start of a line starts a list. At the bottom of the font menu you can set the default font and size for body text (a display preference on this computer only; the content of entries isn’t changed).
+Typing `- ` or `1. ` at the start of a line starts a list, and `---` on an empty line followed by Return makes a horizontal line. At the bottom of the font menu you can set the default font and size for body text (a display preference on this computer only; the content of entries isn’t changed).
 
 To change the width of the sidebar or the entry list, drag the line on its right edge: the column follows the pointer as you drag. Double-click the line to return that column to its default width. Every column keeps a minimum width, so the two lines never cross and no column can be squeezed out of the window; in a narrow window the editor gives way first, then the entry list, then the sidebar, and they go back to the widths you chose when the window gets wider. When a column is too narrow for something, it is shown more compactly rather than cut off: New Entry shrinks to a plus sign, hints inside the search and find boxes get shorter, and long category and tag names wrap or end in an ellipsis. Zooming the page in works in a narrow window too: the paper’s side margins give way before the text column does. The widths are also a display preference on this computer only.
 

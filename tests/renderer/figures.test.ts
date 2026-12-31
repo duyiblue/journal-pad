@@ -175,6 +175,7 @@ it('光标在题注里、表格里，或者选中了一个物体：新的物体�
   expect(screen()).toEqual(['p:开头', 'image[一号]', 'image[]', 'p:']);
   // 选中第一张，放一个表格
   r.controller.editor.view.dispatch(r.controller.editor.state.tr.setSelection(NodeSelection.create(r.controller.editor.state.doc, rangeOf(r, '开头').to + 1)));
+  press(r, 'Tab'); // 不会打一个制表符把它顶替掉
   r.controller.insertTable(2, 2);
   expect(screen()).toEqual(['p:开头', 'image[一号]', 'table2x2[]', 'p:', 'image[]', 'p:']);
   // 光标在表格里（插表格之后光标在第一格）：再放一张图片，放在表格后面
@@ -192,6 +193,7 @@ const para = (text: string): DocJson => block('paragraph', text);
 const list = (...items: string[]): DocJson => ({ type: 'bulletList', content: items.map((text) => ({ type: 'listItem', content: [para(text)] })) });
 const row = (...cells: string[]): DocJson => ({ type: 'tableRow', content: cells.map((text) => ({ type: 'tableCell', content: [para(text)] })) });
 const table = (...rows: DocJson[]): DocJson => ({ type: 'table', content: rows });
+const rule: DocJson = { type: 'horizontalRule' };
 const figure = (body: DocJson, caption = ''): DocJson => ({ type: 'figure', content: [body, block('caption', caption)] });
 
 /** 新建一篇文章，内容就是这几块。 */
@@ -324,7 +326,7 @@ it('选中的一头在物体里面，一头在外面，按回车：选中的去�
   expect(top.screen()).toEqual(['p:']);
 });
 
-it('全选之后用输入法打字，正文里有物体的：组字一开始，物体和字都去掉，留下第一段字空着的那一行，打的字跟它开头的字一个格式；撤销一步就回去。没有物体的不动，交给浏览器', async () => {
+it('全选之后用输入法打字，正文里有物体、横线的：组字一开始，它们和字都去掉，留下第一段字空着的那一行，打的字跟它开头的字一个格式；撤销一步就回去。没有物体的不动，交给浏览器', async () => {
   const photo = figure({ type: 'image', attrs: { src: '图片的编号' } }, '晚霞');
   const grid = figure(table(row('日期', '地点')), '行程表');
   const centered: DocJson = { type: 'paragraph', attrs: { textAlign: 'center' }, content: [{ type: 'text', text: '加粗', marks: [{ type: 'bold' }] }, { type: 'text', text: '的开头' }] };
@@ -332,6 +334,7 @@ it('全选之后用输入法打字，正文里有物体的：组字一开始，�
   const plain: DocJson = { type: 'paragraph', attrs: { textAlign: DEFAULT_ALIGN }, content: [{ type: 'text', text: '新' }] };
   for (const [blocks, left] of [
     [[photo, centered, para('下面')], typed],
+    [[rule, centered, para('下面')], typed],
     [[centered, photo], typed],
     [[centered, grid, para('')], typed],
     [[grid, photo, centered, photo], typed],
@@ -355,13 +358,14 @@ it('全选之后用输入法打字，正文里有物体的：组字一开始，�
   expect(r.controller.editor.state.doc).toBe(doc);
 });
 
-it('不管光标在哪儿、粘贴什么、带不带格式：物体不会断开，没有空图片，原来的字和粘贴的字一个不丢，撤销就回去', async () => {
+it('不管光标在哪儿、粘贴什么、带不带格式：物体不会断开，没有空图片，原来的字和粘贴的字、横线一个不丢，撤销就回去', async () => {
   const chat = { type: 'chat', content: [block('chatName', '小林'), block('chatMessage', '到了'), block('chatMessage', '还有')] };
   const { r } = await article(
     para('前面'),
     figure(table(row('日期', '地点'), row('周六', '海边')), '行程表'),
     figure({ type: 'image', attrs: { src: '图片的编号' } }, '晚霞'),
     figure(chat, '约饭'),
+    rule,
     para(''),
     levels('•甲项 ••子项 •乙项'),
     figure({ type: 'image', attrs: { src: '图片的编号' } }, '夜景'),
@@ -383,8 +387,11 @@ it('不管光标在哪儿、粘贴什么、带不带格式：物体不会断开�
     between('约饭', '子项'),
     between('子项', '乙项'),
     between('子项', '夜景'),
+    web(r, rule),
+    web(r, para('一'), rule, para('二')),
   ];
   const letters = (node: { textContent: string }): string => [...node.textContent.replace(/\s/g, '')].sort().join('');
+  const rules = (content: Fragment): number => content.content.filter((node) => node.type.name === 'horizontalRule').length;
   doc.descendants((node, pos) => {
     if (!node.isTextblock) return true;
     for (let at = pos + 1; at <= pos + 1 + node.content.size; at++) {
@@ -402,6 +409,7 @@ it('不管光标在哪儿、粘贴什么、带不带格式：物体不会断开�
         // 光标在格子里，粘贴的是格子：一格对一格地顶替，字当然会变
         const grid = host.firstChild?.type.name === 'table' && node.type.name === 'paragraph' && now.childCount === doc.childCount;
         if (!grid) expect(letters(now), where).toBe(letters({ textContent: doc.textContent + clip.content.textBetween(0, clip.content.size) }));
+        expect(rules(now.content), where).toBe(rules(doc.content) + rules(clip.content));
         r.controller.undo();
         if (!editor.state.doc.eq(doc)) r.controller.undo(); // 改成带格式的，还有粘贴那一步
         expect(editor.state.doc.eq(doc), where).toBe(true);

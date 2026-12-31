@@ -105,6 +105,7 @@ describe('文档 → 纯文本', () => {
         ],
       },
       { type: 'paragraph' },
+      { type: 'horizontalRule' },
       {
         type: 'bulletList',
         content: [
@@ -124,7 +125,7 @@ describe('文档 → 纯文本', () => {
     ],
   };
 
-  it('每个文本块一行，格式标记不影响文本', () => {
+  it('每个文本块一行，格式标记不影响文本；横线不是文字，不占一行', () => {
     expect(docToLines(rich)).toEqual(['普通加粗\n换行后', '', '第一项', '第二项', '嵌套']);
     expect(docToText(rich)).toBe('普通加粗\n换行后\n\n第一项\n第二项\n嵌套');
   });

@@ -1,5 +1,5 @@
 /**
- * 随机交错测试：把打字、粘贴（有时过一会儿改成带格式）、改格式、用格式刷、链接、引用（复制、粘贴、点过去、从被引列表跳过去、返回）、图片、表格和聊天记录（放图片要等主进程存好，期间别的操作照常）、
+ * 随机交错测试：把打字、粘贴（有时过一会儿改成带格式）、改格式、用格式刷、链接、引用（复制、粘贴、点过去、从被引列表跳过去、返回）、图片、表格、聊天记录和横线（放图片要等主进程存好，期间别的操作照常）、
  * 批注（写、再批一条、改、删、收起）、改标题、改日期、标星、切换、新建、删除、还原、撤销、保存……按随机的顺序和间隔混在一起，
  * 线路延迟和写盘耗时（保存要多久才写完）也各不相同，然后检查“无论怎么交错都必须成立”的几条：
  *
@@ -466,7 +466,7 @@ async function run(seed: number, mode: Mode, steps: number): Promise<{ problems:
           }
         }
       } else if (r < 0.98) {
-        // 物体：放一张图片（要等主进程存好、量出大小，这期间别的操作照常进行）、放一个表格、放一段聊天记录、
+        // 物体：放一张图片（要等主进程存好、量出大小，这期间别的操作照常进行）、放一个表格、放一段聊天记录、放一条横线、
         // 对一个表格（一段聊天记录）做一种操作、改一个物体的对齐、在一个物体的题注里写字。
         if (cur && controller.editor.isEditable && mayType) {
           const view = controller.editor.view;
@@ -480,10 +480,13 @@ async function run(seed: number, mode: Mode, steps: number): Promise<{ problems:
             if (kind < 0.4) {
               trace.push(`image -> ${cur}`);
               actions.insertImageFiles([fakePng(n++)]);
-            } else if (kind < 0.7) {
+            } else if (kind < 0.6) {
               const sides = Array.from({ length: 1 + Math.floor(rnd() * 4) }, () => pick(['them', 'me'] as const));
               trace.push(`chat ${sides.join()} -> ${cur}`);
               controller.insertChat(sides);
+            } else if (kind < 0.75) {
+              trace.push(`rule -> ${cur}`);
+              controller.insertRule();
             } else {
               const rows = 1 + Math.floor(rnd() * 3);
               const cols = 1 + Math.floor(rnd() * 3);

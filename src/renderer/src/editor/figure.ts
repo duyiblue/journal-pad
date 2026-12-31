@@ -58,6 +58,11 @@ export interface FigureRef {
   node: PMNode;
 }
 
+/** 独占一行、只能放在正文最外层的：物体，还有横线（rule.ts）。列表、别的物体里都放不进。 */
+export function standsAlone({ type }: PMNode): boolean {
+  return type.name === 'figure' || type.name === 'horizontalRule';
+}
+
 /** 文档里某个位置所在的物体（物体只在最外层，所以看第一层就够了）；不在物体里是 null。 */
 export function figureOf($pos: ResolvedPos): FigureRef | null {
   if ($pos.depth < 1) return null;
@@ -83,11 +88,11 @@ export function alignedFigure(selection: Selection): FigureRef | null {
   return $from.depth > 1 && $from.node(2).type.name === 'table' ? null : figureAt(selection);
 }
 
-/** 选区碰到了物体：在它里面、选中了它，或者跨过了它。 */
+/** 选区碰到了物体、横线：在它里面、选中了它，或者跨过了它。 */
 export function touchesFigure({ $from, to }: Selection): boolean {
   let found = false;
   $from.doc.nodesBetween($from.pos, to, (node) => {
-    found ||= node.type.name === 'figure';
+    found ||= standsAlone(node);
     return false;
   });
   return found;
@@ -124,20 +129,19 @@ function gapAt($at: ResolvedPos): ResolvedPos {
 }
 
 /**
- * 把一个或几个物体放进正文，返回要执行的那一步（独立成一步撤销由调用方负责），以及物体放在了哪儿（第一个物体的位置）。
+ * 把一个或几个物体（或者一条横线）放进正文，返回要执行的那一步（独立成一步撤销由调用方负责），以及物体放在了哪儿（第一个物体的位置）。
  * at：放在哪儿，省略就是选区所在的地方。
  *   - 在一段话中间：从这里把这段话分开，物体放在两半中间，光标在后半段开头——接着写的就是原来光标后面的那些字；
  *   - 在一段的开头：物体放在这一段前面，光标还在这一段开头；
  *   - 在一段的末尾、空行上：物体放在这一段后面，光标到物体下面的一个空行上（下面本来就是空行就用它，不然新起一行）；
  *   - 在列表里：列表也从这里断开，每一项还是原来的第几级。上一级的字留在了物体上面的，下面用空着的一项顶着；
- *   - 在一个物体里（题注、表格里），或者选中了一个物体：放在那个物体后面。
+ *   - 在一个物体里（题注、表格里），或者选中了一样东西：放在它后面。
  */
 export function insertFigures(state: EditorState, figures: readonly PMNode[], at?: number): { tr: Transaction; at: number } {
   const tr = state.tr;
   const { doc, selection } = state;
-  const selected = at === undefined && selection instanceof NodeSelection ? figureAt(selection) : null;
-  const $at = doc.resolve(at ?? selection.from);
-  const host = selected ?? figureOf($at);
+  const $at = doc.resolve(at ?? (selection instanceof NodeSelection ? selection.to : selection.from));
+  const host = figureOf($at);
   const $gap = host ? doc.resolve(host.pos + host.node.nodeSize) : gapAt($at);
   // 物体只能放在最外层：$gap 外面有几层，编辑器就从这里断开几层；后半边的列表项里要是没了自己的那段字，它会补上一段空的
   tr.insert($gap.pos, Fragment.from(figures));
@@ -357,7 +361,7 @@ export function fitPasted(pasted: Slice, $pos: ResolvedPos): Slice {
   const slice = tidy(pasted);
   const first = slice.content.firstChild;
   if (!first || !figureOf($pos)) return slice;
-  if (slice.content.content.some((node) => node.type === figure)) return closed(slice.content.content.map(whole));
+  if (slice.content.content.some(standsAlone)) return closed(slice.content.content.map(whole));
   if (place === caption || place === chatMessage || place === chatName) {
     const lines = first.isInline ? [slice.content] : paragraphsIn(slice.content).map((p) => p.content).filter((line) => line.size > 0);
     const inline = lines.flatMap((line, i) => (i ? [hardBreak!.create(), ...line.content] : line.content));
@@ -372,7 +376,7 @@ export function fitPasted(pasted: Slice, $pos: ResolvedPos): Slice {
  */
 export function pasteAfterFigure(state: EditorState, slice: Slice): Transaction | null {
   const host = figureOf(state.selection.$from);
-  const isObject = ({ type }: PMNode): boolean => type.name === 'figure' || (type.name === 'table' && !isInTable(state));
+  const isObject = (node: PMNode): boolean => standsAlone(node) || (node.type.name === 'table' && !isInTable(state));
   if (!host || figureOf(state.selection.$to)?.pos !== host.pos || !slice.content.content.some(isObject)) return null;
   const tr = state.tr.deleteSelection();
   const at = tr.mapping.map(host.pos + host.node.nodeSize);
@@ -426,11 +430,11 @@ function figureText(node: PMNode, from: number, to: number): string {
 // 节点
 // ---------------------------------------------------------------------------
 
-/** 文档：最外层是一段段文字（段落、列表），以及物体。 */
+/** 文档：最外层是一段段文字（段落、列表）、物体和横线。 */
 export const Doc = Node.create({
   name: 'doc',
   topNode: true,
-  content: '(block | figure)+',
+  content: '(block | figure | horizontalRule)+',
 });
 
 class FigureView implements NodeView {
@@ -697,11 +701,11 @@ function activeDecorations(state: EditorState): Decoration[] {
   return out;
 }
 
-/** 鼠标落在哪个图片上：图片所在物体的位置；没落在图片上是 null。 */
-function imageFigureAt(view: EditorView, event: MouseEvent): number | null {
-  const hit = view.posAtCoords({ left: event.clientX, top: event.clientY });
-  if (!hit || hit.inside < 0 || view.state.doc.nodeAt(hit.inside)?.type.name !== 'image') return null;
-  return figureOf(view.state.doc.resolve(hit.inside))?.pos ?? null;
+/** 点在 inside 处（见 posAtCoords）的节点上，选中的是哪一整个：图片所在的物体，横线。点别的不选中什么，是 null。 */
+export function pickedAt(doc: PMNode, inside: number): number | null {
+  const name = inside < 0 ? undefined : doc.nodeAt(inside)?.type.name;
+  if (name === 'image') return figureOf(doc.resolve(inside))!.pos;
+  return name === 'horizontalRule' ? inside : null;
 }
 
 /**
@@ -754,10 +758,10 @@ function figurePlugin(): Plugin<DecorationSet> {
         return active.length || pending.length ? DecorationSet.create(state.doc, [...active, ...pending]) : null;
       },
       handleDOMEvents: {
-        // 在图片上按下鼠标：马上选中整个物体，这样按住就能拖走它（拖的总是整个物体，连同题注）。
+        // 在图片、横线上按下鼠标：马上选中它（图片是整个物体，连同题注），这样按住就能拖走。
         mousedown(view, event) {
           if (event.button !== 0 || onFigureControl(event)) return false;
-          const pos = imageFigureAt(view, event);
+          const pos = pickedAt(view.state.doc, view.posAtCoords({ left: event.clientX, top: event.clientY })?.inside ?? -1);
           if (pos !== null) selectFigure(view, pos);
           return false;
         },

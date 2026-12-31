@@ -103,6 +103,7 @@ export const en: Messages = {
     insertTable: 'Table',
     insertChat: 'Chat',
     chatFromShot: 'Chat from Screenshot…',
+    insertRule: 'Horizontal Line',
     insertLink: 'Link…',
     annotate: 'Note',
     article: 'Entry',
@@ -535,6 +536,7 @@ export const en: Messages = {
     image: 'Insert Image',
     table: 'Table',
     chat: 'Chat',
+    rule: 'Horizontal Line: or type --- on an empty line and press Enter',
     annotate: 'Note: on the selected passage, or on the whole entry if nothing is selected',
   },
 
@@ -1066,6 +1068,13 @@ export const en: Messages = {
         ],
       },
       {
+        heading: 'Horizontal Lines',
+        items: [
+          'Type three hyphens [[---]] on an empty line and press [[Enter]] to get a line that separates the paragraphs above and below. Or click the line button in the toolbar to put one at the cursor.',
+          'To remove a line, press Backspace at the start of the line of text below it. Click a line to select it; then you can drag it elsewhere, cut, copy or delete it.',
+        ],
+      },
+      {
         heading: 'Format Painter',
         items: [
           'Copies the look of one piece of text onto another: put the cursor in the text to copy from (or select it), click the brush in the toolbar, then drag over the text you want to change. **Double-click** the brush to paint several places in a row; press [[Esc]] or click the brush again to stop.',
@@ -1075,7 +1084,7 @@ export const en: Messages = {
       {
         heading: 'Pasting',
         items: [
-          'Pasting brings in the text only, just as if you had typed it there: font, size, color and bold follow the cursor, alignment follows the paragraph, and in a list every line becomes an item. Images, tables, chats, citations and links copied in this app aren’t formatting, so they come along.',
+          'Pasting brings in the text only, just as if you had typed it there: font, size, color and bold follow the cursor, alignment follows the paragraph, and in a list every line becomes an item. Images, tables, chats, horizontal lines, citations and links copied in this app aren’t formatting, so they come along.',
           'To get the original formatting, click “**With Formatting**” below the cursor after pasting; “**Plain Text**” switches back. Keep writing, or press [[Esc]], and the two buttons go away. They don’t appear when what you copied has no formatting of its own.',
         ],
       },

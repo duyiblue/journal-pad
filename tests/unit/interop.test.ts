@@ -175,7 +175,7 @@ describe.skipIf(!python)('与独立的 Python 解密实现互通', () => {
     expect(body).toContain('看这篇报道〔https://example.com/a〕那篇〔https://example.com/日记〕，和https://example.com/a\n');
   });
 
-  it('图片、表格和聊天记录：Python 读到的正文一模一样，导出的图片一字节不差；纯文本里图片写成一行说明，表格一行一行写出来，聊天记录写明每条是谁说的、标着的时间', async () => {
+  it('图片、表格和聊天记录：Python 读到的正文一模一样，导出的图片一字节不差；纯文本里图片写成一行说明，表格一行一行写出来，聊天记录写明每条是谁说的、标着的时间，横线写成三个减号', async () => {
     const password = 'figures';
     const file = t.file('figures.jp');
     const s = await FileSession.create(file, '以前用的密码', t.env);
@@ -207,6 +207,7 @@ describe.skipIf(!python)('与独立的 Python 解密实现互通', () => {
       type: 'doc',
       content: [
         p('前面'),
+        { type: 'horizontalRule' },
         picture(img, { type: 'caption', content: [{ type: 'text', text: '傍晚的海边' }] }),
         picture(heic, { type: 'caption' }),
         {
@@ -254,7 +255,7 @@ describe.skipIf(!python)('与独立的 Python 解密实现互通', () => {
     const out = join(t.dir, 'figures-text');
     execFileSync(python!, [TOOL, file, '--text', out], { env });
     const body = readFileSync(join(out, readdirSync(out)[0]!), 'utf8');
-    expect(body).toContain(`前面\n〔图片 ${img}.png：傍晚的海边〕\n〔图片 ${heic}.heic〕\n日期 | 去了哪儿\n周六 | 海边\n一整天都在下雨\n`);
+    expect(body).toContain(`前面\n---\n〔图片 ${img}.png：傍晚的海边〕\n〔图片 ${heic}.heic〕\n日期 | 去了哪儿\n周六 | 海边\n一整天都在下雨\n`);
     expect(body).toContain('〔2026-12-05 18:30〕\n小林：到了吗\n我：还有两站 你先点菜\n〔和小林的聊天记录：约饭〕\n〔2026-12-05 18:30〕\n对方：到了吗\n我：还有两站 你先点菜\n〔聊天记录〕');
   });
 

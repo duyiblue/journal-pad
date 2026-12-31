@@ -21,6 +21,7 @@ import {
   Quote,
   Redo2,
   RemoveFormatting,
+  SquareSplitVertical,
   Strikethrough,
   Table2,
   Underline,
@@ -767,6 +768,9 @@ export function Toolbar(): React.JSX.Element {
       </TbButton>
       <TableMenu snap={snap} />
       <ChatMenu snap={snap} />
+      <TbButton title={t.toolbar.rule} disabled={off} onClick={() => controller.insertRule()} testId="tb-rule">
+        <SquareSplitVertical />
+      </TbButton>
       <CiteMenu snap={snap} mac={mac} />
       <TbButton title={tip(t.toolbar.annotate, mac ? '⌥⌘M' : 'Ctrl+Alt+M')} disabled={off} onClick={annotate} testId="tb-annotate">
         <PenLine />

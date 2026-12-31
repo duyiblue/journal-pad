@@ -190,6 +190,7 @@ export type Command =
   | 'insertImage'
   | 'insertTable'
   | 'insertChat'
+  | 'insertRule'
   | 'chatFromShot'
   | 'insertLink'
   | 'editLink'

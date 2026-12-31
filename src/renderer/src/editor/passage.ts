@@ -38,7 +38,7 @@ const SURE_WORDS = 10;
 
 /**
  * 把正文拼成一个字符串，规则和 shared/text.ts 的 docToText 一样（一个文本块一行，硬换行也是换行，
- * 别的行内节点占一个占位符，图片这样的块级叶子节点自成一行、只有一个占位符）；
+ * 别的行内节点占一个占位符，图片自成一行、只有一个占位符，横线不算）；
  * at[i] 是第 i 个字符在文档里的位置（换行符记在它后面那个文本块的开头）。
  */
 export function flatten(doc: PMNode): FlatText {
@@ -46,14 +46,14 @@ export function flatten(doc: PMNode): FlatText {
   const at: number[] = [];
   let first = true;
   doc.descendants((node, pos) => {
-    const blockLeaf = node.isBlock && node.isLeaf;
-    if (!node.isTextblock && !blockLeaf) return true;
+    const isImage = node.type.name === 'image';
+    if (!node.isTextblock && !isImage) return true;
     if (!first) {
       text += '\n';
       at.push(pos);
     }
     first = false;
-    if (blockLeaf) {
+    if (isImage) {
       at.push(pos);
       text += LEAF_PLACEHOLDER;
       return false;

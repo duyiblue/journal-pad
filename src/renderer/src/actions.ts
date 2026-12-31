@@ -1445,6 +1445,9 @@ export async function runCommand(cmd: Command): Promise<void> {
     case 'insertChat':
       if (s.currentId) controller.insertChat(NEW_CHAT);
       break;
+    case 'insertRule':
+      if (s.currentId) controller.insertRule();
+      break;
     case 'chatFromShot':
       askChatShot();
       break;

@@ -57,6 +57,7 @@ import {
   isFigureAlign,
   markPending,
   pendingAt,
+  pickedAt,
   stripPending,
   unmarkPending,
   type FigureAlign,
@@ -938,7 +939,8 @@ export class EditorController {
     } catch {
       /* 编辑器还没有挂到页面上 */
     }
-    this.editor.commands.focus(position);
+    // 开头是横线的，到它下面的第一行：光标落在横线上就是选中了它，接着打的字会把它换掉
+    this.editor.commands.focus(position === 'start' ? Selection.findFrom(this.editor.state.doc.resolve(0), 1, true)?.from : position);
   }
 
   /** 选中整篇正文，焦点也移过去：接着打字、删除，动的就是它。只读的文章也能选，好复制。 */
@@ -1645,8 +1647,7 @@ export class EditorController {
     if (!this.canEdit) return null;
     const view = this.editor.view;
     const sel = view.state.selection;
-    const fig = sel instanceof NodeSelection ? figureAt(sel) : null;
-    const pos = Math.max(0, Math.min(at ?? (fig ? fig.pos + fig.node.nodeSize : sel.from), view.state.doc.content.size));
+    const pos = Math.max(0, Math.min(at ?? (sel instanceof NodeSelection ? sel.to : sel.from), view.state.doc.content.size));
     const token = ++this.insertSeq;
     this.inserts.set(token, { articleId: this.currentId!, epoch: this.epoch });
     view.dispatch(markPending(view.state.tr, token, pos));
@@ -1693,6 +1694,14 @@ export class EditorController {
   /** 在光标处放一段写好了的聊天记录（从截图里认出来的），光标到最后一条的末尾。 */
   insertDialogue(name: string, lines: readonly ChatLine[]): void {
     this.insertBody(chatFigure(this.editor.schema, lines, name), true);
+  }
+
+  /** 在光标处放一条横线（独立成一步撤销），光标到它下面。 */
+  insertRule(): void {
+    if (!this.canEdit) return;
+    const { schema, view, state } = this.editor;
+    dispatchStep(view, insertFigures(state, [schema.nodes.horizontalRule!.create()]).tr);
+    this.editor.commands.focus();
   }
 
   /** 在光标处放一个里面要写字的物体（独立成一步撤销），光标放进它里面第一个（atEnd：主体里最后一个）写字的地方。 */
@@ -1749,9 +1758,8 @@ export class EditorController {
     const { state } = view;
     const hit = view.posAtCoords({ left: event.clientX, top: event.clientY });
     if (hit) {
-      const onImage = hit.inside >= 0 && state.doc.nodeAt(hit.inside)?.type.name === 'image';
-      const fig = onImage ? figureAt(TextSelection.near(state.doc.resolve(hit.inside))) : null;
-      if (fig) view.dispatch(state.tr.setSelection(NodeSelection.create(state.doc, fig.pos)));
+      const picked = pickedAt(state.doc, hit.inside);
+      if (picked !== null) view.dispatch(state.tr.setSelection(NodeSelection.create(state.doc, picked)));
       else if (!state.selection.ranges.some((r) => hit.pos >= r.$from.pos && hit.pos <= r.$to.pos)) {
         view.dispatch(state.tr.setSelection(TextSelection.near(state.doc.resolve(hit.pos))));
       }

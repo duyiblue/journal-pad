@@ -255,7 +255,7 @@ Nodes:
 
 | type | Description | Attributes |
 | --- | --- | --- |
-| `doc` | Root node; its children are blocks and objects (`figure`) | |
+| `doc` | Root node; its children are blocks, objects (`figure`) and horizontal lines (`horizontalRule`) | |
 | `paragraph` | Paragraph | `textAlign`: `"left"` / `"center"` / `"right"` / `"justify"` (see below) |
 | `bulletList` | Bulleted list; its children are `listItem` | |
 | `orderedList` | Numbered list; its children are `listItem` | `start` (starting number), `type` |
@@ -263,6 +263,7 @@ Nodes:
 | `hardBreak` | Line break within a paragraph | |
 | `text` | Text; the content is in the `text` field, the formatting in the `marks` array | |
 | `citation` | A citation: an inline link to another entry of the same file, or to a passage in it (see below). It has no content of its own; like text, it can carry `marks` | `target`, `quote`, `before`, `after`, `show`, `paren` |
+| `horizontalRule` | A horizontal line that separates the blocks above and below it. Only a child of `doc`, and never the last one. It has no content, and is nothing in plain text (section 3.3); `tools/decrypt.py --text` writes it as a line `---` | |
 | `figure` | An object on a line of its own: its body, then its caption (section 4.2). Only a child of `doc` | `align`, `width` |
 | `image` | The body of an image figure: refers to an image in `assets` | `src`, `width`, `height` |
 | `table` | The body of a table figure; its children are `tableRow` | `widths` |
@@ -325,7 +326,7 @@ Example:
 
 The app opens the address of a link only if it begins with `http:`, `https:` or `mailto:`. `tools/decrypt.py --text` writes the address after the words, as in `this article〔https://example.com〕`, unless the words are the address.
 
-A new kind of node or mark (`link` came later) doesn’t need a new payload version: an app that doesn’t know it opens the entry read-only and writes its text back unchanged, so nothing is lost.
+A new kind of node or mark (`link` and `horizontalRule` came later) doesn’t need a new payload version: an app that doesn’t know it opens the entry read-only and writes its text back unchanged, so nothing is lost.
 A new attribute on a known node does need one: an app that doesn’t know it would open the entry as usual and leave the attribute out as soon as the entry is edited (`time` is why there is a version 5).
 
 ### 4.1 Citations

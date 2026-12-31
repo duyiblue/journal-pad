@@ -254,6 +254,9 @@ def doc_to_text(node: dict, articles: dict = None, images: dict = None) -> str:
         if n["type"] == "figure":
             figure(n)
             return
+        if n["type"] == "horizontalRule":
+            lines.append("---")
+            return
         children = n.get("content") or []
         if n["type"] != "doc" and all(c["type"] in INLINE for c in children):
             lines.append(line(n))

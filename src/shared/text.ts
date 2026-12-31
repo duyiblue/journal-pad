@@ -34,6 +34,7 @@ function inlineText(node: DocJson): string {
 }
 
 function collectLines(node: DocJson, out: string[]): void {
+  if (node.type === 'horizontalRule') return; // 横线不是字
   if (BLOCK_LEAF_TYPES.has(node.type)) {
     out.push(LEAF_PLACEHOLDER);
     return;

@@ -1797,7 +1797,7 @@ mark {
 }
 
 /*
- * 工具栏。窗口是默认大小、三栏是默认宽度时，所有按钮正好排成一行（留白和分隔线两边的空当就是照这个算的；
+ * 工具栏。窗口是默认大小、三栏是默认宽度时，所有按钮正好排成一行（各处的宽度、留白就是照这个算的；
  * tests/e2e/citation.e2e.ts 看着）；编辑区最窄时折成两行。
  */
 .toolbar {
@@ -1807,18 +1807,17 @@ mark {
   flex-wrap: wrap;
   gap: 1px;
   min-height: 40px;
-  padding: 5px 6px;
+  padding: 5px 4px;
   border-bottom: 1px solid var(--border);
   background: var(--bg-list);
 }
 .tb-sep {
   width: 1px;
   height: 18px;
-  margin: 0 1px;
   background: var(--border);
 }
 .tb-btn {
-  /* 比高窄一点：默认大小的窗口里，整排按钮（连同图片、表格、聊天记录、引用、批注）要排得下一行；编辑区最窄时要排得下两行 */
+  /* 比高窄一点：默认大小的窗口里，整排按钮（连同图片、表格、聊天记录、横线、引用、批注）要排得下一行；编辑区最窄时要排得下两行 */
   width: 23px;
   height: 28px;
   border-radius: 5px;
@@ -1848,7 +1847,7 @@ mark {
   width: 122px;
 }
 .tb-size .tb-select {
-  width: 64px;
+  width: 60px;
 }
 .tb-select-label {
   flex: 1;
@@ -2660,7 +2659,9 @@ mark {
   color: var(--text-3);
   pointer-events: none;
 }
-.jp-doc ::selection {
+/* 选中的字，选中的横线 */
+.jp-doc ::selection,
+.jp-doc hr.ProseMirror-selectednode {
   background: color-mix(in srgb, var(--accent) 28%, transparent);
 }
 .jp-find {
@@ -2898,6 +2899,28 @@ mark {
 }
 .ProseMirror-focused .ProseMirror-gapcursor {
   display: block;
+}
+
+/* 横线（见 editor/rule.ts）。它占着一行多的高度，整条都点得到；画出来的只是正中间的一道细线。 */
+.jp-doc hr {
+  display: flex;
+  align-items: center;
+  height: 1.8em;
+  margin: 0;
+  border: none;
+  cursor: default;
+}
+.jp-doc hr::before {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--text-3);
+}
+.jp-doc hr.ProseMirror-selectednode {
+  outline: none;
+  border-radius: 3px;
+}
+.jp-doc hr.ProseMirror-selectednode::before {
+  border-color: var(--accent);
 }
 
 /* ---- 物体：图片、表格、聊天记录（见 editor/figure.ts） ------------------- */
