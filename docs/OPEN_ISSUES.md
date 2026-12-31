@@ -98,7 +98,9 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
    follow the macOS system language; and the app name at the far left of the menu bar is always “日本” (the app bundle’s name, which is also what Finder and the Dock show).
    All of these could be done, but would mean touching the bundle’s localization resources or the system preferences (`AppleLanguages`); not done yet.
 9. **The format painter keeps to Word’s rules, with lists left out.** Text formatting is always carried; the paragraph’s alignment only when whole paragraphs are involved
-   (no selection, a whole paragraph selected, or a selection across paragraphs: the stand-in for Word’s “the selection includes the paragraph mark”); a click paints the word under the cursor.
+   (no selection, a whole paragraph selected, or text selected in more than one paragraph: the stand-in for Word’s “the selection includes the paragraph mark”); a click paints the word under the cursor.
+   One difference: a paragraph that the selection only reaches into, with nothing in it selected, doesn’t count, even if its line break is inside the selection, because nothing on the screen shows that.
+   The alignment buttons and Clear Formatting do still change the alignment of such a paragraph (`setTextAlign`).
    Bullets and numbering are not carried: here a list is document structure, not a paragraph property.
    A one-shot brush is used up by the first click, so triple-clicking a paragraph with it paints only the clicked word (plus the alignment, if that was picked up), as in Word;
    drag across the paragraph instead, or double-click the brush to keep it in hand.

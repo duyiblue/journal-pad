@@ -1,7 +1,7 @@
 /**
  * 撤销、重做的随机测试：不管怎么改，撤销一步就和改之前一模一样，重做一步就和撤销之前一模一样。
  *
- * 打字（有时是全选了用输入法打）、按键、改格式、链接、开关列表、放物体、剪贴（有时再改成带格式、改回来）、撤销、重做按随机的顺序来，每一步都核对；
+ * 打字（有时是全选了用输入法打）、按键、改格式、格式刷、链接、开关列表、放物体、剪贴（有时再改成带格式、改回来）、撤销、重做按随机的顺序来，每一步都核对；
  * 最后一路撤销到底，再一路重做回来。
  * 四次里有一次先选中全部文字：TipTap 对这样的选区另有一套处理（见 extensions.ts 的 ClearOnDelete）。
  *
@@ -51,6 +51,12 @@ it('随便怎么改：每一步都能撤销、重做，回到的和当时一模�
     const int = (n: number): number => Math.floor(rnd() * n);
     const pick = <T>(xs: readonly T[]): T => xs[int(xs.length)]!;
     let clip = editor.state.selection.content();
+    /** 随便选中一段，或者放个光标。 */
+    const selectSome = (): void => {
+      const { doc, tr } = editor.state;
+      const ends = [int(doc.content.size + 1), int(doc.content.size + 1)].sort((a, b) => a - b);
+      editor.view.dispatch(tr.setSelection(TextSelection.between(doc.resolve(ends[0]!), doc.resolve(ends[rnd() < 0.5 ? 0 : 1]!))));
+    };
     const edits: Record<string, () => unknown> = {
       打字: () => typeText(controller, pick(['海边', '嗯。', 'x'])),
       全选了组字: () => {
@@ -68,6 +74,11 @@ it('随便怎么改：每一步都能撤销、重做，回到的和当时一模�
       颜色: () => controller.setColor(pick(['textColor', 'highlight']), pick(['red', 'blue', null])),
       对齐: () => controller.setAlign(pick(['left', 'center'])),
       清除格式: () => controller.clearFormat(),
+      格式刷: () => {
+        controller.copyFormat();
+        selectSome();
+        controller.pasteFormat();
+      },
       写链接: () => controller.startLink(false) && controller.finishLink(pick(['https://a.example', 'https://b.example']), pick([null, '海边', '链接'])),
       去掉链接: () => {
         controller.linkMenu(null);
@@ -114,11 +125,7 @@ it('随便怎么改：每一步都能撤销、重做，回到的和当时一模�
 
     for (let i = 0; i < STEPS; i++) {
       if (rnd() < 0.25) selectAllText(r);
-      else {
-        const { doc, tr } = editor.state;
-        const ends = [int(doc.content.size + 1), int(doc.content.size + 1)].sort((a, b) => a - b);
-        editor.view.dispatch(tr.setSelection(TextSelection.between(doc.resolve(ends[0]!), doc.resolve(ends[rnd() < 0.5 ? 0 : 1]!))));
-      }
+      else selectSome();
       const dice = rnd();
       if (dice < 0.2) undo();
       else if (dice < 0.28) redo();

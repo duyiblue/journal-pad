@@ -164,6 +164,106 @@ test('双击刷子可以连着刷好几处：拖过去、单击一个词、双�
   await expect(painter(r)).not.toHaveClass(/on/);
 });
 
+test('刷一整段：拖到下一行的开头、从上一行的末尾拖起、三击，变的都只有这一段；双击只刷点到的那个词，字挪了地方也不会刷到别的', async () => {
+  r = await launch();
+  await createFile(r);
+  const { page } = r;
+  await sample(r, '整段', '样板文字', '第一段');
+  for (const line of ['第二段', '第三段 beta gamma delta', '第四段', '第五段']) {
+    await page.keyboard.press('Enter');
+    await page.keyboard.type(line);
+  }
+  const strong = doc(r).locator('strong');
+  await clickOn(r, '样板文字');
+  await painter(r).dblclick(); // 连对齐方式一起取，一直拿着
+  await page.waitForTimeout(600);
+
+  // 从第二段的开头拖到第三段的开头：看着选中的只有第二段
+  let from = await spot(r, '第二段');
+  let to = await spot(r, '第三段');
+  await page.mouse.move(from.left, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.mid, from.y, { steps: 4 });
+  await page.mouse.move(to.left - 1, to.y, { steps: 4 });
+  await page.mouse.up();
+  await expect(strong).toHaveText(['样板文字', '第二段']);
+  expect(await aligns(r)).toEqual(['center', 'left', 'center', 'left', 'left', 'left']);
+
+  // 从第四段的末尾拖到第五段的末尾：看着选中的只有第五段
+  from = await spot(r, '第四段');
+  to = await spot(r, '第五段');
+  await page.mouse.move(from.right + 30, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.mid, to.y, { steps: 4 });
+  await page.mouse.move(to.right + 2, to.y, { steps: 4 });
+  await page.mouse.up();
+  await expect(strong).toHaveText(['样板文字', '第二段', '第五段']);
+  expect(await aligns(r)).toEqual(['center', 'left', 'center', 'left', 'left', 'center']);
+
+  // 双击一个词。第一下让这一段居中了，字都挪了地方；第二下刷的还是点到的那个词，对齐也不变，和拖过这个词一样
+  const gamma = await spot(r, 'gamma');
+  await page.mouse.dblclick(gamma.mid, gamma.y, { delay: 60 });
+  await expect(strong).toHaveText(['样板文字', '第二段', 'gamma', '第五段']);
+  expect(await page.evaluate(() => getSelection()?.toString())).toBe('gamma');
+  expect(await aligns(r)).toEqual(['center', 'left', 'center', 'left', 'left', 'center']);
+
+  // 三击：整段都刷上，是一步撤销
+  await page.waitForTimeout(600);
+  const beta = await spot(r, 'beta');
+  await page.mouse.click(beta.mid, beta.y, { clickCount: 3, delay: 60 });
+  await expect(strong).toHaveText(['样板文字', '第二段', '第三段 beta gamma delta', '第五段']);
+  expect(await aligns(r)).toEqual(['center', 'left', 'center', 'center', 'left', 'center']);
+  await page.keyboard.press(`${MOD}+z`);
+  await expect(strong).toHaveText(['样板文字', '第二段', 'gamma', '第五段']);
+  expect(await aligns(r)).toEqual(['center', 'left', 'center', 'left', 'left', 'center']);
+});
+
+test('选中段首的几个字当样板，再从那里拖过整段：刷的是拖过的字，不会把样板拖走；按着 ⌃ 点是右键，不算刷', async () => {
+  r = await launch();
+  await createFile(r);
+  const { page } = r;
+  await writeArticle(r, '段首', '');
+  await page.keyboard.press(`${MOD}+b`);
+  await page.keyboard.type('样板');
+  await page.keyboard.press(`${MOD}+b`);
+  await page.keyboard.type('后面都是普通的字');
+  const strong = doc(r).locator('strong');
+  await expect(strong).toHaveText(['样板']);
+
+  for (const hold of [0, 400]) {
+    // 按住停一下再拖，浏览器会当成要把选中的字拖走
+    await page.waitForTimeout(600);
+    await dragOver(r, '样板');
+    await page.waitForTimeout(600);
+    await painter(r).click();
+    if (process.platform === 'darwin') {
+      const word = await spot(r, '普通');
+      await page.keyboard.down('Control');
+      await page.mouse.click(word.mid, word.y);
+      await page.keyboard.up('Control');
+      await expect.poll(async () => (await r.menus()).length).toBe(hold ? 2 : 1); // 弹出了右键菜单
+      await expect(painter(r)).toHaveClass(/on/); // 没有刷，刷子还拿着
+      await expect(strong).toHaveText(['样板']);
+      await dragOver(r, '样板'); // 光标挪走了，再选中一次。它自己就是样板，刷了也没有变化
+      await page.waitForTimeout(600);
+      await painter(r).click();
+    }
+    const head = await spot(r, '样板');
+    const end = await spot(r, '普通的字');
+    await page.mouse.move(head.left, head.y);
+    await page.mouse.down();
+    await page.waitForTimeout(hold);
+    await page.mouse.move(head.right, head.y, { steps: 6 });
+    await page.mouse.move(end.right + 2, end.y, { steps: 6 });
+    await page.mouse.up();
+    await expect(strong).toHaveText(['样板后面都是普通的字']);
+    await expect(doc(r)).toHaveText('样板后面都是普通的字');
+    await expect(painter(r)).not.toHaveClass(/on/);
+    await page.keyboard.press(`${MOD}+z`);
+    await expect(strong).toHaveText(['样板']);
+  }
+});
+
 test('空行也能刷：变成样板那样的对齐，接着打的字就是样板的格式', async () => {
   r = await launch();
   await createFile(r);

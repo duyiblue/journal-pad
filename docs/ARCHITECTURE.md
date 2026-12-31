@@ -356,6 +356,8 @@ These were all learned the hard way; please keep them when changing the interfac
 - **The format painter is a mode, and it never paints something the user didn’t select with it.** The rules for what is picked up and what is painted
   are at the top of `editor/painter.ts`; they follow Word (text formatting always, the paragraph’s alignment only when whole paragraphs are involved,
   a click paints the word under the cursor), except that lists are not carried: here a list is document structure, not a paragraph property.
+  A paragraph in which nothing is selected doesn’t count, even with one end of the selection in it (`selectedBlocks`): after ⇧↓, or a drag to the start of the next line,
+  the selection ends in the next paragraph, while what the user sees selected is the one before it.
   The picked-up format and “the brush is in hand” live in `EditorController`, not in the editor state: editor states are stashed per entry,
   so a brush kept there would come back in hand whenever an old entry was reopened. Kept in the controller, the brush just stays in hand across entries
   (that is how a format is carried from one entry to another) and is dropped when the session is replaced (`reset`).
@@ -363,11 +365,14 @@ These were all learned the hard way; please keep them when changing the interfac
   (no undo step, no sync, no “unsaved” marker).
   The mouse gesture is a press in the body and its release. ProseMirror tracks the drag itself and settles the selection in its own `mouseup` listener
   on the document, so the painter waits on `window`, where the same event arrives afterwards and the selection is final.
-  A press that turns into dragging the selected text away (`dragstart`) is not a stroke; a release that never arrives (the button was let go outside the window)
+  A press with the brush always starts a new selection. On text that is already selected, ProseMirror would get ready to drag that text away instead, so the painter drops the selection first;
+  otherwise a paragraph couldn’t be painted from a sample at its own beginning. Pressing beside an object and dragging still moves the object (`dragstart`), which is not a stroke; a release that never arrives (the button was let go outside the window)
   is settled by the next mouse move without a button, exactly as ProseMirror ends the drag. The entry on screen at the release must be the one that was on screen
   at the press (a switch of entries can land in between): otherwise the selection wasn’t made with the brush, and nothing is painted.
   A click without a selection paints the word the cursor touches, found the same way ProseMirror finds the word for a double-click (`Intl.Segmenter`):
   a one-shot brush is put down by the first click of a double-click, and this way it has already painted the word that the second click selects.
+  With the brush kept in hand, the clicks of a double or triple click are one stroke: each press first takes back what the click before it painted (`painterPress`).
+  Painting moves the text, above all when the alignment changes, so the second click would otherwise select, and paint, whichever word is under the pointer by then.
   Esc puts the brush down from anywhere: the listener sits on `window` in the bubble phase, behind everything else that uses Esc
   (popovers, the find bar and the search box stop propagation; with a dialog open it stands aside). It can’t treat `defaultPrevented` as “already used”:
   ProseMirror prevents the default of every Esc typed in the body.
@@ -763,7 +768,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   the dialog with a file that isn’t an image, alignment, the table operations with their widths and the alignment of new cells, plain text and word counts, blank drafts and read-only entries.
   `chat.test.ts` covers chats: Enter, Tab, Backspace and Delete at every kind of place, the menu operations, the date and time of a message (one undo step, where it goes when messages are split, joined and copied, edits elsewhere while it is being filled in), what each kind of paste turns into, plain text and word counts, blank drafts and read-only entries.
   `chat-shot.test.ts` covers reading a chat from screenshots, with screenshots painted as blocks of color: messages, speakers, times and what gets marked, line breaks, keyboards, whole windows, where a tall one is cut, how several are joined after the user has corrected some, every way of writing a time, and inserting the result.
-  `undo.test.ts` is a random test of undo: typing, keys, formatting, links, lists, objects, copying and pasting (as plain text and with formatting) in random order, checking after every step that the document is valid and that undo and redo lead back to exactly what was there.
+  `undo.test.ts` is a random test of undo: typing, keys, formatting, the format painter, links, lists, objects, copying and pasting (as plain text and with formatting) in random order, checking after every step that the document is valid and that undo and redo lead back to exactly what was there.
   100 seeds by default; run more with `UNDO_SEEDS=3000 npm run test:renderer -- undo`, and replay one with `UNDO_ONLY=<seed>`.
   `stats.test.ts` covers the word count: the details, the status bar and the main process agree for any selection, looking at statistics syncs nothing and changes nothing, and the sums behind the charts are right.
   `stars.test.ts` covers filtering by stars: together with other conditions, how each filter is cleared, and creating an entry or going to one that the filter hides.
@@ -778,7 +783,8 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   `narrow.e2e.ts` covers what happens when a column gets narrow: it measures in the running app how much room the full controls need, then checks just above and just below that point
   (in both languages) that nothing in the list header is ever clipped, that long category names wrap and then end in an ellipsis, that the stars in a row are shown all or not at all,
   and that the find bar and every popover stay inside the narrowest editor, at any zoom, without the page reporting an error.
-  `painter.e2e.ts` uses the format painter with the real mouse: click the brush and drag over text, click a word, double-click to keep it in hand, Esc,
+  `painter.e2e.ts` uses the format painter with the real mouse: click the brush and drag over text, click a word, double-click to keep it in hand, Esc, a whole paragraph
+  (dragged to the start of the next line, triple-clicked, painted from a sample at its own beginning),
   the menu’s Copy / Paste Formatting, painting from one entry into another, and a read-only entry that can’t be painted.
   `color.e2e.ts` uses the color menu, the brush and an input method on colored text, and looks at the result: every color is readable in both appearances, and in every built-in font a highlight over several lines has no gaps and covers no letters.
   It also checks what other applications get when colored text is copied, and what becomes of colors from Word and web pages.

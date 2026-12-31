@@ -8,7 +8,7 @@
  */
 
 import { Editor } from '@tiptap/core';
-import { closeHistory, redoDepth, undoDepth } from '@tiptap/pm/history';
+import { closeHistory, redoDepth, undoDepth, undoNoScroll } from '@tiptap/pm/history';
 import type { Mark, Node as PMNode, Schema } from '@tiptap/pm/model';
 import { EditorState, NodeSelection, Selection, TextSelection, type SelectionBookmark, type Transaction } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
@@ -336,6 +336,8 @@ export class EditorController {
   private brush: PainterMode | null = null;
   /** 拿着刷子在正文里按下鼠标时，屏幕上是哪一篇：松开时得还是这一篇才刷。没有按着时是 null。 */
   private pressedIn: string | null = null;
+  /** 鼠标刷的上一笔改过之后，正文是什么样；那一笔什么都没改是 null。 */
+  private painted: PMNode | null = null;
 
   /**
    * “复制为引用”记下的那一处。和格式刷取下来的格式一样只在内存里：可以粘贴到任何一篇文章里，粘贴很多次。
@@ -391,7 +393,7 @@ export class EditorController {
       extensions: createExtensions({
         cite: { lookup: (id) => this.citeLookup(id), follow: (cite, after) => this.citeClicked(cite, after) },
         links: { open: (href) => this.linkClicked(href) },
-        painter: { press: () => this.painterPress(), release: () => this.painterRelease() },
+        painter: { press: (again) => this.painterPress(again), release: () => this.painterRelease() },
         paste: { paste: (tr, rich) => this.paste(tr, rich) },
         images: { insertFiles: (files, at) => this.onFiles(files, at) },
         notes: { element: (key) => this.noteElement(key) },
@@ -767,6 +769,7 @@ export class EditorController {
   private swap(state: EditorState, editable: boolean): void {
     this.writing = null;
     this.pasted = null;
+    this.painted = null;
     this.linkSpot = null;
     this.notesSeen = notesIn(state).placed;
     this.notesSynced = JSON.stringify(writtenNotes(state, null));
@@ -1090,13 +1093,14 @@ export class EditorController {
     return 'done';
   }
 
-  /** 把一份格式刷到当前选区上，独立成一步撤销。什么都不会变的话，不留下任何痕迹（不占撤销的一步，也不算改动）。 */
-  private paint(format: PaintFormat): void {
+  /** 把一份格式刷到当前选区上，独立成一步撤销。什么都不会变的话，不留下任何痕迹（不占撤销的一步，也不算改动）。返回正文变了没有。 */
+  private paint(format: PaintFormat): boolean {
     const view = this.editor.view;
     const tr = paintTransaction(view.state, format);
-    if (!tr) return;
+    if (!tr) return false;
     view.dispatch(closeHistory(tr));
     if (tr.docChanged) this.closeUndoGroup(); // 接下来的输入另起一步
+    return tr.docChanged;
   }
 
   /** 拿起格式刷：取下光标处（或选区）的格式；之后在正文里用鼠标选中哪里，就把格式刷到哪里。 */
@@ -1121,9 +1125,15 @@ export class EditorController {
   /**
    * 鼠标在正文里按下了（由 painter.ts 的插件调用）。返回 true 表示刷子正拿在手里、这篇文章也能改：等这一下松开就刷。
    * 只读的文章刷不了：在它上面点来点去不算用掉刷子。
+   *
+   * again：连着点的第二下、第三下。它和前一下是同一笔，先收回前一下刷的，松开时再刷这一下选中的那个词、那一整段。
+   * 不收回的话，前一下改了对齐，字都挪了地方，同一个位置上已经是另一个词，双击就会把它也刷上。
    */
-  painterPress(): boolean {
+  painterPress(again = false): boolean {
     this.pressedIn = this.brush !== null && this.canEdit ? this.currentId : null;
+    const { view } = this.editor;
+    if (again && this.pressedIn !== null && this.painted === view.state.doc) undoNoScroll(view.state, view.dispatch);
+    this.painted = null;
     return this.pressedIn !== null;
   }
 
@@ -1134,7 +1144,7 @@ export class EditorController {
     // 按下之后屏幕上换了一篇（切换文章的内容正好这时候到），或者这一篇变得不能改了（正在被删除）：
     // 现在的选区不是用刷子选出来的，这一下不算，刷子还拿着。
     if (this.brush === null || !this.picked || pressedIn === null || pressedIn !== this.currentId || !this.canEdit) return;
-    this.paint(this.picked);
+    this.painted = this.paint(this.picked) ? this.editor.state.doc : null;
     if (this.brush === 'once') this.stopPainter();
   }
 

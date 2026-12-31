@@ -452,6 +452,13 @@ async function run(seed: number, mode: Mode, steps: number): Promise<{ problems:
             if (hold >= 0) await sleep(hold);
             if (controller.articleId === cur && view.state.doc.content.size === size) selectSome();
             controller.painterRelease();
+            // 有时紧接着又是一下（双击的第二下）：先收回刚刷的，再刷这时选中的
+            if (rnd() < 0.4) {
+              if (hold >= 0) await sleep(hold);
+              controller.painterPress(true);
+              if (controller.articleId === cur && view.state.doc.content.size === size) selectSome();
+              controller.painterRelease();
+            }
             if (rnd() < 0.7) controller.stopPainter();
           }
           if (controller.articleId === cur && view.state.doc.content.size === size) {

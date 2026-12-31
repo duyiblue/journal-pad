@@ -6,19 +6,23 @@
  *     原来有、它没有的格式会被去掉，不是叠加上去。以后新加的标记自动算在内。只有链接不算：它是内容，刷过了还在。
  *   - 段落格式：段落的对齐方式。只在“涉及整段”时才取、才刷（见 wholeParagraphs），和 Word 的规矩一样：
  *     只选了一段话里的几个字，要的是这几个字的样子，不该连对齐方式一起带走；
- *     光标停在段落里（没有选区）、选中了整段、或者选区跨了段，才连段落格式一起。
+ *     光标停在段落里（没有选区）、选中了整段、或者选中的字跨了段，才连段落格式一起。
+ *     选区的一头伸进了某一段、却一个字都没选中它的，那一段不算（见 selectedBlocks）。
  *
  * 列表（项目符号、编号）不是格式，是文档的结构：格式刷不带它。
  *
  * 刷的范围就是选区。没有选区（只是点了一下）时刷光标挨着的那个词，同样和 Word 一样——
  * 这个词就是在那儿双击会选中的词，所以拿着刷子双击一个词，刷到的正是选中的那个。
  * 光标不挨着任何词（空行、空白处）时，改的是“接下来在这里输入的文字”用什么格式。
+ *
+ * 刷子一直拿着时，连着点几下算一笔，刷的是最后选中的：双击是一个词，三击是一整段（见 EditorController.painterPress）。
+ * 刷一次就放下的，第一下就用掉了。
  */
 
 import { Mark, type Node as PMNode, type ResolvedPos } from '@tiptap/pm/model';
-import { Plugin, PluginKey, type EditorState, type Selection, type Transaction } from '@tiptap/pm/state';
+import { Plugin, PluginKey, Selection, type EditorState, type Transaction } from '@tiptap/pm/state';
 import { isAlign, type Align } from '../../../shared/text';
-import { formatOf, reformat } from './link';
+import { formatOf, MAC, reformat } from './link';
 
 /** 取下来的一份格式。 */
 export interface PaintFormat {
@@ -28,49 +32,59 @@ export interface PaintFormat {
   align: Align | null;
 }
 
+/** 选中的一段。题注、一条消息也算一段。 */
+interface SelectedBlock {
+  node: PMNode;
+  pos: number;
+  /** 整段都选中了。 */
+  whole: boolean;
+  /** 其中选中了哪些文字、引用、换行。 */
+  inline: PMNode[];
+}
+
 /**
- * 选区是不是“涉及整段”：没有选区（光标停在某一段里）、选中了一整段、或者跨了段。
- * 只有选区完全落在一段话里面、又没把它选全时才不是。
+ * 选中了哪几段，按先后排。没有选区，就是光标所在的那一段。
+ *
+ * 一个字都没选中的那一段不算，哪怕选区的一头在它里面：按 ⇧↓ 选一行、拖到下一行的开头，选区就到了下一段的开头；
+ * 从上一行的末尾拖起也一样。屏幕上看着选中的，只有中间那一段。空行没有字可选，选区越过了它就算。
  */
-function wholeParagraphs(selection: Selection): boolean {
-  const { $from, $to, empty } = selection;
-  if (empty || !$from.sameParent($to) || !$from.parent.isTextblock) return true;
-  return $from.parentOffset === 0 && $to.parentOffset === $to.parent.content.size;
+function selectedBlocks({ $from, empty, ranges }: Selection): SelectedBlock[] {
+  const blocks: SelectedBlock[] = [];
+  for (const range of ranges) {
+    const { pos: from } = range.$from;
+    const { pos: to } = range.$to;
+    $from.doc.nodesBetween(from, to, (node, pos) => {
+      if (!node.isTextblock) return true;
+      const { size } = node.content;
+      const start = Math.max(from - pos - 1, 0);
+      const end = Math.min(to - pos - 1, size);
+      const inline: PMNode[] = [];
+      node.nodesBetween(start, end, (child) => void inline.push(child));
+      if (empty || inline.length || (size === 0 && to > pos + 1)) blocks.push({ node, pos, whole: end - start === size, inline });
+      return false;
+    });
+  }
+  return blocks.sort((a, b) => a.pos - b.pos); // 选中了表格里的几格时，ranges 里排在头一个的是拖到的那一格
 }
 
-/** from 到 to 之间第一段文字的标记；中间没有文字就是 null。 */
-function firstTextMarks(doc: PMNode, from: number, to: number): readonly Mark[] | null {
-  let found: readonly Mark[] | null = null;
-  doc.nodesBetween(from, to, (node) => {
-    if (found) return false;
-    if (node.isText) found = node.marks;
-    return !node.isInline;
-  });
-  return found;
-}
-
-/** from 到 to 碰到的第一段的对齐方式。 */
-function firstAlign(doc: PMNode, from: number, to: number): Align | null {
-  let found: Align | null = null;
-  doc.nodesBetween(from, to, (node) => {
-    if (found !== null) return false;
-    if (node.type.name !== 'paragraph') return true;
-    if (isAlign(node.attrs.textAlign)) found = node.attrs.textAlign;
-    return false;
-  });
-  return found;
+/** 是不是“涉及整段”：没有选区（光标停在某一段里）、选中了一整段、或者选中了不止一段。只有选中的都在一段话里、又没选全时才不是。 */
+function wholeParagraphs({ empty }: Selection, blocks: readonly SelectedBlock[]): boolean {
+  return empty || blocks.length > 1 || blocks.every((block) => block.whole);
 }
 
 /**
  * 取下当前选区的格式。
  * 没有选区：光标处“接下来输入的文字”会用的格式（工具栏上显示的就是它）。
- * 有选区：选区里各处格式不一样时，以第一个字为准（和 Word 一样）。
+ * 有选区：选区里各处格式不一样时，以第一个字为准（和 Word 一样），对齐也看它所在的那一段。
  */
-export function pickFormat(state: EditorState): PaintFormat {
-  const { selection, doc } = state;
-  const { from, to, empty, $from } = selection;
-  const marks = empty ? (state.storedMarks ?? $from.marks()) : (firstTextMarks(doc, from, to) ?? $from.marks());
-  return { marks: formatOf(marks), align: wholeParagraphs(selection) ? firstAlign(doc, from, to) : null };
+export function pickFormat({ selection, storedMarks }: EditorState): PaintFormat {
+  const { empty, $from } = selection;
+  const blocks = selectedBlocks(selection);
+  const inline = blocks.flatMap((block, index) => block.inline.map((node) => ({ node, index })));
+  const first = inline.find(({ node }) => node.isText) ?? inline[0]; // 选中的没有字，只有一处引用的，就看它
+  const marks = empty ? (storedMarks ?? $from.marks()) : (first?.node.marks ?? Mark.none);
+  const align = blocks.slice(first?.index ?? 0).map(({ node }): unknown => node.attrs.textAlign).find(isAlign);
+  return { marks: formatOf(marks), align: align && wholeParagraphs(selection, blocks) ? align : null };
 }
 
 /**
@@ -125,21 +139,17 @@ function setMarks(tr: Transaction, from: number, to: number, marks: readonly Mar
  * 选区本身不动。
  */
 export function paintTransaction(state: EditorState, format: PaintFormat): Transaction | null {
-  const { selection, doc } = state;
-  const tr = state.tr;
+  const { selection, tr } = state;
   // 选中了表格里的几个格子时，选区是一格一段：逐段刷。
   const word = selection.empty ? wordAround(selection.$from) : null;
   const ranges = selection.empty ? (word ? [word] : []) : selection.ranges.map((r) => ({ from: r.$from.pos, to: r.$to.pos }));
   for (const range of ranges) setMarks(tr, range.from, range.to, format.marks);
 
   const { align } = format;
-  if (align !== null && wholeParagraphs(selection)) {
-    for (const { $from, $to } of selection.ranges) {
-      doc.nodesBetween($from.pos, $to.pos, (node, pos) => {
-        if (node.type.name !== 'paragraph') return true;
-        if (node.attrs.textAlign !== align) tr.setNodeAttribute(pos, 'textAlign', align);
-        return false;
-      });
+  const blocks = selectedBlocks(selection);
+  if (align !== null && wholeParagraphs(selection, blocks)) {
+    for (const { node, pos } of blocks) {
+      if (node.type.name === 'paragraph' && node.attrs.textAlign !== align) tr.setNodeAttribute(pos, 'textAlign', align);
     }
   }
 
@@ -156,8 +166,8 @@ export function paintTransaction(state: EditorState, format: PaintFormat): Trans
 
 /** 格式刷和正文里的鼠标之间的那点联系（由 EditorController 提供）。 */
 export interface PainterHost {
-  /** 鼠标在正文里按下了。返回 true 表示刷子正拿在手里：等这一下松开，就该刷了。 */
-  press(): boolean;
+  /** 鼠标在正文里按下了；again：是连着点的第二下、第三下。返回 true 表示刷子正拿在手里：等这一下松开，就该刷了。 */
+  press(again: boolean): boolean;
   /** 那一下松开了：选区已经定下来，把格式刷上去。 */
   release(): void;
 }
@@ -175,9 +185,14 @@ export function painterPlugin(host: PainterHost): Plugin {
       handleDOMEvents: {
         mousedown(view, event) {
           forget?.(); // 上一次按下没等到松开（比如在窗口外面松的手）：不算了
-          if (event.button !== 0 || !host.press()) return false;
+          if (event.button !== 0 || (MAC && event.ctrlKey)) return false; // macOS 上按着 ⌃ 点是右键
           const win = view.dom.ownerDocument.defaultView;
-          if (!win) return false;
+          if (!win || !host.press(event.detail === 2 || event.detail === 3)) return false; // 再往下的一下，编辑器又当成单击
+          const at = view.posAtCoords({ left: event.clientX, top: event.clientY });
+          if (!at) return false;
+          // 按在选中的字上，编辑器会当成要把它们拖走。拿着刷子时总是从按下的地方重新选：先不选着它们。
+          const { selection, doc, tr } = view.state;
+          if (!selection.empty && !event.shiftKey) view.dispatch(tr.setSelection(Selection.near(doc.resolve(at.pos))));
           // 编辑器自己在 document 上等这一下松开，并在那时把选区最后定下来（比如点在原有选区里面：松开才收成一个光标）。
           // 这里等在 window 上：同一个事件先到 document、后到 window，轮到这里时选区已经是最终的。
           const up = (e: MouseEvent): void => {
@@ -198,7 +213,7 @@ export function painterPlugin(host: PainterHost): Plugin {
           };
           return false;
         },
-        // 按在已有的选区上拖走：拖的是那段文字（拖放），不是在选新的范围，结束时也没有“松开”这个事件。这一下不算。
+        // 按在一个物体旁边的空白处拖，拖的是这个物体，不是在选新的范围，结束时也没有“松开”这个事件。这一下不算。
         dragstart() {
           forget?.();
           return false;

@@ -125,7 +125,7 @@ export function replaceText(tr: Transaction, from: number, to: number, text: str
 // ---------------------------------------------------------------------------
 
 /** 编辑器认的那个“主”修饰键：macOS 上是 ⌘，其他系统是 Ctrl。 */
-const MAC = /Mac/.test(navigator.platform);
+export const MAC = /Mac/.test(navigator.platform);
 
 /** 按着的键是不是要打开链接。 */
 const opens = (e: MouseEvent | KeyboardEvent): boolean => (MAC ? e.metaKey : e.ctrlKey) && !e.shiftKey && !e.altKey;

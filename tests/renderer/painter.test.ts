@@ -5,10 +5,11 @@
  * 以及它和“切换文章”“只读”“撤销”“同步给主进程”之间的关系。鼠标在真实页面里的手势见 tests/e2e/painter.e2e.ts。
  */
 
+import { CellSelection } from '@tiptap/pm/tables';
 import { afterEach, expect, it } from 'vitest';
 import { DEFAULT_ALIGN } from '../../src/shared/text';
 import type { DocJson } from '../../src/shared/types';
-import { bootRenderer, caretIn, rangeOf, select, typeText, type Rig } from './harness';
+import { bootRenderer, caretIn, rangeOf, select, selectFrom, typeText, type Rig } from './harness';
 
 let rig: Rig | undefined;
 afterEach(async () => {
@@ -185,6 +186,182 @@ it('光标停在段落里、或者选中整段时，对齐方式一起取、一�
     ['right', ['目标段落在这里', '粗 18']],
   ]);
   expect(main.reported).toEqual([]);
+});
+
+/** 一段：对齐方式，和几截 [文字, 格式]。格式是 marksOf 写成的样子里的“粗”“斜”“18”。 */
+const para = (textAlign: string, ...runs: [string, string][]): DocJson => ({
+  type: 'paragraph',
+  attrs: { textAlign },
+  content: runs.map(([text, format]) => ({
+    type: 'text',
+    text,
+    marks: format.split(' ').filter(Boolean).map((one) => (one === '粗' ? { type: 'bold' } : one === '斜' ? { type: 'italic' } : { type: 'textStyle', attrs: { fontSize: Number(one) } })),
+  })),
+});
+
+/** 打开一篇新文章，正文是这几块。 */
+async function open(...content: DocJson[]): Promise<{ r: Rig; shown: () => unknown[][] }> {
+  const r = (rig = await bootRenderer());
+  await r.actions.newArticle();
+  r.controller.replaceContent({ type: 'doc', content });
+  return { r, shown: () => shape(r.controller.editor.getJSON() as DocJson) };
+}
+
+it('选区跨了段、头尾那一段里却一个字都没选中（⇧↓ 选一行、从上一行末尾拖起）：那一段不算，不取它的对齐，也不改它的', async () => {
+  const { r, shown } = await open(
+    para('left', ['上面', '斜']),
+    para('center', ['样板', '粗 18']),
+    para('left', ['下面', '']),
+    para('justify'),
+    para('left', ['末尾', '斜']),
+    para('right', ['右边', '斜']),
+  );
+  const { controller } = r;
+  const before = shown();
+  /** 从 a 的第 i 个字后面选到 b 的第 j 个字后面，刷上“斜体、右对齐”，看看前五段成了什么样，再撤销。 */
+  const painted = (...range: [a: string, i: number, b: string, j: number]): unknown[][] => {
+    caretIn(r, '右边', 1);
+    controller.copyFormat();
+    selectFrom(r, ...range);
+    controller.pasteFormat();
+    const after = shown();
+    if (JSON.stringify(after) !== JSON.stringify(before)) controller.undo();
+    expect(shown()).toEqual(before);
+    return after.slice(0, 5);
+  };
+  const italic = ['right', ['样板', '斜']];
+
+  expect(painted('样板', 0, '样板', 2)).toEqual([before[0], italic, before[2], before[3], before[4]]);
+  expect(painted('样板', 0, '下面', 0)).toEqual([before[0], italic, before[2], before[3], before[4]]);
+  expect(painted('上面', 2, '样板', 2)).toEqual([before[0], italic, before[2], before[3], before[4]]);
+  expect(painted('上面', 2, '下面', 0)).toEqual([before[0], italic, before[2], before[3], before[4]]);
+  // 这样选中的只是一段话里的几个字：和只选这几个字一样，不改对齐
+  expect(painted('样板', 1, '下面', 0)).toEqual([before[0], ['center', ['样', '粗 18'], ['板', '斜']], before[2], before[3], before[4]]);
+  expect(painted('上面', 2, '样板', 1)).toEqual([before[0], ['center', ['样', '斜'], ['板', '粗 18']], before[2], before[3], before[4]]);
+  // 只选中了两段之间的那一下换行：什么都没有选中
+  expect(painted('样板', 2, '下面', 0)).toEqual(before.slice(0, 5));
+  // 两段都选中了字，都算；夹在中间的空行也算
+  expect(painted('样板', 1, '末尾', 1)).toEqual([before[0], ['right', ['样', '粗 18'], ['板', '斜']], ['right', ['下面', '斜']], ['right'], ['right', ['末尾', '斜']]]);
+
+  /** 从选中的地方取格式，刷到“末尾”整段上。 */
+  const picked = (...range: [a: string, i: number, b: string, j: number]): unknown => {
+    selectFrom(r, ...range);
+    controller.copyFormat();
+    select(r, '末尾');
+    controller.pasteFormat();
+    const line = shown()[4];
+    if (JSON.stringify(line) !== JSON.stringify(before[4])) controller.undo();
+    expect(shown()).toEqual(before);
+    return line;
+  };
+  expect(picked('样板', 0, '样板', 2)).toEqual(['center', ['末尾', '粗 18']]);
+  expect(picked('样板', 0, '下面', 0)).toEqual(['center', ['末尾', '粗 18']]);
+  expect(picked('上面', 2, '样板', 2)).toEqual(['center', ['末尾', '粗 18']]); // 文字和对齐来自同一段
+  expect(picked('上面', 2, '样板', 1)).toEqual(['left', ['末尾', '粗 18']]); // 只有几个字：不带对齐
+  expect(picked('样板', 1, '下面', 0)).toEqual(['left', ['末尾', '粗 18']]);
+  expect(picked('上面', 1, '样板', 1)).toEqual(before[4]); // 两段都选中了字：以第一个字为准（斜体、左对齐，和“末尾”本来就一样）
+  // 从上面的空行选起：第一个字在下面那一段，对齐也是那一段的
+  const { from, to } = rangeOf(r, '末尾');
+  controller.editor.commands.setTextSelection({ from: from - 2, to });
+  controller.copyFormat();
+  select(r, '样板');
+  controller.pasteFormat();
+  expect(shown()[1]).toEqual(['left', ['样板', '斜']]);
+  expect(r.main.reported).toEqual([]);
+});
+
+it('选中了表格里的几格：取的是第一格的格式，不管是往哪边拖出来的；只选中一处引用，取的是它自己的格式', async () => {
+  const cell = (...content: DocJson[]): DocJson => ({ type: 'tableCell', attrs: { colspan: 1, rowspan: 1 }, content });
+  const row = (...content: DocJson[]): DocJson => ({ type: 'tableRow', content });
+  const cite: DocJson = { type: 'citation', attrs: { target: 'x', quote: null, before: '', after: '', show: 'title', paren: true }, marks: [{ type: 'bold' }] };
+  const line = para('left', ['见', ''], ['后面', '斜']);
+  line.content!.splice(1, 0, cite);
+  const { r, shown } = await open(
+    {
+      type: 'figure',
+      attrs: { align: 'center', width: null },
+      content: [
+        { type: 'table', attrs: { widths: null }, content: [row(cell(para('right', ['甲', '粗'])), cell(para('center', ['乙', '斜']))), row(cell(para('left', ['丙', ''])), cell(para('justify', ['丁', '18'])))] },
+        { type: 'caption' },
+      ],
+    },
+    line,
+    para('left', ['目标', '斜 18']),
+  );
+  const { controller } = r;
+  const { view } = controller.editor;
+  const cellOf = (text: string): number => {
+    const $pos = controller.editor.state.doc.resolve(rangeOf(r, text).from);
+    return $pos.before($pos.depth - 1);
+  };
+  /** 取现在选中的地方的格式，刷到“目标”整段上。 */
+  const picked = (): unknown => {
+    controller.copyFormat();
+    select(r, '目标');
+    controller.pasteFormat();
+    const last = shown().at(-1);
+    controller.undo();
+    return last;
+  };
+  for (const [from, to] of [['甲', '丁'], ['丁', '甲'], ['乙', '丙']] as const) {
+    const { doc, tr } = controller.editor.state;
+    view.dispatch(tr.setSelection(CellSelection.create(doc, cellOf(from), cellOf(to))));
+    expect(picked(), `从${from}拖到${to}`).toEqual(['right', ['目标', '粗']]);
+  }
+
+  const at = rangeOf(r, '见').to;
+  controller.editor.commands.setTextSelection({ from: at, to: at + 1 });
+  expect(picked()).toEqual(['left', ['目标', '粗']]); // 不是它前面那个字的
+  expect(r.main.reported).toEqual([]);
+});
+
+it('连着点几下算一笔：第二下、第三下先收回前一下刷的，再刷这时选中的；撤销一次就回去；前一下什么都没改的，不会去撤销别的', async () => {
+  const { r, shown } = await open(para('center', ['样板文字', '粗 18']), para('left', ['目标段落在这里', '斜']));
+  const { controller } = r;
+  const [head, target] = shown();
+  const italic = (text: string): [string, string] => [text, '斜'];
+  /** 连着点的又一下：按下，选中了一个词（一整段），松开。 */
+  const again = (needle: string): void => {
+    controller.painterPress(true);
+    select(r, needle);
+    controller.painterRelease();
+  };
+  caretIn(r, '样板文字', 1);
+  controller.startPainter('sticky'); // 粗、18 磅、居中
+
+  // 点一下：刷那个词，这一段也居中
+  brushClick(r, '目标段落在这里', 1);
+  expect(shown()[1]![0]).toBe('center');
+  // 紧接着的第二下，按下的时候字已经回到原处：双击选中的才是点到的那个词。刷的只是这个词，这一段的对齐没有动
+  controller.painterPress(true);
+  expect(shown()).toEqual([head, target]);
+  select(r, '目标');
+  controller.painterRelease();
+  expect(shown()).toEqual([head, ['left', ['目标', '粗 18'], italic('段落在这里')]]);
+  // 第三下选中整段：都刷上，合起来是一步撤销
+  again('目标段落在这里');
+  expect(shown()).toEqual([head, ['center', ['目标段落在这里', '粗 18']]]);
+  controller.undo();
+  expect(shown()).toEqual([head, target]);
+
+  // 点在样板自己身上，什么都没改：第二下不能把之前的编辑撤销掉
+  caretIn(r, '目标段落在这里', 7);
+  typeText(controller, '。');
+  const typed = [head, ['left', italic('目标段落在这里。')]];
+  expect(shown()).toEqual(typed);
+  brushClick(r, '样板文字', 1);
+  again('样板');
+  expect(shown()).toEqual(typed);
+
+  // 点过之后正文又改了：不收回
+  brushClick(r, '目标段落在这里', 1);
+  select(r, '这里');
+  controller.toggle('underline');
+  const latest = shown();
+  controller.painterPress(true);
+  expect(shown()).toEqual(latest);
+  controller.painterRelease();
+  expect(r.main.reported).toEqual([]);
 });
 
 it('没有选区时刷的是光标挨着的那个词；不挨着任何词（空白处、空行）时，改的是接下来在这里打的字', async () => {
