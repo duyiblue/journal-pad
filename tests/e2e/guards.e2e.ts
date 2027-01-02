@@ -1082,6 +1082,149 @@ test('关窗口时界面迟迟交不出最后的修改（正忙着同步）：�
   await expect(doc(r2)).toHaveText('已经保存的内容。最后这一句还在路上。');
 });
 
+/** 主进程关文件时的收尾（清恢复数据）停在半路，等放行（真实情况：磁盘慢，或者有很多没保存的图片要清）。reached：到那一步了没有。 */
+async function holdClosing(run: Running): Promise<{ reached: () => Promise<boolean>; release: () => Promise<void> }> {
+  type Hold = { __closeHold?: { reached: boolean; gate: Promise<void>; release: () => void } | null; __closeHoldOn?: boolean };
+  await run.app.evaluate(() => {
+    const g = globalThis as unknown as Hold;
+    let release!: () => void;
+    const gate = new Promise<void>((res) => (release = res));
+    g.__closeHold = { reached: false, gate, release };
+    if (g.__closeHoldOn) return;
+    g.__closeHoldOn = true;
+    const fsp = process.mainModule!.require('node:fs/promises') as typeof import('node:fs/promises');
+    const realUnlink = fsp.unlink;
+    fsp.unlink = (async (path: Parameters<typeof realUnlink>[0]) => {
+      const hold = g.__closeHold;
+      if (hold && String(path).endsWith('.jpj')) {
+        g.__closeHold = null;
+        hold.reached = true;
+        await hold.gate;
+      }
+      return realUnlink(path);
+    }) as typeof realUnlink;
+  });
+  const hold = await run.app.evaluateHandle(() => (globalThis as unknown as Hold).__closeHold!);
+  return { reached: () => hold.evaluate((h) => h.reached), release: () => hold.evaluate((h) => h.release()) };
+}
+
+test('没有要问的、这就关：从主进程收完修改到真的关掉，页面是锁住的，打不进字——关文件、退出（关窗口）都一样', async () => {
+  const { page } = r;
+  await writeArticle(r, '甲', '起点');
+  await save(r);
+
+  // 关闭文件
+  let closing = await holdClosing(r);
+  await sendCommand(r, 'closeFile');
+  await expect.poll(closing.reached).toBe(true);
+  // 以前：这时还打得进字，屏幕上看着有了，文件随即关掉，那几个字哪儿都找不回来
+  await page.keyboard.type('本段已经显示');
+  await sendCommand(r, 'newArticle');
+  await expect(doc(r)).toHaveText('起点');
+  await expect(page.getByTestId('article-row')).toHaveCount(1);
+  expect(await page.evaluate(() => document.querySelector('.app-main')!.hasAttribute('inert'))).toBe(true);
+  await expect(page.getByTestId('busy')).toContainText('正在关闭');
+  await closing.release();
+  await expect(page.locator('.welcome')).toBeVisible();
+  await expect(page.getByTestId('busy')).toHaveCount(0);
+  expect((await r.shownMessages()).length).toBe(0); // 本来就没有要问的
+
+  // 再打开，这回退出（窗口一个个关，走的是关窗口那条路）
+  await page.locator('.recent-item').click();
+  await page.getByTestId('pw-input').fill('correct-horse-battery');
+  await page.getByTestId('pw-submit').click();
+  await expect(doc(r)).toHaveText('起点');
+  await doc(r).click();
+  closing = await holdClosing(r);
+  await r.app.evaluate(({ app }) => app.quit());
+  await expect.poll(closing.reached).toBe(true);
+  await page.keyboard.type('本段已经显示');
+  await expect(doc(r)).toHaveText('起点');
+  await closing.release();
+  await expect.poll(() => windowCount(r).catch(() => 0)).toBe(0);
+  await r.close();
+
+  r2 = await launch({ dir: r.dir });
+  await openFile(r2);
+  await expect(r2.page.getByTestId('dlg-recovery')).toHaveCount(0);
+  await expect(doc(r2)).toHaveText('起点');
+});
+
+/** 界面交完修改的回话，主进程晚一点才收到：从现在起的第二次扣住，等放行。held：扣住了没有。 */
+async function holdSecondFlushDone(run: Running): Promise<{ held: () => Promise<boolean>; release: () => Promise<void> }> {
+  type Hold = { __doneSeen: number; __doneHeld: boolean; __releaseDone: () => void };
+  await run.app.evaluate(({ ipcMain }) => {
+    const g = globalThis as unknown as Hold;
+    g.__doneSeen = 0;
+    g.__doneHeld = false;
+    const gate = new Promise<void>((res) => (g.__releaseDone = res));
+    const [real] = ipcMain.listeners('jp:flush-done') as ((...a: unknown[]) => void)[];
+    ipcMain.removeAllListeners('jp:flush-done');
+    ipcMain.on('jp:flush-done', async (...args: unknown[]) => {
+      if (++g.__doneSeen === 2) {
+        g.__doneHeld = true;
+        await gate;
+      }
+      real!(...args);
+    });
+  });
+  return {
+    held: () => run.app.evaluate(() => (globalThis as unknown as Hold).__doneHeld),
+    release: () => run.app.evaluate(() => (globalThis as unknown as Hold).__releaseDone()),
+  };
+}
+
+test('主进程刚收完修改、还没来得及关的那一瞬间打的字：交得出来，照常问要不要保存；选“取消”，光标还在原处，接着写', async () => {
+  const { page } = r;
+  await writeArticle(r, '甲', '起点');
+  await save(r);
+
+  const done = await holdSecondFlushDone(r);
+  await r.queueAnswer(2); // “要保存吗”：取消
+  await clickWindowClose(r);
+  await expect.poll(done.held).toBe(true);
+  // 界面已经把手上的都交了（这时手上什么都没有）；主进程还以为没有修改，正要关
+  await page.keyboard.type('，最后一句');
+  await done.release();
+  // 以前：窗口就这么关了，没有询问，最后一句没了
+  await expect.poll(async () => (await r.shownMessages()).map((m) => m.message)).toEqual(['“日记”有未保存的更改，要保存吗？']);
+  expect(await windowCount(r)).toBe(1);
+  await expect(page.getByTestId('busy')).toHaveCount(0);
+  await expect(doc(r)).toHaveText('起点，最后一句');
+  await expect(doc(r)).toBeFocused();
+  await page.keyboard.type('，接着写');
+  await expect(doc(r)).toHaveText('起点，最后一句，接着写');
+
+  await r.queueAnswer(0); // 这回保存
+  await clickWindowClose(r);
+  await expect.poll(() => windowCount(r).catch(() => 0)).toBe(0);
+  await r.close();
+  r2 = await launch({ dir: r.dir });
+  await openFile(r2);
+  await expect(r2.page.getByTestId('dlg-recovery')).toHaveCount(0);
+  await expect(doc(r2)).toHaveText('起点，最后一句，接着写');
+});
+
+test('那一瞬间正在标题里用输入法组字：拼音也交得出来，照常询问；选“取消”，光标还在标题里', async () => {
+  const { page } = r;
+  await writeArticle(r, '甲', '起点');
+  await save(r);
+  await page.getByTestId('title-input').click();
+  const cdp = await page.context().newCDPSession(page);
+
+  const done = await holdSecondFlushDone(r);
+  await r.queueAnswer(2);
+  await clickWindowClose(r);
+  await expect.poll(done.held).toBe(true);
+  await cdp.send('Input.imeSetComposition', { text: 'ni hao', selectionStart: 6, selectionEnd: 6 }); // 还在组字，没有上屏
+  await done.release();
+  await expect.poll(async () => (await r.shownMessages()).map((m) => m.message)).toEqual(['“日记”有未保存的更改，要保存吗？']);
+  await expect(page.getByTestId('title-input')).toHaveValue('甲ni hao');
+  await expect(page.getByTestId('title-input')).toBeFocused();
+  await expect(row(r, '甲ni hao')).toHaveCount(1); // 主进程也是这个标题
+  await expect(doc(r)).toHaveText('起点');
+});
+
 // ---------------------------------------------------------------------------
 // 放弃未保存的修改
 // ---------------------------------------------------------------------------

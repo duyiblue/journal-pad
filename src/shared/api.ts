@@ -221,6 +221,8 @@ export interface EventMap {
   'session-info': SessionInfo;
   /** 主进程要求把编辑器里还没同步的内容立刻送过来；处理完须调用 flushDone(token, unsynced)。 */
   flush: number;
+  /** true：这个文件（窗口）马上要关，页面从此不能再打字、再操作；false：又不关了，照常用。 */
+  closing: boolean;
   /** 当前文件已关闭，回到欢迎页。 */
   'session-closed': null;
   /** 后台写恢复数据失败等不打断用户的提示。 */

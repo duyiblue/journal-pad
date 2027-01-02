@@ -357,6 +357,7 @@ export const en: Messages = {
 
   busy: {
     reverting: 'Discarding unsaved changes…',
+    closing: 'Closing…',
   },
 
   actions: {

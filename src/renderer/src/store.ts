@@ -128,7 +128,7 @@ export interface AppState {
   citeTrail: CiteLeap[];
   saving: boolean;
   /**
-   * 正在做一件“做完之前谁也不能动”的事（目前只有“放弃未保存的修改”）。
+   * 正在做一件“做完之前谁也不能动”的事：“放弃未保存的修改”，或者这个文件马上要关了（见 actions.ts 的 lockPage）。
    * 期间整个页面不可操作（和有对话框开着时一样），也不能切换、新建文章；屏幕中间显示一句说明。
    */
   busy: BusyKind | null;

@@ -154,7 +154,7 @@ The main process may reject a sync (for example, when a single entry exceeds the
 
 ### Operations that invalidate what’s on screen
 
-Some operations invalidate the content of the entry on screen: deleting it, or discarding all unsaved changes. Between sending the request and getting the result,
+Some operations invalidate the content of the entry on screen: deleting it, discarding all unsaved changes, or closing the file. Between sending the request and getting the result,
 there must not be an editor the user can still type into: those keystrokes would either land in an entry that is disappearing, or write the old content back to the main process after the revert.
 So:
 
@@ -167,6 +167,11 @@ So:
   2. Clear the screen, then ask the main process to revert; once it replies, clear the editor again, fetch the content anew from the main process, and only then unlock.
      Clearing the screen without locking the page isn’t enough: during that round trip the user could click the entry in the list again and get content from “before the revert”;
      it would stay on screen, and one more keystroke would sync the discarded content back to the main process.
+- Closing a file or a window (quitting included) **locks the page the same way** once there is nothing left to ask (`confirmCloseSession` in `windows.ts`):
+  the main process sends `closing`, asks for the last changes once more, and closes only if there still are none. Between its last look and the session being gone there is a gap
+  (the recovery data is cleared, which takes a while on a slow disk), and what was typed in it used to vanish without a word.
+  If that last round does bring changes, or isn’t answered, it sends `closing` with `false`: the page is unlocked, the cursor goes back where it was, and the usual questions follow. “Don’t Save” locks the page too.
+  A discard and a close can overlap; the page stays locked until both are over (`lockPage` in `actions.ts`).
 
 ### Read-only
 
@@ -178,7 +183,7 @@ and document changes made while editing isn’t allowed are not synced out.
 
 | Situation | Behavior |
 | --- | --- |
-| Close a window / close a file / quit with no unsaved changes (blank drafts don’t count) | Close immediately |
+| Close a window / close a file / quit with no unsaved changes (blank drafts don’t count) | Lock the page (“Closing…”, section 4), ask the interface once more for what was typed in the meantime, and close. If that does bring changes: unlock, and proceed as in the rows below |
 | Same, but the interface holds changes it couldn’t hand to the main process | First warn that closing will lose them (Go Back / Close Anyway), then proceed as in the rows below |
 | Same, with unsaved changes | Ask: Save / Don’t Save / Cancel. “Don’t Save” → throw away working, delete the recovery journal; the file stays as it was when last saved |
 | Saving fails (disk full, no permission…) | Explain why; the window stays open and the changes are still there |
@@ -187,6 +192,7 @@ and document changes made while editing isn’t allowed are not synced out.
 | A close / quit is requested while the window is asking something else (“save changes?”, or an interface prompt such as “delete permanently?”) | This close is abandoned, and the quit is cancelled with it: no “save changes?” is stacked behind a question that hasn’t been answered |
 | A menu command is clicked, or its shortcut pressed, while a prompt is open (waiting for an answer) | It isn’t executed. The main process tracks whether each window is asking (`isAsking` in `dialogs.ts`), and during that time no menu command is passed to the interface (macOS itself blocks most of them, but this layer doesn’t rely on that) |
 | A save is still being written when closing | Wait for its result before checking for unsaved changes: if it succeeded, close without asking; if it failed, this close is abandoned and only “The file couldn’t be saved” is reported, because the user pressed Save before closing and needs to learn first that it didn’t work (`FileSession.failedSaves`). The window can be typed in during that time, so the interface is asked for its last changes once more before looking for unsaved ones |
+| An image is still being placed (stored, measured) when closing | The interface hands over what it has, waits until the image is in the text and hands that over too: the image is an unsaved change, so the prompt above appears. If it takes longer than 2.5 seconds, the next row applies |
 | On close, the interface is slow to hand over its last changes (busy syncing a very large entry, or stuck) | After 2.5 seconds, first ask “The interface didn’t respond in time” (Go Back / Close Anyway) instead of assuming everything was handed over |
 | A prompt is dismissed other than by the user (for example, taken away by the system on quit) | Always treated as “Cancel”: neither save nor discard. The file is written only if “Save” was explicitly clicked. Prompts started by the interface (delete permanently, discard changes…) work the same way: every prompt must specify which button is “Cancel” (`ConfirmOptions.cancelId`); if it’s missing or wrong, the main process counts it as the last button and never as the first |
 | The whole app crashes, the power goes out, or it’s force-quit | After the file is next opened and the password entered, the recovery journal is found → ask whether to recover. Recovered content is still “unsaved changes” |
@@ -658,6 +664,8 @@ These were all learned the hard way; please keep them when changing the interfac
   still goes into the entry on screen, like typing in that gap (section 4). It doesn’t take the cursor out of the title or a note the user has turned to in the meantime. If the whole content is replaced meanwhile (the file closed, changes discarded, a recovery),
   the images are dropped without a word and the rest aren’t even handed over (`placeImages` compares `contentEpoch`): measuring fails then, because the reset released the page’s images,
   but saying the image is damaged, or that the entry changed, would be wrong.
+  Insertions are carried out one at a time, in the order they were started (`placing` in `actions.ts`): two of them at the same spot keep their order whichever image is ready first,
+  and one that fails doesn’t hold up the next. When the main process asks for the last changes before closing, the answer waits until the images being placed are in the text (section 5).
 - **A table keeps its column widths as proportions.** `prosemirror-tables` provides cell selection, moving between cells and the row, column, merge and split commands.
   Its own column resizing stores pixel widths and lets a table grow past the text column; here the table stores each column’s share (`widths`), lays out with `table-layout: fixed`,
   and dragging a column line moves width from one column to its neighbour, so the table keeps its width. A new column takes the width of the one it was added next to, and the others give way proportionally;

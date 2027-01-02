@@ -444,3 +444,92 @@ describe('迟到的同步结果', () => {
     expect(controller.getSnapshot().canUndo).toBe(false); // 还原之后撤销历史从头算
   });
 });
+
+describe('主进程要关这个文件（关文件、关窗口、退出）', () => {
+  it('它说马上要关：页面从这一刻锁住，到真的关掉为止什么都做不了；它说不关了，就照常用', async () => {
+    rig = await bootRenderer();
+    const { main, actions, controller, getState } = rig;
+    await actions.newArticle();
+    const a = rig.current();
+    typeText(controller, '存过的。');
+    await main.settle();
+    expect(await actions.saveFile()).toBe(true);
+
+    // 马上要关：先锁住，再来收最后的修改
+    typeText(controller, '锁住之前刚打的字');
+    main.emit('closing', true);
+    expect(await main.requestFlush()).toBe(false);
+    expect(getState().busy).toBe('closing');
+    expect(main.text(a)).toBe('存过的。锁住之前刚打的字'); // 已经在屏幕上的字都交出来了
+    await actions.newArticle();
+    await actions.runCommand('newArticle');
+    await actions.runCommand('revert');
+    expect(getState().articles.size).toBe(1);
+    expect(rig.current()).toBe(a);
+
+    // 收上来的有没保存的修改，得先问：不关了
+    main.emit('closing', false);
+    await main.settle();
+    expect(getState().busy).toBeNull();
+    typeText(controller, '，接着写');
+    await main.settle();
+    expect(main.text(a)).toBe('存过的。锁住之前刚打的字，接着写');
+
+    // 这回真的关了：回到欢迎页，不再锁着
+    main.emit('closing', true);
+    await main.requestFlush();
+    expect(getState().busy).toBe('closing');
+    await actions.closeFile();
+    await main.settle();
+    expect(getState()).toMatchObject({ phase: 'welcome', busy: null });
+  });
+
+  it('“放弃未保存的修改”做到一半时它说要关、又说不关了：放弃修改做完之前，页面一直锁着', async () => {
+    rig = await bootRenderer();
+    const { main, actions, controller, getState } = rig;
+    await actions.newArticle();
+    typeText(controller, '第一版');
+    await main.settle();
+    expect(await actions.saveFile()).toBe(true);
+    typeText(controller, '，不要的');
+    await main.settle();
+
+    // 主进程还原得很慢
+    const real = main.handlers.revert!;
+    let go!: () => void;
+    const slow = new Promise<void>((r) => (go = r));
+    main.handlers.revert = async () => {
+      await slow;
+      return real();
+    };
+    main.confirmAnswers.push(0); // “放弃修改”
+    const reverting = actions.revertFile();
+    await main.waitArrival('revert');
+    expect(getState().busy).toBe('reverting');
+    main.emit('closing', true);
+    await main.requestFlush();
+    expect(getState().busy).toBe('closing');
+    main.emit('closing', false);
+    await sleep(20);
+    expect(getState().busy).toBe('reverting'); // 不关了，可放弃修改还没做完
+    go();
+    await reverting;
+    await main.settle();
+    expect(getState().busy).toBeNull();
+    expect(rig.screen()).toBe('第一版');
+
+    // 反过来：说了要关之后放弃修改才做完——还锁着，等真的关掉
+    typeText(controller, '，又不要的');
+    await main.settle();
+    main.handlers.revert = real;
+    main.confirmAnswers.push(0);
+    const gate = main.gateReply('revert');
+    const again = actions.revertFile();
+    await gate.arrived;
+    main.emit('closing', true);
+    gate.release();
+    await again;
+    await main.settle();
+    expect(getState().busy).toBe('closing');
+  });
+});

@@ -682,6 +682,65 @@ it('放图片期间这篇文章进了回收站（变成只读）：不放', asyn
   void id;
 });
 
+/** 正文里的图片，按先后（它们在文件里的 id）。 */
+const imagesIn = (r: Rig): string[] => ((r.controller.editor.getJSON() as DocJson).content ?? []).flatMap((n) => (n.type === 'figure' ? [String(n.content?.[0]?.attrs?.src)] : []));
+
+it('图片还没放好，主进程就来收最后的修改（要关文件了）：手上的字先交；等图片放进正文、也交出来，才回话', async () => {
+  const { r, id, screen } = await entry('看图');
+  let decoded!: () => void;
+  fake.__jpImageDecode = new Promise<void>((res) => (decoded = res));
+  r.actions.insertImageFiles([new File([png(1)], 'a.png', { type: 'image/png' })]);
+  await r.main.settle(); // 图片存好了，正在解码（很慢）
+  typeText(r.controller, '刚打的字');
+  let answered = false;
+  const flushing = r.main.requestFlush().then(() => (answered = true));
+  await vi.waitFor(() => expect(r.main.text(id)).toBe('看图刚打的字')); // 字不用等图片
+  await r.main.settle(60);
+  // 以前：这时已经回话了。主进程看看没有别的修改，就把文件关了，那张图片再也没有下文
+  expect(answered).toBe(false);
+  decoded();
+  await flushing;
+  expect(screen()).toEqual(['p:看图', 'image[]', 'p:刚打的字']); // 图片放在当初的标记那儿
+  expect(outline(r.main.vault.getDoc(id))).toEqual(screen()); // 图片一放进去就是未保存的修改：主进程会照常询问
+  expect(r.main.vault.isDirty).toBe(true);
+});
+
+it('同一个地方先后放了两次图片，后一次的先好：正文里还是先放的在前；前一次没放成，也不耽误后一次', async () => {
+  const { r, screen } = await entry('看图', '');
+  const [first, second, third] = await Promise.all([1, 2, 3].map(async (n) => (await r.main.session.addImage(png(n))).id));
+  let decoded!: () => void;
+  fake.__jpImageDecode = new Promise<void>((res) => (decoded = res));
+  r.actions.insertImageFiles([new File([png(1)], 'a.png', { type: 'image/png' })]);
+  await r.main.settle(); // 第一张正在解码（很慢）
+  fake.__jpImageDecode = null;
+  r.actions.insertImageFiles([new File([png(2)], 'b.png', { type: 'image/png' })]);
+  await r.main.settle(); // 第二张这就好了
+  decoded();
+  await r.main.settle();
+  expect(imagesIn(r)).toEqual([first, second]); // 以前：后好的那张放在空行上面，先放的那张跟着空行到了它下面
+  r.controller.undo();
+  r.controller.undo();
+  expect(screen()).toEqual(['p:看图', 'p:']);
+
+  // 前一次的那张主进程存了半天、最后没存成；后一次的照放
+  const { addImage } = r.main.handlers;
+  let full!: () => void;
+  const slow = new Promise<void>((res) => (full = res));
+  r.main.handlers.addImage = async () => {
+    await slow;
+    throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+  };
+  r.actions.insertImageFiles([new File([png(1)], '存不下.png', { type: 'image/png' })]);
+  await r.main.waitArrival('addImage');
+  r.main.handlers.addImage = addImage!;
+  r.actions.insertImageFiles([new File([png(3)], 'c.png', { type: 'image/png' })]);
+  full();
+  await r.main.settle();
+  expect(imagesIn(r)).toEqual([third]);
+  expect(r.getState().toasts.map((t) => t.message)).toEqual([zh.figure.failed('存不下.png', zh.errors.fs.ENOSPC)]);
+  expect(pendingMarks(r)).toBe(0);
+});
+
 it('“插入图片”对话框选了好几张：出问题的那张说一声，别的照放，一起是一步撤销；取消就什么都不放', async () => {
   const { r, screen, stored } = await entry('看图');
   r.main.imageChoices.push([

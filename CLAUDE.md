@@ -55,6 +55,7 @@ The code should stay short and easy to follow. Three rules:
 - **Operations that invalidate what’s on screen must not leave an interface that can be typed into or switched until they finish**: deleting freezes that entry (`removing`);
   “Discard Unsaved Changes” locks the whole page (`store.busy`) and first waits for in-progress saves to have a result (if they didn’t succeed, nothing is discarded);
   in the main process it also waits in the same queue as saving (`FileSession.revert()`).
+  Closing a file or window locks the page too, before the main process takes its last look for changes (`closing` in `confirmCloseSession`); if that look finds some, it unlocks and asks as usual.
 - **A confirmation asks about the situation at the moment of asking**: while a prompt is open, menu commands don’t run and close / quit are abandoned (`isAsking` in `dialogs.ts`);
   after confirming, the objects to act on are checked again as they are now (permanent deletion removes only entries still in the Trash at that moment: `Vault.purgeTrashed`).
 - **As long as any change hasn’t reached the main process, the interface must not show “Saved”**, whether or not that entry is on screen (`saveStatus` in `derive.ts`):

@@ -9,7 +9,7 @@ import { expect, test, type Locator } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { chmod, readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { createFile, doc, launch, MOD, openFile, save, sendCommand, writeArticle, writePng, type Running } from './helpers';
+import { clickWindowClose, createFile, doc, launch, MOD, openFile, save, sendCommand, windowCount, writeArticle, writePng, type Running } from './helpers';
 
 let r: Running;
 let r2: Running | undefined;
@@ -955,6 +955,42 @@ test('还没保存的图片一时读不出来：保存不成，说出原因，�
   await save(r);
   expect(await unsaved()).toEqual([]); // 搬进文件里了
   expect((await stored(r, (await imageIds(r))[1]!)).bytes.equals(second.bytes)).toBe(true);
+});
+
+test('图片还没放好就关窗口：等它放进正文，照常问要不要保存；存了，重新打开图片在', async () => {
+  const { page } = r;
+  await writeArticle(r, '旅行', '今天的照片：');
+  await save(r);
+  // 量图片有多大（要解码）慢下来——真实情况：照片很大
+  await page.evaluate(() => {
+    const w = window as unknown as { __decoding: Promise<void>; __decoded: () => void };
+    w.__decoding = new Promise<void>((res) => (w.__decoded = res));
+    const decode = HTMLImageElement.prototype.decode;
+    HTMLImageElement.prototype.decode = async function (this: HTMLImageElement) {
+      await w.__decoding;
+      return decode.call(this);
+    };
+  });
+  const { path, bytes } = await photo(r);
+  await insertPhoto(r, path);
+  await expect(doc(r).locator('.jp-pending')).toHaveCount(1); // “正在放入图片…”
+  await r.queueAnswer(0); // “要保存吗”：保存
+  await clickWindowClose(r);
+  await page.waitForTimeout(400);
+  // 以前：窗口这就关了，什么都没问，那张图片再也没有下文
+  expect(await windowCount(r)).toBe(1);
+  expect(await r.shownMessages()).toEqual([]);
+  await page.evaluate(() => (window as unknown as { __decoded: () => void }).__decoded());
+  await expect.poll(() => windowCount(r).catch(() => 0)).toBe(0);
+  expect((await r.shownMessages()).map((m) => m.message)).toEqual(['“日记”有未保存的更改，要保存吗？']);
+  await r.close();
+
+  r2 = await launch({ dir: r.dir });
+  await openFile(r2);
+  await expect(r2.page.getByTestId('dlg-recovery')).toHaveCount(0);
+  await expect.poll(() => blocks(r2!)).toEqual(['p:今天的照片：', 'image[]', 'p:']);
+  const [id] = await imageIds(r2);
+  expect((await stored(r2, id!)).bytes.equals(bytes)).toBe(true);
 });
 
 test('历史版本的预览里照样显示图片', async () => {

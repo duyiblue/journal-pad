@@ -398,7 +398,8 @@ export function attachSession(ctx: WindowCtx, session: FileSession): void {
 async function detachSession(ctx: WindowCtx, mode: 'discard' | 'keep'): Promise<void> {
   const s = ctx.session;
   ctx.session = null;
-  if (s) await s.close(mode);
+  // 页面这时已经锁住、等着关了（见 confirmCloseSession）：收尾出了错也得关成，不能把人留在一个锁着的页面上
+  if (s) await s.close(mode).catch((err: unknown) => logError('session.close', err));
   refresh(ctx);
 }
 
@@ -484,7 +485,17 @@ export async function confirmCloseSession(ctx: WindowCtx): Promise<boolean> {
       if (ctx.session !== s) return ctx.session === null;
       unsyncedAccepted = true;
     }
-    if (s.recoveryInfo || !s.vault.isDirty) break;
+    if (s.recoveryInfo) break;
+    if (!s.vault.isDirty) {
+      // 没有要问的，这就关。可从收完修改到真的关掉还有一小会儿（要清恢复数据，磁盘慢时更久），这期间打的字谁也收不到：
+      // 先让页面锁住，再收一次。真收上来了刚打的字（或者这次没收成），就解锁，回到开头照常询问。
+      sendEvent(ctx, 'closing', true);
+      const last = await requestFlush(ctx);
+      if (ctx.session !== s) return ctx.session === null;
+      if (!s.vault.isDirty && (unsyncedAccepted || last === 'done' || last === 'gone')) break;
+      sendEvent(ctx, 'closing', false);
+      continue;
+    }
 
     focusWindow(ctx.win);
     const m = t();
@@ -496,7 +507,10 @@ export async function confirmCloseSession(ctx: WindowCtx): Promise<boolean> {
       defaultId: 0,
       cancelId: 2,
     });
-    if (choice === 1) break;
+    if (choice === 1) {
+      sendEvent(ctx, 'closing', true); // 不保存：这就关，页面不再接着收字
+      break;
+    }
     // 只有明确点了“保存”才写文件。点“取消”、或者询问框被系统收走（例如这时又按了退出），都是“先不关”。
     if (choice !== 0) return false;
     if (!(await saveWithPrompts(ctx))) return false;

@@ -33,6 +33,7 @@ import {
   toast,
   useStore,
   type AppState,
+  type BusyKind,
   type CitedList,
   type PromptText,
 } from './store';
@@ -109,9 +110,15 @@ export async function bootApp(): Promise<void> {
     if (getState().info) setState({ info });
   });
   bridge.on('flush', (token) => {
+    // 手上的先交。还有图片正在放的（placing），等它们放进正文再交一次：图片一放进去就是未保存的修改，主进程会照常询问。
     // 交完之后顺便告诉主进程：手里是否还有怎么也交不出去的修改（关闭之前它要据此提醒用户）。
-    void controller.flush().finally(() => bridge.flushDone(token, controller.hasUnsynced));
+    void controller
+      .flush()
+      .then(() => placing)
+      .then(() => controller.flush())
+      .finally(() => bridge.flushDone(token, controller.hasUnsynced));
   });
+  bridge.on('closing', setClosing);
   bridge.on('session-closed', () => void leaveSession());
   bridge.on('notice', (n) => toast(n.message, n.level === 'warn' ? 'warn' : 'info'));
   bridge.on('language', (lang) => showLanguage(lang));
@@ -237,7 +244,37 @@ export async function submitChangePassword(oldPassword: string, newPassword: str
   if (choice === 0) await api.showBackups();
 }
 
+/** 页面现在因为哪几件事锁着（store.busy 是其中最后来的那件）。两件可以同时有：都做完了才解锁。 */
+const locks = new Set<BusyKind>();
+
+function lockPage(kind: BusyKind, on: boolean): void {
+  if (on) locks.add(kind);
+  else locks.delete(kind);
+  setState({ busy: [...locks].at(-1) ?? null });
+}
+
+/** 主进程说要关之前，输入焦点在哪儿。 */
+let focusBeforeClosing: HTMLElement | null = null;
+
+/**
+ * 主进程说这个文件（窗口）马上要关了；on 是 false：又不关了（收上去的修改得先问要不要保存）。
+ * 从它收完最后的修改到真的关掉还有一小会儿，这期间打的字谁也收不到，所以页面先锁住：焦点和光标都收起来，它接着来收的就是全部了。
+ */
+function setClosing(on: boolean): void {
+  if (on) {
+    focusBeforeClosing = document.activeElement as HTMLElement | null;
+    controller.finishNote(); // 批注写到哪儿算哪儿：不然焦点一走，删空了的那条会弹出来问要不要删
+    releaseFocus();
+  }
+  lockPage('closing', on);
+  if (on) return;
+  // 不关了：光标放回原处（等页面解了锁）
+  const back = focusBeforeClosing;
+  setTimeout(() => (back?.closest('.jp-doc') ? controller.focus() : back?.focus()), 0);
+}
+
 async function leaveSession(): Promise<void> {
+  lockPage('closing', false);
   controller.reset();
   clearSession();
   await refreshRecent();
@@ -376,7 +413,7 @@ export async function revertFile(): Promise<void> {
   const keep = getState().currentId;
   // 页面一锁住，输入焦点就没了：原来光标在正文里的话，做完之后把它放回去。
   const wasWriting = typeof document !== 'undefined' && !!document.activeElement?.closest?.('.jp-doc');
-  setState({ busy: 'reverting' });
+  lockPage('reverting', true);
   /** 什么都没动就收场（屏幕上还是原来那一篇）：解锁之后把光标放回正文。 */
   const leaveAsIs = (): void => {
     if (wasWriting) setTimeout(() => requestFocus('body'), 0);
@@ -413,7 +450,7 @@ export async function revertFile(): Promise<void> {
     controller.reset();
     setState({ currentId: null, titleDraft: '', findSeed: null });
   } finally {
-    setState({ busy: null });
+    lockPage('reverting', false);
   }
   if (!getState().info) return;
   if (keep && getState().articles.has(keep)) await selectArticle(keep, wasWriting ? { focus: 'body' } : {});
@@ -1293,12 +1330,16 @@ export function closeFind(): void {
 // 图片、表格
 // ---------------------------------------------------------------------------
 
+/** 正在放的图片，放完了才算完（见 placeImages）。主进程来收最后的修改时要等它（见 bootApp 里的 flush）。 */
+let placing: Promise<void> = Promise.resolve();
+
 /**
  * 把图片放进正文。调用之前已经在放的地方做了“正在放入图片…”的标记（controller.beginInsert，凭 token 找回）；
  * 这里一张张交给主进程存好（load）、量出大小，再一起放在标记那时所在的地方，一步撤销。
  * 哪一张出了问题（格式不认识、太大、读不出来……）就说一声，别的照放；期间换了一篇文章，就都不放，也说一声。
+ * 一次一次来，前一次放完才轮到后一次：同一个地方先后放的两次，不管哪次的图片先好，先放的都在前。
  */
-async function placeImages(token: number, jobs: { name: string; load: () => Promise<ImageInfo> }[]): Promise<void> {
+function placeImages(token: number, jobs: { name: string; load: () => Promise<ImageInfo> }[]): Promise<void> {
   const ready: { id: string; width: number; height: number }[] = [];
   const failed: string[] = [];
   const m = t().figure;
@@ -1306,23 +1347,27 @@ async function placeImages(token: number, jobs: { name: string; load: () => Prom
   // 而且什么都不用说——这时量图片多半会失败（之前取来的图片都放掉了），但那不是图片坏了；也不是“换了一篇文章”。
   const epoch = controller.contentEpoch;
   const replaced = (): boolean => controller.contentEpoch !== epoch;
-  for (const job of jobs) {
-    if (replaced()) break;
-    try {
-      const { id } = await job.load();
-      const size = await measureImage(id);
-      if (size) ready.push({ id, ...size });
-      else failed.push(m.failed(job.name, m.unreadable));
-    } catch (err) {
-      if (errorCode(err) === null) reportError('image', err);
-      failed.push(m.failed(job.name, errorMessage(err)));
+  const run = placing.then(async () => {
+    for (const job of jobs) {
+      if (replaced()) break;
+      try {
+        const { id } = await job.load();
+        const size = await measureImage(id);
+        if (size) ready.push({ id, ...size });
+        else failed.push(m.failed(job.name, m.unreadable));
+      } catch (err) {
+        if (errorCode(err) === null) reportError('image', err);
+        failed.push(m.failed(job.name, errorMessage(err)));
+      }
     }
-  }
-  if (replaced()) return controller.cancelInsert(token);
-  const result = controller.finishInsert(token, ready);
-  for (const message of failed) toast(message, 'warn');
-  if (result === 'moved' && ready.length) toast(m.notInserted, 'warn');
-  if (result === 'readonly' && ready.length) toast(m.notInsertedReadonly, 'warn');
+    if (replaced()) return controller.cancelInsert(token);
+    const result = controller.finishInsert(token, ready);
+    for (const message of failed) toast(message, 'warn');
+    if (result === 'moved' && ready.length) toast(m.notInserted, 'warn');
+    if (result === 'readonly' && ready.length) toast(m.notInsertedReadonly, 'warn');
+  });
+  placing = run.catch(() => undefined); // 这一次出了岔子，也不耽误后面的
+  return run;
 }
 
 /** 工具栏上的图片按钮、菜单“插入 › 图片…”：选几张图片放进来。 */
