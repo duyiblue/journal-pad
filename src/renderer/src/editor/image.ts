@@ -17,7 +17,7 @@ import { t } from '../../../shared/i18n';
 import { hasContent } from '../../../shared/text';
 import type { DocJson } from '../../../shared/types';
 import { addResizeHandles, figurePosOf, onFigureControl } from './figure';
-import { acquireImage, carryImage, claimImage } from './images';
+import { acquireImage, carryImage, claimImage, dropLostImages } from './images';
 
 /** 粘贴、拖进正文的图片文件交给谁（由 EditorController 提供）。at：放在哪儿（拖进来的放在松开鼠标的地方），省略就是光标处。 */
 export interface ImageHost {
@@ -29,6 +29,12 @@ const live = new Set<ImageView>();
 
 export function relabelImages(): void {
   for (const view of live) view.relabel();
+}
+
+/** 存过盘了：文件里已经没有的图片，正显示着的当场改成“图片缺失”（见 images.ts 的 dropLostImages）。 */
+export async function recheckImages(): Promise<void> {
+  const lost = new Set(await dropLostImages());
+  for (const view of live) if (lost.has(view.src)) view.reload();
 }
 
 class ImageView implements NodeView {
@@ -70,15 +76,27 @@ class ImageView implements NodeView {
     this.observer.observe(this.dom);
   }
 
+  get src(): string {
+    return String(this.node.attrs.src);
+  }
+
   private load(): void {
     if (this.destroyed || this.held) return;
     this.observer?.disconnect();
-    const held = (this.held = acquireImage(String(this.node.attrs.src)));
+    const held = (this.held = acquireImage(this.src));
     void held.url.then((url) => {
       if (this.held !== held) return;
       this.dom.classList.toggle('missing', url === null);
       if (url) this.img.src = url;
     });
+  }
+
+  /** 已经取来的那一张不作数了（换了一张，或者文件里没有它了）：重新取。 */
+  reload(): void {
+    this.held?.release();
+    this.held = null;
+    this.img.removeAttribute('src');
+    this.load();
   }
 
   /** 图片读进来之前就按它的大小占好地方（宽度不超过正文那一栏，高度按比例）。 */
@@ -98,12 +116,7 @@ class ImageView implements NodeView {
     const changed = node.attrs.src !== this.node.attrs.src;
     this.node = node;
     this.size();
-    if (changed) {
-      this.held?.release();
-      this.held = null;
-      this.img.removeAttribute('src');
-      this.load();
-    }
+    if (changed) this.reload();
     return true;
   }
 

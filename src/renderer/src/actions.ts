@@ -15,6 +15,7 @@ import { linesOf, type ShotRow } from './chatShot';
 import { NEW_CHAT } from './editor/chat';
 import { brief, refreshCitations, type CiteSource } from './editor/citation';
 import { controller, type ToggleCommand } from './editor/controller';
+import { recheckImages } from './editor/image';
 import { measureImage } from './editor/images';
 import { fieldUndo, inNativeField, inTitleOrNote } from './fieldHistory';
 import { applyDocumentLang } from './i18n';
@@ -316,6 +317,7 @@ function handOverToSave(): Promise<void> {
 function applySaveResult(result: SaveResult): void {
   applyChange({ info: result.info, articles: result.articles, categories: result.categories, tags: result.tags });
   setState({ savedFlashAt: Date.now() });
+  void recheckImages();
 }
 
 /**

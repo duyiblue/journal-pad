@@ -341,6 +341,7 @@ export class FakeMain {
       return { added, failed };
     },
     getImage: (id: string) => this.need().readImage(id),
+    lostImages: (ids: string[]) => this.need().lostImages(ids),
     saveImage: async (id: string) => {
       await this.need().readImage(id, true);
       this.savedImages.push(id);

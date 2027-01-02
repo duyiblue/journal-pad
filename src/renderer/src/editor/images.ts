@@ -59,6 +59,11 @@ export function acquireImage(id: string): { url: Promise<string | null>; release
   };
 }
 
+function drop(id: string, e: Entry): void {
+  entries.delete(id);
+  void e.url.then((url) => url && URL.revokeObjectURL(url));
+}
+
 /** 没人用着的图片占的内存太多了：从最久没用的放起。 */
 function trim(): void {
   let total = 0;
@@ -67,10 +72,24 @@ function trim(): void {
   const idle = [...entries].filter(([, e]) => e.users === 0).sort((a, b) => a[1].used - b[1].used);
   for (const [id, e] of idle) {
     if (total <= KEEP_BYTES) break;
-    entries.delete(id);
+    drop(id, e);
     total -= e.bytes;
-    void e.url.then((url) => url && URL.revokeObjectURL(url));
   }
+}
+
+/**
+ * 存过盘了，问一声主进程：这里留着的图片，文件里还有没有。没有了的放掉（再要用就重新取，取不到），返回它们的 id。
+ * 用过一张图片的文章都永久删除了，这次保存之后文件里就没有它了；这里还留着的话，粘贴、重做回来的那一张看着好好的，
+ * 重新打开文件才显示“图片缺失”。
+ */
+export async function dropLostImages(): Promise<string[]> {
+  if (!entries.size) return [];
+  const lost = await api.lostImages([...entries.keys()]).catch(() => []); // 文件这就关了：不用问了
+  for (const id of lost) {
+    const e = entries.get(id);
+    if (e) drop(id, e);
+  }
+  return lost;
 }
 
 /**

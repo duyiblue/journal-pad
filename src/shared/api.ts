@@ -98,6 +98,8 @@ export interface InvokeApi {
   chooseImages(): { added: (ImageInfo & { name: string })[]; failed: { name: string; message: string }[] };
   /** 取一张图片来显示。HEIC 照片浏览器显示不了，给的是跟着它存的那份 JPEG。 */
   getImage(id: string): { type: ImageType; bytes: Uint8Array };
+  /** 这些图片里已经取不到了的（id）。 */
+  lostImages(ids: string[]): string[];
   /** “图片另存为…”：弹出保存对话框，把原图存出去。返回是否存了。 */
   saveImage(id: string): boolean;
   /** 认出一张图片上的字，一行一行的（只在 macOS 上能用，在本机算，不联网）。图片不存进文件。 */

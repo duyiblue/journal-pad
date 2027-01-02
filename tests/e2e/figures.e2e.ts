@@ -845,6 +845,56 @@ test('复制粘贴：这个窗口里复制的物体粘贴回来，图片还在�
   expect(await doc(r).locator('.jp-figure').count()).toBe(2);
 });
 
+test('复制了一张图片，它所在的文章永久删除、存了盘：粘贴、重做回来的当场就是“图片缺失”，不装作图片还在', async () => {
+  const { page } = r;
+  await writeArticle(r, '留下的', '开头');
+  await writeArticle(r, '有图的', '');
+  const { path } = await photo(r);
+  await insertPhoto(r, path);
+  await shown(r);
+  await doc(r).locator('.jp-image').click();
+  const copied = await copy(r);
+  /** 粘贴。saving：先按下保存，同一拍里粘贴——保存已经把正文拿走了，图片是它写盘的那一会儿才放进来的。 */
+  const paste = (saving = false): Promise<void> =>
+    doc(r).evaluate(
+      (el, { html, text, saving }) => {
+        if (saving) window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true }));
+        const data = new DataTransfer();
+        data.setData('text/html', html);
+        data.setData('text/plain', text);
+        el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+      },
+      { ...copied, saving },
+    );
+  await sendCommand(r, 'trashArticle');
+  await page.getByTestId('nav-trash').click();
+  await r.queueAnswer(0);
+  await page.getByTestId('empty-trash').click();
+  await page.getByTestId('nav-all').click();
+  await expect(page.getByTestId('title-input')).toHaveValue('留下的');
+  await doc(r).locator('p').click();
+  await page.keyboard.press(END);
+
+  const image = doc(r).locator('.jp-image');
+  await paste(true);
+  await expect(image).toHaveClass(/missing/);
+  await expect(image.locator('.jp-image-missing')).toBeVisible();
+  await sendCommand(r, 'undo');
+  await expect(image).toHaveCount(0);
+  await sendCommand(r, 'redo');
+  await expect(image).toHaveClass(/missing/);
+  await paste();
+  await expect(image).toHaveCount(2);
+  await expect(image.last()).toHaveClass(/missing/);
+  // 文件里确实没有它：保存、重新打开，还是这样
+  await save(r);
+  await sendCommand(r, 'closeFile');
+  await openFile(r);
+  await page.getByTestId('article-row').first().click();
+  await expect(image).toHaveCount(2);
+  await expect(image.first()).toHaveClass(/missing/);
+});
+
 test('网页来的内容粘贴、拖进物体里：列表在格子里是几段，在题注里是几行；表格放在物体后面；物体不会断开，每一样撤销一步就回去', async () => {
   const { page } = r;
   await writeArticle(r, '行程', '前面这段');

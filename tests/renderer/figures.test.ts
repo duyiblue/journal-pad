@@ -557,6 +557,40 @@ it('图片找不到了（“图片缺失”）之后重新放同一张进来：�
   void id;
 });
 
+it('用过一张图片的文章永久删除了、存了盘：页面上留着的它不再作数，再用就是“图片缺失”；别的图片照旧，不重新取', async () => {
+  const { r } = await entry('留下的');
+  const kept = await insertImage(r, 1);
+  const { id } = await entry('要删的');
+  const gone = await insertImage(r, 2);
+  await r.main.settle();
+  const { acquireImage } = await import('../../src/renderer/src/editor/images');
+  const fetched = (): number => r.main.log.filter((line) => line.startsWith('> getImage')).length;
+  // 两张都显示过：页面上留着
+  for (const image of [kept, gone]) {
+    const shown = acquireImage(image);
+    expect(await shown.url).not.toBeNull();
+    shown.release();
+  }
+  expect(fetched()).toBe(2);
+  await r.actions.trashArticle(id);
+  r.main.confirmAnswers.push(0);
+  await r.actions.purgeArticle(id);
+  // 还没存盘，文件里还有它。保存写到一半时又用上了它（粘贴、重做回来的）：正用着的也一样不作数
+  const save = r.main.gateReply('save');
+  const saving = r.actions.saveFile();
+  await save.arrived;
+  const pasted = acquireImage(gone);
+  expect(await pasted.url).not.toBeNull();
+  save.release();
+  await saving;
+  await r.main.settle();
+  expect(await acquireImage(gone).url).toBeNull();
+  expect(fetched()).toBe(3);
+  expect(await acquireImage(kept).url).not.toBeNull();
+  expect(fetched()).toBe(3);
+  pasted.release();
+});
+
 it('主进程存不下这张图片（磁盘满了）：粘贴的图片不放，说明原因，“正在放入”的标记也不留下', async () => {
   const { r, screen, stored } = await entry('满了');
   r.main.handlers.addImage = () => {

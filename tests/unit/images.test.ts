@@ -1126,6 +1126,33 @@ describe('FileSession：图片', () => {
     expect(background).toEqual(['image']);
     expect((await onDisk()).index.assets.map((x) => x.id)).toEqual([a, kept]);
     expect(s.vault.getDoc(id)).toEqual(withImages(a, b, c)); // 正文没有动，丢了的那张显示成“图片缺失”
+    expect(s.lostImages([a, b, c])).toEqual([kept === c ? b : c]);
+    await s.close('discard');
+  });
+
+  it('界面问哪些图片取不到了：用过它的文章都永久删除了的，存盘之前还在，存了盘就没有了；别的都在', async () => {
+    const { s, cat, id, a } = await seed();
+    const unused = await add(s, 2);
+    const b = await add(s, 3);
+    const other = s.vault.createArticle({ categoryId: cat, doc: withImages(b) }, T0).id;
+    s.vault.trash([id], T0 + 1);
+    s.vault.purgeTrashed([id]);
+    s.noteMutation();
+    const never = 'AAAAAAAAAAAAAAAAAAAAAA';
+    expect(s.lostImages([a, unused, b, never])).toEqual([never]);
+    // 正写着盘，别的文章又用上了它：这一版文件里已经没有它，也取不到了；下次保存时说一声
+    const write = holdNextWrite();
+    const saving = s.save();
+    await write.arrived;
+    s.vault.updateArticle(other, { doc: withImages(b, a) }, T0 + 2);
+    write.release();
+    await saving;
+    expect(s.lostImages([a, unused, b, never])).toEqual([a, never]);
+    expect(await rejection(s.readImage(a))).toBe('NOT_FOUND');
+    expect(background).toEqual([]);
+    await s.save();
+    expect(background).toEqual(['image']);
+    expect((await onDisk()).index.assets.map((x) => x.id)).toEqual([b]);
     await s.close('discard');
   });
 

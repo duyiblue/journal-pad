@@ -70,6 +70,10 @@ export class ImageStore {
     this.places.delete(id);
   }
 
+  has(id: string): boolean {
+    return this.places.has(id);
+  }
+
   /** 只留下还认得的那些图片。 */
   retain(known: (id: string) => boolean): void {
     for (const id of [...this.places.keys()]) if (!known(id)) this.places.delete(id);

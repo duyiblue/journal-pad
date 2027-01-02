@@ -424,6 +424,10 @@ export function registerIpc(deps: Deps): void {
       return need(ctx).readImage(str(id));
     },
 
+    lostImages(ctx, ids) {
+      return need(ctx).lostImages(strList(ids));
+    },
+
     async saveImage(ctx, id) {
       const { type, bytes } = await need(ctx).readImage(str(id), true);
       const path = await pickImageSavePath(ctx.win, `${t().files.imageName}.${IMAGE_EXTENSIONS[type]}`);

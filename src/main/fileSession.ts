@@ -708,6 +708,12 @@ export class FileSession {
     return { type: image.type, bytes: new Uint8Array(found.original) };
   }
 
+  /** ids 里已经取不到了的图片：用过它的文章都永久删除了、存过盘了，或者它的字节找不到了。 */
+  lostImages(ids: readonly string[]): string[] {
+    this.assertOpen();
+    return ids.filter((id) => !this.vault.hasImage(id) || !this.images.has(id));
+  }
+
   private forgetImage(id: string): void {
     this.images.forget(id);
     this.vault.forgetImage(id);

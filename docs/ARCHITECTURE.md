@@ -628,6 +628,9 @@ These were all learned the hard way; please keep them when changing the interfac
   which each record names, so nothing has to be decompressed to find them; an image that was inserted and then undone, or whose last version was thinned away, is simply left out.
   The interface gets an image’s bytes from the main process only when the image comes near the visible part of the page, turns them into a `blob:` URL (`editor/images.ts`),
   and lets go of images no node uses once they take more than 256 MB.
+  *What it holds can go stale at a save.* An image whose every user was deleted permanently is gone from the file with the next save; a copy still held on the page would make a paste or a redo of it look fine until the file is opened again.
+  So after every save the interface asks which of the images it holds can no longer be had (`lostImages`), lets go of those, and the ones on screen turn into “Image missing” at once (`recheckImages`), also one that was pasted while that save was being written.
+  Simply dropping everything not on screen would do as well, but then going back to an entry with photos after each save decodes them again: 0.15 to 0.3 s for a screenful of 12-megapixel JPEGs, against a few milliseconds.
 - **An image is encrypted once, and saving never touches the ones already in the file.** Photos are kept at their original size, so a file can hold many gigabytes of them.
   In the first format everything was one ciphertext: changing one character meant encrypting, writing and checking every photo again (1.4 s with 1.7 GB of them, and four times that much memory),
   and because the whole file was decrypted in one piece, the images had to be capped at 1.75 GB. Now each image is sealed with a random key of its own the moment it is added (`sealImage`),
