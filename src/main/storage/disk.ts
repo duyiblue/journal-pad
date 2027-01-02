@@ -78,7 +78,9 @@ export class OpenFile {
     } catch {
       return false;
     }
-    if (this.handle !== dead || !(await this.looksSame(handle).catch(() => false))) {
+    const same = await this.looksSame(handle).catch(() => false);
+    // 核对的这一会儿，同时在读的另一处也许已经换上了它重新打开的，文件也许关了：那就不要这一个。
+    if (this.handle !== dead || !same) {
       await handle.close();
       return this.handle !== null && this.handle !== dead;
     }

@@ -816,6 +816,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   `images-model.test.ts` does all of that at random against a real file (including failed writes, a file deleted or replaced behind the app’s back, a disk that can’t clone, and days going by)
   and checks after every step that every image is still there byte for byte, and at the end that nothing was left behind: temporary files, recovery files, open files.
   Run more with `IMAGES_SEEDS=200 npx vitest run tests/unit/images-model.test.ts`, and replay one with `IMAGES_ONLY=<seed>`.
+  `disk.test.ts` counts file handles when a file that is kept open has to be opened again (an external disk unplugged and plugged back in): with several readers at once, or a close in the middle, none may be left open.
   `link.test.ts` covers what counts as an address, how it is completed, and which ones can be opened.
   `cite.test.ts` covers citations read backwards: which entries a text cites and where (in every kind of block), the metadata through edits, saving, a crash and a discard, and an entry whose text can’t be read.
   `notes.test.ts` covers notes in the main process: they change neither the modification time nor the versions nor the word count, but are unsaved until saved and come back after a crash; blank drafts, the Trash, invalid input, files of the earlier payload versions, search, and the words written each day.
