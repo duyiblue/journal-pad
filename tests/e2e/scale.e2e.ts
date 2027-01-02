@@ -144,3 +144,38 @@ test('一万篇文章的文件：打开、浏览、检索、保存都保持流�
     await r2.cleanup();
   }
 });
+
+test('滚到下面再换排序、换方向：就在那一下回到顶上，画着的是头几行，中间没有空着的一拍', async () => {
+  r = await launch();
+  const { page } = r;
+  await openFile(r, generateFile(r, 300), 'correct-horse-battery');
+  await expect(page.getByTestId('list-count')).toHaveText('300 篇');
+  const list = page.getByTestId('article-list');
+  /** 滚到底，等画出来，再换排序（或者方向）：就在那一下，列表滚在哪儿、眼前画着几行。 */
+  const fromBottom = async (change: 'words' | 'direction'): Promise<{ scrollTop: number; rows: number }> => {
+    await list.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+    await expect(page.getByTestId('article-row').last()).toBeInViewport();
+    return list.evaluate(async (el, change) => {
+      const sortKey = document.querySelector<HTMLSelectElement>('[data-testid="sort-key"]')!;
+      if (change === 'direction') document.querySelector<HTMLElement>('[data-testid="sort-dir"]')!.click();
+      else {
+        sortKey.value = change;
+        sortKey.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      await Promise.resolve(); // 界面这就改好了；浏览器还没有机会重画，也没有机会告诉页面“滚动了”
+      const { top, bottom } = el.getBoundingClientRect();
+      const inView = [...el.querySelectorAll('[data-testid="article-row"]')].filter((row) => {
+        const box = row.getBoundingClientRect();
+        return box.bottom > top && box.top < bottom;
+      });
+      return { scrollTop: el.scrollTop, rows: inView.length };
+    }, change);
+  };
+  for (const change of ['words', 'direction'] as const) {
+    const now = await fromBottom(change);
+    expect(now.scrollTop, change).toBe(0);
+    expect(now.rows, change).toBeGreaterThan(3);
+  }
+});

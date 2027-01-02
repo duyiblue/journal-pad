@@ -192,8 +192,10 @@ export function ArticleList(): React.JSX.Element {
   }, []);
 
   // 换了排序方式：从头看起。停在原来的位置的话，眼前只是中间不相干的一段，看不到最新的、最长的那几篇。
-  useEffect(() => {
+  // 记着的位置也当场归零，赶在画出来之前：等滚动事件来改，中间那一拍画的还是原来位置上的几行，顶上是空的。
+  useLayoutEffect(() => {
     if (listRef.current) listRef.current.scrollTop = 0;
+    setScrollTop(0);
   }, [sortKey, sortDesc]);
 
   // 选中的文章不在可视范围内时，滚到能看见的位置。
