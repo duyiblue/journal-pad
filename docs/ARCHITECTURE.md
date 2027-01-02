@@ -84,6 +84,8 @@ when the user leaves it (switches to another entry), the interface asks the main
 `discardBlankDrafts`): the word count in the interface may be stale and mustn’t be used to delete anything. Once it has a single character, a title,
 or any changed metadata, it’s an ordinary new entry, **and stays one even if all the text is deleted later**: it has undo history,
 the user most likely just wants to rewrite it, and it mustn’t be wiped out together with its undo history while they glance at another entry.
+For that the main process has to have seen the content, so the interface hands over the first content of an empty text at once instead of after the usual pause
+(`markDocPending`): a passage pasted and deleted again within a third of a second used to go by unseen, and the entry was removed as blank.
 (Content consisting only of spaces, empty lines or empty lists doesn’t count as “having had content”.
 A citation, a horizontal line or an object (an image, a table, a chat) does: an entry holding nothing else has no words, but it is not blank; `hasContent` in `src/shared/text.ts`, used by both processes.)
 
@@ -139,6 +141,8 @@ How it’s done (`EditorController.open(id, onShow)` and `actions.selectArticle`
 - Returning to an entry that was open before reuses its editing state (cursor, full undo history), but first checks that it matches the content in the main process, text and notes separately;
   if it doesn’t, the main process wins. The stashed state doesn’t keep find highlights (`stripFind`),
   nor the passage that was marked after following a citation (`stripPassage`).
+  States are kept for the 120 entries opened last. Beyond that, the ones without undo history go first (`stashCurrent`):
+  leafing through many entries must not cost an unsaved one its undo history, which may hold words that are nowhere else.
 - If fetching the content fails: report the error; the screen still shows the previous entry and nothing changes.
 
 ### Sync failures

@@ -270,6 +270,8 @@ export class EditorController {
   private pendingTitle: string | null = null;
   private syncTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingSince = 0;
+  /** 屏幕上这篇的正文到现在还一直空着（见 markDocPending）。 */
+  private blank = true;
   private inflight: Promise<void> = Promise.resolve();
   /** 交出去了、还没有回执的同步有几次。 */
   private sending = 0;
@@ -553,7 +555,10 @@ export class EditorController {
     // 只读状态（回收站里的文章、含未知内容而降级打开的文章）下，正文的任何变化都不往回写。
     if (this.currentId === null || !this.editor.isEditable) return;
     this.pendingDoc = true;
-    this.scheduleSync();
+    // 空着的正文头一回有了内容：这就交过去，不等那一小会儿。主进程见过它有内容，才不会把它当成没人碰过的空白草稿清掉——
+    // 不然写了一大段、马上又全删掉就去看别的文章，它一个字都没见过，整篇连同撤销历史就没了。
+    if (this.blank && !(this.blank = isBlankDoc(this.editor.state.doc))) void this.flush();
+    else this.scheduleSync();
   }
 
   /** 标题输入框的内容变了。 */
@@ -705,11 +710,13 @@ export class EditorController {
     // 正开着的、改一条消息的日期和时间的输入框也收起来。
     this.stash.set(id, { state: stripTimeEdit(stripPending(stripPassage(stripFind(this.editor.state)))), scrollTop: this.scroller?.scrollTop ?? 0 });
     for (const [token, pending] of this.inserts) if (pending.articleId === id) this.inserts.delete(token);
-    if (this.stash.size <= STASH_LIMIT) return;
-    for (const key of [...this.stash.keys()]) {
-      if (this.stash.size <= STASH_LIMIT) break;
-      // 没同步成功的不能扔：暂存的状态是它最新内容的唯一一份。
-      if (key !== id && !this.unsynced.has(key)) this.stash.delete(key);
+    // 记得太多了：从最久没打开的扔起。先扔只是看过的；还不够，才扔有撤销历史的——那里面可能有没保存过、别处找不回来的字。
+    for (const spare of [true, false]) {
+      for (const [key, { state }] of [...this.stash]) {
+        if (this.stash.size <= STASH_LIMIT) return;
+        // 没同步成功的不能扔：暂存的状态是它最新内容的唯一一份。
+        if (key !== id && !this.unsynced.has(key) && !(spare && undoDepth(state) + redoDepth(state) > 0)) this.stash.delete(key);
+      }
     }
   }
 
@@ -738,6 +745,7 @@ export class EditorController {
     this.linkSpot = null;
     this.notesSeen = notesIn(state).placed;
     this.notesSynced = JSON.stringify(writtenNotes(state, null));
+    this.blank = isBlankDoc(state.doc);
     this.editor.view.updateState(state);
     if (this.editor.isEditable !== editable) this.editor.setEditable(editable, false);
     this.statsDoc = null;

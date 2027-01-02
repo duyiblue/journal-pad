@@ -5,7 +5,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { JournalPadError } from '../../src/shared/errors';
-import { bootRenderer, sleep, typeText, type Rig } from './harness';
+import { bootRenderer, paraDoc, sleep, typeText, type Rig } from './harness';
 
 let rig: Rig | undefined;
 afterEach(async () => {
@@ -120,6 +120,40 @@ describe('切换文章', () => {
   });
 });
 
+describe('每篇文章各自的撤销历史', () => {
+  it('改了一篇还没保存，又翻看了一百多篇别的：回来还能撤销；记着的编辑状态还是不超过 120 篇', async () => {
+    const ids: string[] = [];
+    rig = await bootRenderer((main, categoryId) => {
+      for (let i = 0; i < 125; i++) ids.push(main.vault.createArticle({ categoryId, title: `第${i}篇`, doc: paraDoc(`正文${i}`) }, 1 + i).id);
+    });
+    const { actions, controller } = rig;
+    const stashed = (): number => (controller as unknown as { stash: Map<string, unknown> }).stash.size;
+    await actions.selectArticle(ids[0]!);
+    typeText(controller, '增加');
+    await controller.flush();
+    for (const id of ids.slice(1)) await actions.selectArticle(id); // 只是看
+    expect(stashed()).toBe(120);
+
+    await actions.selectArticle(ids[0]!);
+    expect(rig.screen()).toBe('增加正文0');
+    expect(controller.getSnapshot().canUndo).toBe(true); // 以前：看到第 120 篇，它的撤销历史就被挤掉了
+    controller.undo();
+    expect(rig.screen()).toBe('正文0');
+
+    // 改过的也超过了 120 篇：从最久没打开的扔起
+    for (const id of ids.slice(1, 123)) {
+      await actions.selectArticle(id);
+      typeText(controller, '改');
+    }
+    await actions.selectArticle(ids[124]!);
+    expect(stashed()).toBe(120);
+    await actions.selectArticle(ids[1]!);
+    expect(controller.getSnapshot().canUndo).toBe(false);
+    await actions.selectArticle(ids[122]!);
+    expect(controller.getSnapshot().canUndo).toBe(true);
+  });
+});
+
 describe('空白草稿', () => {
   it('离开一篇什么都没写的新文章：它被悄悄清掉', async () => {
     rig = await bootRenderer();
@@ -182,6 +216,37 @@ describe('空白草稿', () => {
     await main.settle();
     expect(rig.screen()).toBe('花了十分钟写下的一大段。');
     expect(main.text(draft)).toBe('花了十分钟写下的一大段。');
+  });
+
+  it('新文章里刚粘贴了一大段、马上又全删了，随即去看别的文章：它留着，回来按撤销，那一段还在。只敲过回车、空格的照样清掉', async () => {
+    rig = await bootRenderer();
+    const { main, actions, controller, getState } = rig;
+    const other = await write(rig, '别的文章', '参考资料');
+    await actions.newArticle();
+    const draft = rig.current();
+    typeText(controller, '刚粘贴进来的一大段。');
+    controller.closeUndoGroup(); // （粘贴本来就独立成一步撤销）
+    controller.editor.commands.selectAll();
+    controller.editor.commands.deleteSelection();
+
+    await actions.selectArticle(other); // 一刻没停：以前主进程只收到一篇空的，把它当成没人碰过的空白文章清掉了，连同撤销历史
+    await main.settle();
+    expect(getState().articles.has(draft)).toBe(true);
+    expect(main.vault.isBlankDraft(draft)).toBe(false);
+
+    await actions.selectArticle(draft);
+    controller.undo();
+    await main.settle();
+    expect(rig.screen()).toBe('刚粘贴进来的一大段。');
+    expect(main.text(draft)).toBe('刚粘贴进来的一大段。');
+
+    await actions.newArticle();
+    const blank = rig.current();
+    controller.editor.commands.splitBlock();
+    typeText(controller, '  ');
+    await actions.selectArticle(other);
+    await main.settle();
+    expect(getState().articles.has(blank)).toBe(false);
   });
 
   it('只改了日期（或标签、类别）、字还没写的新文章，离开时要留着', async () => {
