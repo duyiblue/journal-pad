@@ -37,7 +37,7 @@ test('程序被强行杀掉：重新打开时可以恢复没保存的内容', as
   await openFile(r2);
   await expect(p2.getByTestId('dlg-recovery')).toBeVisible();
   await expect(p2.getByTestId('dlg-recovery')).toContainText('2');
-  await expect(p2.getByTestId('dlg-recovery')).not.toContainText('另一个位置'); // 文件没挪过：不必说当时是在哪儿写的
+  await expect(p2.getByTestId('dlg-recovery')).not.toContainText('下面这个位置'); // 文件没挪过：不必说当时是在哪儿写的
   await r2.shot('10-recovery-dialog');
   await p2.getByTestId('recovery-apply').click();
   await expect(p2.getByTestId('dlg-recovery')).toHaveCount(0);
@@ -87,7 +87,7 @@ test('崩溃之后文件挪了位置：恢复提示里写明这些修改当时�
   r2 = await launch({ dir: r.dir });
   await openFile(r2, r.file('搬过来的.jp'));
   const dlg = r2.page.getByTestId('dlg-recovery');
-  await expect(dlg).toContainText('这些修改是在另一个位置的文件里写下的');
+  await expect(dlg).toContainText('这些修改是在下面这个位置的文件里写下的');
   await expect(dlg.locator('dd')).toHaveText(r.file());
   await r2.shot('10-recovery-elsewhere');
   await r2.page.getByTestId('recovery-apply').click();

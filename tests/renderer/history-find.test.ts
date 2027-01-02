@@ -363,6 +363,7 @@ describe('文内查找与替换', () => {
     expect(rig.screen()).toBe('会议会议记录');
 
     // 在所有文章里搜也一样：不会截成前 500 个字去搜，把只是开头一样的文章也列出来
+    await rig.main.settle(); // 正文刚改过，交过去之后会再搜一遍：先等它过去
     actions.setQuery(`${'日'.repeat(500)}甲`);
     await rig.main.settle();
     expect(getState().search?.hits).toEqual([]);

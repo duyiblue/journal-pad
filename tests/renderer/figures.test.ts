@@ -566,7 +566,7 @@ it('粘贴、拖进来的图片要交给主进程存好：这期间打的字照�
   caretIn(r, '今天的照片：', 0);
   typeText(r.controller, '星期六，');
   gate.release();
-  await r.main.settle();
+  await r.main.settle(700); // 图片放好之后，才开始算同步前的那一小会儿
   expect(screen()).toEqual(['p:星期六，今天的照片：', 'image[]', 'p:', 'p:完']);
   expect(stored()).toEqual(screen());
   expect(r.getState().toasts).toEqual([]);

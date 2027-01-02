@@ -347,7 +347,7 @@ python3 tools/decrypt.py journal.jp --images photos/  # export the images (unenc
 Recovery data and automatic backups belong to “**a particular file at a particular location**”:
 
 - Copying a file (or using “Save As”) gives you two unrelated files, each with its own recovery data and backups.
-- After a file is moved or renamed, unsaved changes can still be recovered, but automatic backups made at the old location don’t follow it (they stay in the backups folder).
+- After a file is moved or renamed, unsaved changes can still be recovered, but automatic backups made at the old location don’t follow it: they stay in the backups folder, and changing the password later doesn’t remove them, so they still open with the password from that time.
 - To use a backup, first **copy it to another folder**, then open the copy with the password from that time. The app won’t open files directly inside the backups folder, because they’re cleaned up regularly.
 - Deleting a `.jp` file doesn’t delete its automatic backups. To remove them completely, delete them by hand in the backups folder.
 

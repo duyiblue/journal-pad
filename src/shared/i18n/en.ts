@@ -885,7 +885,7 @@ export const en: Messages = {
       } had not been saved. They were last recorded at **${time}**.`,
     explain: 'Choosing “Recover” brings these changes back into the file as **unsaved changes**, so you can review them before deciding whether to save.',
     elsewhere:
-      'These changes were written in a file at another location. If that file is only away for now (its disk isn’t connected, say) and this one is a copy of it, the changes belong to that file: choose “Decide Later”, and open that file first once it is back.',
+      'These changes were written in the file at the location below. If you have moved or renamed the file since then, just recover them. If that file still exists and is only out of reach for now (its disk isn’t connected, say) and this one is a copy of it, choose “Decide Later”, and open that file first once it is back.',
     olderBase: (savedAt) =>
       `Note: these changes were made on top of an earlier version of the file (saved ${savedAt ? `on ${savedAt}` : 'at an unknown time'}), but the file on disk is now a different version. Recovering will replace the current content of the affected entries with them, so please check carefully before you save.`,
   },

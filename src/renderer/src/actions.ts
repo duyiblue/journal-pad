@@ -121,7 +121,7 @@ export async function bootApp(): Promise<void> {
   });
   bridge.on('closing', setClosing);
   bridge.on('session-closed', () => void leaveSession());
-  bridge.on('notice', (n) => toast(n.message, n.level === 'warn' ? 'warn' : 'info'));
+  bridge.on('notice', (n) => toast(n.message, n.level, 12_000)); // 都是长句，四秒读不完
   bridge.on('language', (lang) => showLanguage(lang));
 
   const boot = await api.boot();
