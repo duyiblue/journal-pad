@@ -2,6 +2,7 @@
  * 保存还在写盘时（“写 .jp 文件”这一步被扣住，放行之后可以让它失败），又来了别的会话级操作。
  */
 
+import { copyFile, readdir, readFile, rename } from 'node:fs/promises';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 interface Gate {
@@ -140,5 +141,33 @@ it('之前失败过的保存（用户已经看到了报错）不妨碍之后的�
   const again = await FileSession.open(t.file(), PW, t.env);
   expect(docToText(again.vault.getDoc(id))).toBe('已保存的内容');
   expect(again.recoveryInfo).toBeNull();
+  await again.close('discard');
+});
+
+it('保存写到一半，磁盘上的文件被换成了别处改过的一版（同步软件）：不盖掉它，照样先问；确认之后才覆盖', async () => {
+  const { s, id } = await seed();
+  const theirs = t.file('别处.jp');
+  await copyFile(t.file(), theirs);
+  const other = await FileSession.open(theirs, PW, t.env);
+  other.vault.updateArticle(id, { doc: doc('别处改的内容') }, t.clock.now + 1);
+  await other.save();
+  await other.close('discard');
+  const theirBytes = await readFile(theirs);
+
+  s.vault.updateArticle(id, { doc: doc('这边改的内容') }, t.clock.now + 2);
+  const write = holdNextFileWrite();
+  const saving = outcome(s.save());
+  await write.arrived; // 保存开头已经核对过：磁盘上还是我们那一版
+  await rename(theirs, t.file());
+  write.release();
+  expect(await saving).toBe('EXTERNAL_CHANGE');
+  expect(s.info().dirty).toBe(true);
+  expect((await readFile(t.file())).equals(theirBytes)).toBe(true);
+  expect((await readdir(t.dir)).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+
+  expect(await s.save({ force: true })).toBe(true);
+  await s.close('discard');
+  const again = await FileSession.open(t.file(), PW, t.env);
+  expect(docToText(again.vault.getDoc(id))).toBe('这边改的内容');
   await again.close('discard');
 });

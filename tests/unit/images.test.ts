@@ -867,6 +867,35 @@ describe('FileSession：图片', () => {
     await again.close('discard');
   });
 
+  it.skipIf(!CAN_CLONE)('收回空地的那次保存写到一半，文件被别的程序换掉了：不盖它，照实说，不当成“收不回空地”再写一遍', async () => {
+    const s = await FileSession.create(t.file(), PW, t.env);
+    const cat = s.vault.addCategory('日记', T0).id;
+    const entries: string[] = [];
+    for (let i = 1; i <= 6; i++) entries.push(s.vault.createArticle({ categoryId: cat, doc: withImages(await add(s, i)) }, T0).id);
+    await s.save();
+    const theirs = t.file('别处.jp');
+    await copyFile(t.file(), theirs);
+    const other = await FileSession.open(theirs, PW, t.env);
+    other.vault.updateArticle(entries[5]!, { title: '别处改的' }, T0 + 1);
+    await other.save();
+    await other.close('discard');
+    const theirBytes = await readFile(theirs);
+
+    s.vault.trash(entries.slice(0, 3), T0 + 1);
+    s.vault.purgeTrashed(entries.slice(0, 3));
+    const write = holdNextWrite();
+    const saving = rejection(s.save());
+    await write.arrived;
+    await rename(theirs, t.file());
+    write.release();
+    expect(await saving).toBe('EXTERNAL_CHANGE');
+    expect(background).toEqual([]);
+    expect((await readFile(t.file())).equals(theirBytes)).toBe(true);
+    await s.save({ force: true }); // 用户决定盖掉它：这一回空地照样收回来
+    expect((await onDisk()).area.length).toBe(3 * FILE_PAD_BLOCK);
+    await s.close('discard');
+  });
+
   it('保存写得很慢（U 盘上的大文件）：这期间写的字照样记进恢复日志，图片也照样放得进来，不必等它写完', async () => {
     const { s, id, a } = await seed();
     s.vault.updateArticle(id, { title: '保存的内容' }, T0 + 1);

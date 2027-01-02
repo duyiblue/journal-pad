@@ -563,7 +563,7 @@ export class FileSession {
     const listed = new Set(content.images.map((image) => image.id));
     const lost = await this.images.missing([...content.images, ...content.spare], force ? this.path : null);
     if (lost.size) content = snapshot(lost);
-    let written = await this.tidyUp(target, km, content);
+    let written = await this.tidyUp(target, km, content, force);
     while (!written) {
       try {
         written = await this.writeOnce(target, km, content, { fresh: false, force });
@@ -583,13 +583,14 @@ export class FileSession {
   }
 
   /** 空地太多、磁盘也够用的话，趁这次保存把图片区重新摆一遍。没有做、没做成都返回 null。 */
-  private async tidyUp(target: string, km: KeyMaterial, content: SaveContent): Promise<Written | null> {
+  private async tidyUp(target: string, km: KeyMaterial, content: SaveContent, force: boolean): Promise<Written | null> {
     if (this.keepGaps || !this.images.isWasteful(content)) return null;
     try {
       const { bavail, bsize } = await statfs(dirname(target));
       if (bavail * bsize < this.images.bytesKept(content) + ROOM_LEFT_BYTES) return null;
-      return await this.writeOnce(target, km, content, { fresh: true, force: false });
+      return await this.writeOnce(target, km, content, { fresh: true, force });
     } catch (err) {
+      if (!force) await this.assertDiskUnchanged(); // 不是没做成，是文件被别的程序换掉了：照实说，不再写一遍
       this.keepGaps = true;
       this.background('tidy')(err);
       return null;
@@ -617,6 +618,8 @@ export class FileSession {
         written.file = await writeVersion(tmp, { sealed, moves, cloned, mode });
         written.layout = layout;
         written.head = Buffer.from(sealed.subarray(0, FILE_HEADER_SIZE));
+        // 写的这一会儿（文件大、磁盘慢时可以很久），磁盘上的文件也许被别的程序换掉了：换上去之前再核对一次。
+        if (!opts.force) await this.assertDiskUnchanged();
       });
     } catch (err) {
       await written.file?.close();

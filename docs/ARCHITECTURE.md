@@ -104,6 +104,7 @@ EditorController ──(350 ms pause, or 1.2 s of continuous typing)──▶ IP
           4. temporary file = a clone of the current file, with its images (see “An image is encrypted once” in section 6)
           5. encrypt the text and the index; self-check: decrypt and parse the bytes about to be written, right there
           6. append the new images and write the text block → fsync → read back and check what was written
+             → check the file on disk once more (writing a large file to a slow disk takes a while)
              → atomic rename → fsync the folder
           7. commit(), delete the recovery journal
 ```
