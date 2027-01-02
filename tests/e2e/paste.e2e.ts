@@ -257,6 +257,13 @@ test('输入法正在组字时粘贴：组字不断，选好的字在原处，�
   await page.keyboard.press(DOC_END);
   await compose('z', 'zai jian', '再见', () => paste('<p><b>第一行</b></p><p>第&lt;二&gt;行</p>', '第一行\n\n第<二>行'));
   await expect.poll(html).toBe('<p>前面你好粗体，后面再见第一行</p><p>第&lt;二&gt;行</p>');
+  // 这个软件里复制的，走的是 ⌘V 那条路（真的剪贴板）：也只有文字。不拦的话，浏览器把剪贴板上带格式的那一份原样塞进来
+  await copyOutside('<p data-pm-slice="1 1 []" style="text-align: center"><strong>这里的</strong></p>', '这里的');
+  await compose('h', 'hao', '好', async () => {
+    await r.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.paste());
+    await expect(doc(r)).toContainText('这里的');
+  });
+  await expect.poll(html).toBe('<p>前面你好粗体，后面再见好这里的第一行</p><p>第&lt;二&gt;行</p>');
 });
 
 test('英文界面', async () => {

@@ -235,17 +235,19 @@ export function Paste(host: PasteHost): Extension {
           key: pasteKey,
           props: {
             handleDOMEvents: {
-              // 输入法正在组字：这时由编辑器去改正文，字就断了，所以它留给浏览器自己粘贴。照旧让浏览器放，只是交给它的也是纯文字。
-              // 头一行不套段落，套了也会断；几行粘在一句话中间，浏览器要把这一段拆开，怎么都会断
+              // 输入法正在组字：这时由编辑器去改正文，字就断了，所以它留给浏览器自己粘贴。照旧让浏览器放，只是交给它的只有纯文字，
+              // 还先换成粘贴处装得下的样子（fitPasted）：题注、一句话里放不下段落，浏览器硬拆开，光标后面原有的字就没了。
+              // 那里的几行之间写换行符，编辑器读成一行里换行；写成 <br> 的话，在末尾浏览器会把后面几行放到外面去，也没了。
+              // 别处头一行不套段落，套了组字会断；几行粘在一段话中间，浏览器要把这一段拆开，怎么都会断
               paste(view, event) {
+                if (!view.composing) return false;
+                event.preventDefault(); // 不拦的话，它放的是带格式的那一份
                 const { html, text } = copied(event);
-                if (!view.composing || !text || isOurs(html)) return false;
+                const { content } = fitPasted(paragraphs(schema, linesOf(text, html ? Fragment.empty : null)), view.state.selection.$from);
                 const box = document.createElement('div');
-                const [first = '', ...rest] = linesOf(text, html ? Fragment.empty : null);
-                box.textContent = first;
-                for (const line of rest) box.appendChild(document.createElement('p')).textContent = line;
-                document.execCommand('insertHTML', false, box.innerHTML);
-                event.preventDefault();
+                if (content.firstChild?.isInline) box.textContent = content.textBetween(0, content.size, '', '\n');
+                else content.forEach((line, _, i) => (i ? box.appendChild(document.createElement('p')) : box).append(line.textContent));
+                if (box.innerHTML) document.execCommand('insertHTML', false, box.innerHTML);
                 return true;
               },
             },

@@ -198,6 +198,47 @@ test('输入法：在空着的名字、消息里组合输入，按回车写到�
   await expect.poll(() => blocks(r)).toEqual(['小林: <到了吗 >在路上 >马上', 'p:']);
 });
 
+test('输入法正在组字时粘贴几行：消息、题注里原有的字一个不少，几行都进来、在里面换行，名字里连成一行；撤销回得去，存好重新打开一样', async () => {
+  const { page } = r;
+  await writeArticle(r, '组字', '上文');
+  await insertChat(r, '小林', '<明天', '>再会');
+  await doc(r).locator('figcaption').click();
+  await page.keyboard.insertText('题注');
+  const before = ['p:上文', '小林: <明天 >再会 #题注', 'p:'];
+  await expect.poll(() => blocks(r)).toEqual(before);
+  const cdp = await page.context().newCDPSession(page);
+  /** 光标放在这一块的第 offset 个字后面，打着拼音时粘贴三行，再选好词。返回这一块里的字，一行行的。 */
+  const composePaste = async (block: Locator, offset: number): Promise<string> => {
+    await block.evaluate((el, at) => {
+      type Root = HTMLElement & { editor: { view: { posAtDOM(node: Node, offset: number): number }; commands: { setTextSelection(pos: number): void } } };
+      const { editor } = el.closest('.ProseMirror') as Root;
+      editor.commands.setTextSelection(editor.view.posAtDOM(document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode()!, at));
+    }, offset);
+    await cdp.send('Input.imeSetComposition', { text: 'ni', selectionStart: 2, selectionEnd: 2 });
+    await paste(r, { html: '', text: '一\n二\n三' });
+    await cdp.send('Input.imeSetComposition', { text: 'ni hao', selectionStart: 6, selectionEnd: 6 });
+    await cdp.send('Input.insertText', { text: '你好' });
+    return block.innerText();
+  };
+  // 几行粘进来，组字就断了，拼音留在原处（OPEN_ISSUES 第 27 条）；要紧的是“天”还在，三行都在
+  expect(await composePaste(message(r, 0), 1)).toBe('明ni一\n二\n三你好天');
+  expect(await composePaste(doc(r).locator('figcaption'), 2)).toBe('题注ni一\n二\n三你好'); // 在末尾
+  expect(await composePaste(nameOf(r), 1)).toBe('小你好一 二 三林'); // 只有一行，组字不断
+  const after = ['p:上文', '小你好一 二 三林: <明ni一二三你好天 >再会 #题注ni一二三你好', 'p:'];
+  await expect.poll(() => blocks(r)).toEqual(after);
+
+  for (let i = 0; i < 3; i++) await sendCommand(r, 'undo');
+  await expect.poll(() => blocks(r)).toEqual(before);
+  for (let i = 0; i < 3; i++) await sendCommand(r, 'redo');
+  await expect.poll(() => blocks(r)).toEqual(after);
+  await save(r);
+  await sendCommand(r, 'closeFile');
+  await openFile(r);
+  await page.getByTestId('article-row').first().click();
+  await expect.poll(() => blocks(r)).toEqual(after);
+  await expect.poll(() => message(r, 0).innerText()).toBe('明ni一\n二\n三你好天');
+});
+
 test('鼠标：点气泡旁边的空白，光标就在这一条里；左上角的小方块选中整段；拖角改宽度，再窄也放得下几个字', async () => {
   const { page } = r;
   await writeArticle(r, '鼠标', '');

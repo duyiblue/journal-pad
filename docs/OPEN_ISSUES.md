@@ -171,7 +171,8 @@ Found and fixed by the 2026-12-09 review and the randomized interleaving tests:
 27. **Pasted text is whatever the source calls its plain text.** Browsers leave out the numbers of a numbered list; Word and TextEdit write numbers and bullets as characters, which then stand in the text even inside a list of this app;
     some applications put Markdown there (`**bold**`), and an image on a web page can leave its alternative text behind. “With Formatting” uses the other version.
     That choice is there until the next edit or cursor movement; afterwards, undo and paste again. The two buttons can only be clicked: there is no shortcut for them.
-    A paste while an input method is composing is always plain text. If it has several lines and lands in the middle of a sentence, the composition ends there, because the browser has to split the paragraph; nothing is lost.
+    A paste while an input method is composing is always plain text, also of what was copied in the app (an object comes as its words). If it has several lines, the composition usually ends there:
+    the letters typed so far stay as they are, and the word chosen afterwards goes behind the pasted lines; nothing is lost. Pasted twice during one composition at the end of a list item, the lines can come out in a different order.
 28. **Apart from entry dates and chat times, times are shown in the computer’s current time zone, not the one they happened in.** The file stores them as instants, without the time zone.
     After moving to another one, an entry’s creation time may show a different day than its entry date: the date field then looks changed, “Reset to Creation Time” would set that other day,
     a note written the same day no longer says so, and “By day written” and the month headings (when sorted by creation or modification) shift.
