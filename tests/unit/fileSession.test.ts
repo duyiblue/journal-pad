@@ -1,7 +1,8 @@
 import { chmod, copyFile, lstat, mkdir, readdir, readFile, rename, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { basename } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FileSession } from '../../src/main/fileSession';
+import { tmpPathFor } from '../../src/main/storage/atomic';
 import { FILE_PAD_BLOCK } from '../../src/main/storage/container';
 import { JournalPadError } from '../../src/shared/errors';
 import { docToText } from '../../src/shared/text';
@@ -300,6 +301,18 @@ describe('FileSession：新建、打开、保存', () => {
     await copy.close('discard');
   });
 
+  it('文件名长到系统允许的上限（255 个字符）：照样另存、保存、再打开', async () => {
+    const { s, id } = await seed();
+    const long = t.file(`${'a'.repeat(252)}.jp`);
+    await s.saveAs(long);
+    s.vault.updateArticle(id, { doc: doc('名字很长的文件里的内容') }, t.clock.now + 1);
+    await s.save();
+    await s.close('discard');
+    const again = await FileSession.open(long, PW, t.env);
+    expect(docToText(again.vault.getDoc(id))).toBe('名字很长的文件里的内容');
+    await again.close('discard');
+  });
+
   it('另存为之后：原文件名下的恢复日志被清掉，原文件不会再提示“恢复”', async () => {
     const { s, id } = await seed();
     s.vault.updateArticle(id, { doc: doc('没保存就另存为了') }, t.clock.now + 1);
@@ -402,10 +415,9 @@ describe('FileSession：残留临时文件', () => {
     await s.close('discard');
     await mkdir(t.env.recoveryDir, { recursive: true });
 
-    const mine = `.${basename(t.file())}`;
-    const stale = [join(t.dir, `${mine}.0123456789ab.tmp`), join(t.env.recoveryDir, `.${basename(journal)}.0123456789ab.tmp`)];
-    const recent = join(t.dir, `${mine}.ba9876543210.tmp`); // 刚写的：也许另一个窗口正在保存
-    const unrelated = join(t.dir, '.other.jp.0123456789ab.tmp'); // 属于别的文件
+    const stale = [tmpPathFor(t.file()), tmpPathFor(journal)];
+    const recent = tmpPathFor(t.file()); // 刚写的：也许另一个窗口正在保存
+    const unrelated = tmpPathFor(t.file('other.jp')); // 属于别的文件
     const longAgo = new Date(Date.now() - 3_600_000);
     for (const p of [...stale, unrelated]) {
       await writeFile(p, 'x');

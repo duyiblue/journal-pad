@@ -7,7 +7,7 @@
  * 一整块内容用 writeFileAtomic；.jp 文件的临时文件由 jpFile.ts 的 writeVersion 来写，外面套着同一个 replaceFile。
  */
 
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { constants as FS } from 'node:fs';
 import { copyFile, mkdir, open, readdir, readFile, rename, stat, unlink } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
@@ -16,10 +16,15 @@ import { JournalPadError } from '../../shared/errors';
 import { t } from '../../shared/i18n';
 import { cloneFile, isLocked } from './disk';
 
-const TMP_RE = /^\.(.+)\.[0-9a-f]{12}\.tmp$/;
+/**
+ * 临时文件的名字：.〈目标文件名的散列〉.〈随机数〉.tmp。长度固定，所以目标的名字再长（只要系统放得下）也写得进去；
+ * 清理残留的时候靠散列认出是谁的。
+ */
+const TMP_RE = /^\.([0-9a-f]{12})\.[0-9a-f]{12}\.tmp$/;
+const tagOf = (target: string): string => createHash('sha256').update(basename(target)).digest('hex').slice(0, 12);
 
-function tmpPathFor(target: string): string {
-  return join(dirname(target), `.${basename(target)}.${randomBytes(6).toString('hex')}.tmp`);
+export function tmpPathFor(target: string): string {
+  return join(dirname(target), `.${tagOf(target)}.${randomBytes(6).toString('hex')}.tmp`);
 }
 
 async function renameWithRetry(from: string, to: string): Promise<void> {
@@ -110,7 +115,7 @@ export async function writeFileAtomic(target: string, data: Buffer, opts: Atomic
 
 /** 清理上次异常退出时残留的临时文件（只删属于同一个目标文件、且已经放了一阵子的）。 */
 export async function cleanStaleTemps(target: string, olderThanMs = 10 * 60_000): Promise<void> {
-  await cleanTemps(dirname(target), (name) => name === basename(target), olderThanMs);
+  await cleanTemps(dirname(target), (tag) => tag === tagOf(target), olderThanMs);
 }
 
 /** 同上，但目录里谁的临时文件都算（恢复目录：日志和它旁边的图片，名字事先不知道）。 */
@@ -118,7 +123,7 @@ export async function cleanStaleTempsIn(dir: string, olderThanMs = 10 * 60_000):
   await cleanTemps(dir, () => true, olderThanMs);
 }
 
-async function cleanTemps(dir: string, owner: (target: string) => boolean, olderThanMs: number): Promise<void> {
+async function cleanTemps(dir: string, owner: (tag: string) => boolean, olderThanMs: number): Promise<void> {
   try {
     const now = Date.now();
     for (const name of await readdir(dir)) {
