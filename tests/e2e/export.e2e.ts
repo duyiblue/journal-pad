@@ -5,10 +5,10 @@
 
 import { expect, test } from '@playwright/test';
 import { existsSync } from 'node:fs';
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readPdf } from '../pdfkit';
-import { addTag, clickMenu, createFile, doc, launch, PW, save, windowCount, writeArticle, writePng, type Running } from './helpers';
+import { addTag, clickMenu, createFile, doc, launch, openFile, PW, save, windowCount, writeArticle, writePng, type Running } from './helpers';
 
 const onMac = process.platform === 'darwin';
 
@@ -210,6 +210,34 @@ test('没导出成的都说得清楚，对话框还能接着用：取消了、�
   await expect.poll(() => page.evaluate(() => getSelection()!.focusOffset)).toBe('正文'.length);
   await page.keyboard.type('接着写');
   await expect(doc(r)).toHaveText('正文接着写');
+});
+
+test('“图片另存为”、导出，选中的却是正开着的那个文件：不写，它原封不动', async () => {
+  r = await launch();
+  await createFile(r);
+  await writeArticle(r, '标题', '正文');
+  await save(r);
+  // 这个文件的名字以 .txt 结尾：导出的文字也撞得上它
+  await clickMenu(r, '文件', '关闭文件');
+  await expect(r.page.getByTestId('welcome-open')).toBeVisible();
+  const path = r.file('日记.txt');
+  await rename(r.file(), path);
+  await openFile(r, path);
+  await expect(r.page.getByTestId('workspace')).toBeVisible();
+  const before = await readFile(path);
+
+  const png = await writePng(r.file('a.png'), 2, 2, () => [0, 0, 0]);
+  const id = await r.page.evaluate(async (data) => (await (window as any).journalPad.invoke('addImage', [Uint8Array.from(atob(data), (c) => c.charCodeAt(0))])).value.id, png.toString('base64'));
+  await r.queueImageSave(path);
+  await expect(call('saveImage', id)).rejects.toThrow('目标文件正在某个窗口里开着，不能覆盖');
+
+  await openDialog();
+  await pick('format', 'txt');
+  await r.queueSave(path);
+  await r.page.getByTestId('export-password').fill(PW);
+  await r.page.getByTestId('export-ok').click();
+  await expect(r.page.getByTestId('export-error')).toHaveText('目标文件正在某个窗口里开着，不能覆盖');
+  expect((await readFile(path)).equals(before)).toBe(true);
 });
 
 test('导出到一半把窗口关了：不写出一份缺图片的', async () => {

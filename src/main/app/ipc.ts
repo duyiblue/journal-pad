@@ -53,7 +53,7 @@ interface Deps {
   onLanguageChosen: (lang: Lang) => void;
 }
 
-/** 正在打开/创建中的文件路径，防止两个窗口同时打开同一个文件。 */
+/** 正在打开、新建、另存为的文件路径：同一个位置同一时刻只让一个窗口去占，不然两边都以为那个文件是自己的。 */
 const opening = new Set<string>();
 
 function need(ctx: WindowCtx): FileSession {
@@ -97,9 +97,18 @@ function changed(ctx: WindowCtx, s: FileSession, change: Omit<Change, 'info'>): 
   return { ...change, info: s.info() };
 }
 
+/**
+ * 不往哪个窗口正开着的文件上写（新建、另存为、存图片、导出）：它会被盖掉，那个窗口却还以为文件是自己的。
+ * own：这个窗口自己开着的那个不算（另存为可以存回原处）。
+ */
+function assertNotOpen(path: string, own?: WindowCtx): void {
+  const other = findCtxByPath(path);
+  if (other && other !== own) throw new JournalPadError('ALREADY_OPEN', t().errors.targetOpen);
+}
+
 async function withOpening<T>(path: string, fn: () => Promise<T>): Promise<T> {
   const key = canonicalPath(path);
-  if (opening.has(key)) throw new JournalPadError('ALREADY_OPEN', t().errors.alreadyOpening);
+  if (opening.has(key)) throw new JournalPadError('ALREADY_OPEN', t().errors.pathBusy);
   opening.add(key);
   try {
     return await fn();
@@ -221,8 +230,7 @@ export function registerIpc(deps: Deps): void {
       if (ctx.session) throw new JournalPadError('INVALID', t().errors.windowHasFile);
       if (ctx.offer?.kind !== 'create' || ctx.offer.path !== path) throw new JournalPadError('INVALID', t().errors.useNewFile);
       const full = ensureExtension(path);
-      const other = findCtxByPath(full);
-      if (other) throw new JournalPadError('ALREADY_OPEN', t().errors.sameNameOpenElsewhere);
+      assertNotOpen(full);
       return withOpening(full, async () => {
         const session = await FileSession.create(full, password, sessionEnvFor(ctx));
         if (ctx.win.isDestroyed() || ctx.session) {
@@ -269,10 +277,9 @@ export function registerIpc(deps: Deps): void {
       const s = needEditable(ctx);
       const target = await pickSavePath(ctx.win, { title: t().files.saveAsTitle, defaultPath: s.path, buttonLabel: t().files.saveButton });
       if (!target) return null;
-      const other = findCtxByPath(target);
-      if (other && other !== ctx) throw new JournalPadError('ALREADY_OPEN', t().errors.targetOpenElsewhere);
+      assertNotOpen(target, ctx);
       const repairs = s.vault.repairCount;
-      await s.saveAs(target);
+      await withOpening(target, () => s.saveAs(target));
       config.addRecent(s.path, Date.now());
       deps.onRecentChanged();
       refresh(ctx);
@@ -391,6 +398,7 @@ export function registerIpc(deps: Deps): void {
       const { title } = t().export;
       const path = await pickSavePath(ctx.win, { title, defaultPath: join(app.getPath('documents'), fileNameOf(name, format)), buttonLabel: title, ext: format });
       if (!path) return null;
+      assertNotOpen(path);
       const bytes = await renderArticles(need(ctx), ids, format, name, config.prefs);
       need(ctx); // 排版的这一会儿文件被关掉了：图片取不全，不写
       await writeFileAtomic(path, format === 'pdf' && encrypt === true ? encryptPdf(bytes, password) : bytes);
@@ -419,6 +427,7 @@ export function registerIpc(deps: Deps): void {
       const { type, bytes } = await need(ctx).readImage(str(id), true);
       const path = await pickImageSavePath(ctx.win, `${t().files.imageName}.${IMAGE_EXTENSIONS[type]}`);
       if (!path) return false;
+      assertNotOpen(path);
       await writeFileAtomic(path, Buffer.from(bytes));
       return true;
     },

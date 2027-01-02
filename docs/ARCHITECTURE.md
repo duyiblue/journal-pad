@@ -188,6 +188,11 @@ and document changes made while editing isn’t allowed are not synced out.
 
 The recovery journal records which save it’s based on (`rev`), and “which session wrote it, and at which modification step”. If the changes in the journal are actually all in the file already (the power went out after a successful save but before the journal was deleted), you won’t be asked needlessly: either the journal’s content matches the file exactly, or the journal and the file come from the same session and the journal isn’t newer than that save.
 
+**A location belongs to one window at a time, and only that window’s saves write there.** A file that is open in one window isn’t opened in a second one, and New File, Save As, Save Image As and Export
+refuse a target that another window has open, the last two also the window’s own file (`assertNotOpen` in `ipc.ts`): the panel’s “Replace?” is not enough, because that window would go on believing the file is its own.
+While a file is being opened, created or saved under a new name, its location is taken (`withOpening`). Two windows saving under the same new name at the same moment used to succeed both,
+and the one that finished first was overwritten while its window said “Saved”.
+
 Recovery journals and automatic backups both belong to “a particular file at a particular location” (their names are derived from the file’s identity plus its real path): copying a file or saving it under another name gives two unrelated files. If a file is moved or renamed after a crash, the next time it’s opened it reclaims the journal filed under the old path (but never one that belongs to a file that is open right now: a file can also be renamed while it is open, and then opened again from its new place). Details in sections 5 and 6 of [`FILE_FORMAT.md`](FILE_FORMAT.md).
 
 ## 6. Rules for the interface

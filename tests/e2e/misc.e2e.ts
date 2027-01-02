@@ -251,6 +251,45 @@ test('两个窗口各开一个文件，互不影响', async () => {
   expect(titles).toEqual(['● 乙 — 日本', '甲 — 日本']);
 });
 
+test('两个窗口同时另存为同一个新文件：后动手的被拦下，它的内容原样留着；先动手的没写成，位置就让出来', async () => {
+  r = await launch();
+  await createFile(r, r.file('甲.jp'));
+  await writeArticle(r, '甲的文章', '甲的内容');
+  const [second] = await Promise.all([r.app.waitForEvent('window'), clickMenu(r, '窗口', '新建窗口')]);
+  const other = { ...r, page: second };
+  await createFile(other, r.file('乙.jp'));
+  await writeArticle(other, '乙的文章', '乙的内容');
+  const titles = (): Promise<string[]> => r.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => w.getTitle()).sort());
+
+  // 第一次把写好的文件换到这个位置上时停住；放行之后让它失败（磁盘满）
+  const dest = r.file('共同目标.jp');
+  await r.app.evaluate((_electron, path) => {
+    const fsp = process.mainModule!.require('node:fs/promises') as typeof import('node:fs/promises');
+    const real = fsp.rename;
+    const g = globalThis as unknown as { __go?: () => void };
+    fsp.rename = (async (from: Parameters<typeof real>[0], to: Parameters<typeof real>[1]) => {
+      if (to !== path || '__go' in g) return real(from, to);
+      await new Promise<void>((go) => (g.__go = go));
+      throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+    }) as typeof real;
+  }, dest);
+  await r.queueSave(dest, dest, dest);
+  await r.page.keyboard.press(`${MOD}+Shift+s`);
+  await expect.poll(() => r.app.evaluate(() => '__go' in globalThis)).toBe(true);
+
+  await second.keyboard.press(`${MOD}+Shift+s`);
+  await expect(second.locator('.toast')).toContainText('另存为失败：这个文件正在打开或保存中');
+  await expect(second.getByTestId('save-state')).toHaveClass(/dirty/);
+  expect(await titles()).toEqual(['● 乙 — 日本', '● 甲 — 日本']);
+
+  await r.app.evaluate(() => (globalThis as unknown as { __go: () => void }).__go());
+  await expect(r.page.locator('.toast')).toContainText('另存为失败：磁盘空间不足');
+  expect(existsSync(dest)).toBe(false);
+  await second.keyboard.press(`${MOD}+Shift+s`);
+  await expect(second.locator('.toast').last()).toContainText('已另存为');
+  expect(await titles()).toEqual(['● 甲 — 日本', '共同目标 — 日本']);
+});
+
 test('一次打开两个文件（在访达里选中两个双击）：各用一个窗口输密码，谁也不顶掉谁', async () => {
   r = await launch();
   const fileA = r.file('甲.jp');

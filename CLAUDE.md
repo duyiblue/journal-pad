@@ -77,6 +77,8 @@ The code should stay short and easy to follow. Three rules:
 - **Pasting never brings in formatting by itself.** It puts in the words as if they had been typed there (objects, citations and links copied in the app come along); the formatted version is an offer, taken by clicking.
   Both are worked out at the moment of pasting without being carried out (`editor/paste.ts`), so a plugin that handles pastes may use only the `state` of the view it is given, and must do everything in one dispatched transaction.
 - **Only the user pressing Save writes the `.jp` file**. Unsaved changes go only into the recovery journal (application data folder, encrypted). Closing without saving = the file stays as it was when last saved.
+- **A location on disk belongs to one window at a time, and only that window’s saves write there**: opening, creating and Save As take the path while they run (`withOpening` in `ipc.ts`),
+  and New File, Save As, Save Image As and Export refuse a file that some window has open (`assertNotOpen`).
 - **Files are always replaced atomically** (`writeFileAtomic`; for the `.jp` file `replaceFile` with `writeVersion`), calling `prepareSave()` first and `commit()` only after the write succeeds.
   The old file must stay intact until the rename: never write into it.
 - **An image is encrypted once, with its own key, and saving must not read, write or hold in memory the images already in the file**: `ImageStore` moves only sealed bytes, and a save works on a clone of the file.
