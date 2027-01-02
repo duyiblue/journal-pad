@@ -241,6 +241,8 @@ Found and fixed by an outside review on 2027-01-01 (it listed 36 items; the ones
 41. **A list pasted with its formatting into the middle of a sentence joins it at both ends**: the first item continues the words before the cursor, the last one is followed by the words after it. That is how the editor library joins pasted pieces; no words are lost. Paste it on an empty line to keep it whole.
 42. **A table pasted into a table fills it cell by cell, and an e-mail is often one big table.** Its rows then take the place of the cells below and to the right of the cursor. There is no telling a layout table from one with data; undo, or paste outside the table.
 43. **Closing in the second or two while chosen images are still being read leaves them out.** That is after the Insert Image panel has closed and before they appear (HEIC photos take longest). Images that are pasted or dropped are waited for.
+44. **The packaged app is meant for the Mac it was built on.** It is signed ad hoc, without an Apple Developer ID, and isn’t notarized. Sent to someone else, macOS refuses to open it until they allow it in System Settings › Privacy & Security.
+    Giving it to others properly takes a paid Apple Developer account, then signing and notarization in `electron-builder.yml`.
 
 ## 3. Not yet verified
 
