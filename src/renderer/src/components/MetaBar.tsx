@@ -8,7 +8,7 @@ import {
   toLocalStamp,
 } from '../../../shared/time';
 import type { ArticleMeta } from '../../../shared/types';
-import { createTag, patchArticle, promptNew } from '../actions';
+import { createTag, patchArticle, promptNew, setTag } from '../actions';
 import { useT } from '../i18n';
 import { useStore } from '../store';
 import { CitedPill } from './CitedDialog';
@@ -56,19 +56,14 @@ function TagPicker({ meta, disabled }: { meta: ArticleMeta; disabled: boolean })
   const shown = needle ? tags.filter((tag) => tag.name.toLowerCase().includes(needle.toLowerCase())) : tags;
   const exact = tags.find((tag) => tag.name.toLowerCase() === needle.toLowerCase());
 
-  const toggle = (id: string): void => {
-    const next = meta.tagIds.includes(id) ? meta.tagIds.filter((x) => x !== id) : [...meta.tagIds, id];
-    void patchArticle(meta.id, { tagIds: next });
-  };
+  /** 点的是屏幕上打着勾的，就是要去掉；没打勾的，就是要勾上（连点两下也只算一下）。 */
+  const toggle = (id: string): void => void setTag(meta.id, id, !meta.tagIds.includes(id));
 
   const createAndAdd = async (): Promise<void> => {
     if (!needle) return;
     const id = await createTag(needle);
     if (id) {
-      // 以最新状态为准，避免覆盖期间发生的其它改动。
-      const latest = useStore.getState().articles.get(meta.id);
-      const current = latest?.tagIds ?? meta.tagIds;
-      if (!current.includes(id)) await patchArticle(meta.id, { tagIds: [...current, id] });
+      await setTag(meta.id, id, true);
       setFilter('');
     }
   };

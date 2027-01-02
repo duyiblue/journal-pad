@@ -315,6 +315,8 @@ These were all learned the hard way; please keep them when changing the interfac
   “Empty Trash” therefore goes by what is in the Trash, not by what is listed.
   “Clear All” above the list removes what that row shows: category, tags, stars, date and search. With Notes and the Trash aren’t shown there, and stay.
 
+- **A tag is ticked against the tags the entry has by then, one change at a time.** The main process is given an entry’s whole list of tags, so `setTag` (`actions.ts`) queues the changes:
+  the second of two quick clicks waits for the answer to the first and starts from it, instead of from what the screen still showed, which would undo the first.
 - **Stars are metadata like the tags, except that they are a judgement.** An entry has none to three (`ArticleMeta.stars`; the control is `StarPicker` in `Stars.tsx`, in the row under the title), and giving some doesn’t count as modifying it.
   A new entry always starts without any, even when the list is filtered by three stars; that filter is dropped instead, so that the new entry can be seen. (With a tag filter it is the other way round: the new entry gets the tag.)
   Several numbers selected in the sidebar mean any of them, since an entry has only one; there is nothing to switch between as there is for tags.
@@ -889,6 +891,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   100 seeds by default; run more with `UNDO_SEEDS=3000 npm run test:renderer -- undo`, and replay one with `UNDO_ONLY=<seed>`.
   `stats.test.ts` covers the word count: the details, the status bar and the main process agree for any selection, looking at statistics syncs nothing and changes nothing, and the sums behind the charts are right.
   `stars.test.ts` covers filtering by stars: together with other conditions, how each filter is cleared, and creating an entry or going to one that the filter hides.
+  `tags.test.ts` ticks and removes tags faster than the main process answers.
   `save-race.test.ts` holds back (or fails) the “write the .jp file” step
   to test what happens when other operations arrive while a save is still being written (there’s also a unit test of the same name that tests the session layer). `fuzz.test.ts` is a randomized interleaving test: it mixes typing, pasting (and switching to the original formatting a moment later), formatting, the format painter, links (other things may happen while the address is typed), citations (copy, paste, restyle, follow, go to one from the list of what cites an entry, back), notes (on passages and entries, more on the same passage, editing, deleting, hiding), objects (images that arrive asynchronously, tables and chats and their operations, alignment, captions), horizontal lines, title, date and star changes, switching, creating, deleting,
   undo and saving in random order and at random intervals (with varying wire latency and write times), checks invariants that should always hold, such as “the content of each entry in the main process is exactly how it last looked on screen”,

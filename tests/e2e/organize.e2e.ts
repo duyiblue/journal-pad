@@ -141,6 +141,33 @@ test('标签：可以没有、可以多个；多标签筛选的两种方式；�
   await expect(page.getByTestId('meta-tag')).toHaveCount(0);
 });
 
+test('连着勾两个标签，主进程正忙、前一个的回话还没到：两个都勾上', async () => {
+  const { page } = r;
+  await writeArticle(r, '甲', '别的文章');
+  await addTag(r, '学校');
+  await addTag(r, '工作');
+  await writeArticle(r, '乙', '两个标签都要');
+  // 主进程改好了，回话晚一点才到（真实情况：它正忙着别的，比如在存一个很大的文件）
+  await r.app.evaluate(({ ipcMain }) => {
+    const g = globalThis as unknown as { __metaGate: Promise<void>; __releaseMeta: () => void };
+    g.__metaGate = new Promise<void>((res) => (g.__releaseMeta = res));
+    const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, (...a: unknown[]) => unknown> })._invokeHandlers;
+    const real = handlers.get('jp:invoke')!;
+    handlers.set('jp:invoke', async (event: unknown, method: unknown, args: unknown) => {
+      const result = await real(event, method, args);
+      if (method === 'setArticleMeta') await g.__metaGate;
+      return result;
+    });
+  });
+  await page.getByTestId('meta-add-tag').click();
+  const menu = page.getByTestId('tag-menu');
+  await menu.locator('.menu-item', { hasText: '学校' }).click();
+  await menu.locator('.menu-item', { hasText: '工作' }).click(); // 这时“学校”还没打上勾
+  await r.app.evaluate(() => (globalThis as unknown as { __releaseMeta: () => void }).__releaseMeta());
+  await expect(page.getByTestId('meta-tag')).toHaveText(['学校', '工作']); // 以前：只剩“工作”
+  await expect(page.getByTestId('nav-tag-学校')).toContainText('2');
+});
+
 test('星：点第几颗就是几颗，再点一下同一颗就没有了；左侧栏按星筛选，可以多选；标星不算修改文章，存进文件重开还在', async () => {
   const { page } = r;
   const star = (n: 1 | 2 | 3) => page.getByTestId(`meta-star-${n}`);

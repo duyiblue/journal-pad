@@ -989,6 +989,21 @@ export async function patchArticle(id: string, patch: ArticlePatch): Promise<voi
   }
 }
 
+/** 上一次勾标签（见 setTag）。 */
+let tagging: Promise<void> = Promise.resolve();
+
+/**
+ * 给一篇文章勾上（on）或者去掉一个标签。交给主进程的是这篇文章的全部标签，所以一个一个来：
+ * 连着勾两个，后一次等前一次有了结果、照那时的标签算——不然它带的还是屏幕上那几个旧的，把前一次盖掉。
+ */
+export function setTag(articleId: string, tagId: string, on: boolean): Promise<void> {
+  tagging = tagging.then(async () => {
+    const now = getState().articles.get(articleId)?.tagIds;
+    if (now && now.includes(tagId) !== on) await patchArticle(articleId, { tagIds: on ? [...now, tagId] : now.filter((x) => x !== tagId) });
+  });
+  return tagging;
+}
+
 function neighborOf(id: string): string | null {
   const ids = visibleIds.current;
   const i = ids.indexOf(id);
