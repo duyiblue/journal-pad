@@ -307,11 +307,15 @@ function partOfFigure({ content }: Slice): PMNode | null {
   return figure?.childCount === 1 ? figure.firstChild : null;
 }
 
-/** 内容里的一段段文字，不管套在列表、格子、题注里多深，都成为普通的段落。 */
+/** 内容里的一段段文字，不管套在列表、格子、题注里多深，都成为普通的段落。没有套着段落的散字也算：连着的几个是一段。 */
 function paragraphsIn(content: Fragment): PMNode[] {
   const out: PMNode[] = [];
+  let loose = false; // 上一个是不是散字
   content.descendants((node) => {
-    if (node.isTextblock) out.push(node.type.name === 'paragraph' ? node : node.type.schema.nodes.paragraph!.create(null, node.content));
+    const paragraph = node.type.schema.nodes.paragraph!;
+    if (node.isInline) out.push(paragraph.create(null, loose ? out.pop()!.content.addToEnd(node) : node));
+    else if (node.isTextblock) out.push(node.type === paragraph ? node : paragraph.create(null, node.content));
+    loose = node.isInline;
     return !node.isTextblock;
   });
   return out;
@@ -372,7 +376,7 @@ export function fitPasted(pasted: Slice, $pos: ResolvedPos): Slice {
   if (!first || !figureOf($pos)) return slice;
   if (slice.content.content.some(standsAlone)) return closed(slice.content.content.map(whole));
   if (place === caption || place === chatMessage || place === chatName) {
-    const lines = first.isInline ? [slice.content] : paragraphsIn(slice.content).map((p) => p.content).filter((line) => line.size > 0);
+    const lines = paragraphsIn(slice.content).map((p) => p.content).filter((line) => line.size > 0);
     const inline = lines.flatMap((line, i) => (i ? [hardBreak!.create(), ...line.content] : line.content));
     return closed(place === chatName ? inline.map((n) => (n.type === hardBreak ? schema.text(' ') : n)) : inline);
   }

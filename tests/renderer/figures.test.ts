@@ -236,6 +236,15 @@ it('网页的列表、几段文字、带编号的纯文字：粘贴到格子中�
   }
 });
 
+it('交过来的内容里有的字没有套着段落（编辑器理不顺网页上的表格时会这样）：粘贴到题注里，这些字也在，连着的几个是一行', async () => {
+  const { r, screen } = await trip();
+  const bold = { type: 'text', text: '三', marks: [{ type: 'bold' }] };
+  const loose = new Slice(Fragment.fromJSON(r.controller.editor.schema, [table(row('一')), { type: 'text', text: '二' }, bold, row('四').content![0]!]), 0, 0);
+  caretIn(r, '行程表', 1);
+  pasteRich(r, loose, fromWeb('一二三四'));
+  expect(screen()).toEqual(['p:前面这段', 'table2x2[行一⏎二三⏎四程表]', 'p:后面这段']);
+});
+
 it('网页的表格：粘贴到题注中间，题注不动，表格放在物体后面，光标到它下面；粘贴到格子里，一格对一格地放', async () => {
   const { r, screen } = await trip();
   caretIn(r, '行程表', 1);

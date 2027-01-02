@@ -82,10 +82,36 @@ function applyStyleSheets(dom: Element): void {
   }
 }
 
+/**
+ * 网页上的表格，先理成这里放得下的样子。这里的格子只放得下一段段文字；碰到放不下的，编辑器把外面的表格从那里拆开，
+ * 后面的字、后面的格子没了着落，有的就丢了。邮件的版面是表格一层套一层排出来的，正是这样。
+ *   - 表格的标题（<caption>）成为它前面的一段；只有一格、里面又是表格的，是排版用的，只要里面的内容；
+ *   - 别的格子里的表格，一行是一段，格子之间隔一个制表符；列表一项是一段；横线不要。
+ */
+function fitTables(dom: Element): void {
+  const block = (nodes: Iterable<Node | string>): Element => {
+    const div = dom.ownerDocument.createElement('div'); // 不是页面自己的 document：内容不该在页面里活过来
+    div.append(...nodes);
+    return div;
+  };
+  for (const caption of dom.querySelectorAll('caption')) (caption.parentElement === dom ? caption : caption.parentElement!).before(block(caption.childNodes));
+  for (const table of dom.querySelectorAll('table')) {
+    const cells = [...table.rows].flatMap((row) => [...row.cells]);
+    if (cells.length === 1 && cells[0]!.querySelector('table')) table.replaceWith(block(cells[0]!.childNodes));
+  }
+  for (const el of dom.querySelectorAll(':is(td, th) :is(table, ul, ol, li, hr)')) {
+    const rows = el instanceof HTMLTableElement ? [...el.rows].map((row) => [...row.cells].flatMap((cell, i) => [...(i ? ['\t'] : []), ...cell.childNodes])) : [[...el.childNodes]];
+    el.replaceWith(...rows.map(block));
+  }
+}
+
 class ClipboardParser extends DOMParser {
   override parseSlice(dom: Node, options: ParseOptions = {}): Slice {
     const ours = options.preserveWhitespace; // 这个软件里复制的（见 isOurs）：每一个 <br> 都是换行
-    if (!ours) applyStyleSheets(dom as Element);
+    if (!ours) {
+      applyStyleSheets(dom as Element);
+      fitTables(dom as Element);
+    }
     return super.parseSlice(dom, { ...options, ruleFromNode: ours ? undefined : lineBreak } as ParseOptions);
   }
 }

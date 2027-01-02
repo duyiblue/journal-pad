@@ -1,6 +1,6 @@
 /**
  * 粘贴在真实应用里：真实的剪贴板和 ⌘V、光标下面的“纯文本 / 带格式”怎么出来、怎么换、怎么收起、画在哪儿，
- * 输入法正在组字时粘贴，在列表里、往下很长的正文里粘贴，英文界面。
+ * 输入法正在组字时粘贴，在列表里、往下很长的正文里粘贴，网页上套着表格的表格和随机拼出来的网页内容，英文界面。
  * 规则本身（什么算格式、哪里有空行、什么时候还能改）见 tests/renderer/paste.test.ts；
  * 网页、Word 来的各种格式见 misc.e2e.ts，粘贴到表格、题注、消息里见 figures.e2e.ts、chat.e2e.ts。
  */
@@ -169,6 +169,143 @@ test('空行一行不多、一行不少：同样的一句出现好几次，每�
     el.dispatchEvent(new DragEvent('drop', { dataTransfer, clientX: left + 1, clientY: top + 5, bubbles: true, cancelable: true }));
   });
   await expect(doc(r).locator('> p')).toHaveText(['甲', '', '乙']);
+});
+
+test('网页上的表格里又有表格、列表，或者带着标题（邮件的版面常这样）：带格式的一个字不少，外面的表格不拆开，后面的字不会成了题注', async () => {
+  r = await launch();
+  await createFile(r);
+  await writeArticle(r, '套着的表格', '开头');
+  const back = async (): Promise<void> => {
+    await sendCommand(r, 'undo');
+    await sendCommand(r, 'undo');
+    await expect(doc(r)).toHaveText('开头');
+  };
+  await paste('<table><tr><td>一<table><tr><td>二</td><td>三</td></tr></table>四<ul><li>五</li></ul></td><td>六</td></tr></table>', '一二三四五六');
+  await rich().click();
+  // 还是一张一行两格的表格：里面那张的一行、列表的一项，各是外面那一格里的一段
+  await expect(doc(r).locator('table')).toHaveCount(1);
+  await expect(doc(r).locator('td').first().locator('p')).toHaveText(['一', '二 三', '四', '五']);
+  await expect(doc(r).locator('td').last()).toHaveText('六');
+  await expect(doc(r).locator('figcaption')).toHaveText('');
+  await back();
+  // 标题是表格前面的一段
+  await paste('<table><caption>一</caption><tr><td>二</td><td>三</td></tr><tr><td>四</td><td>五</td></tr></table>', '一\n二\t三\n四\t五');
+  await rich().click();
+  await expect(doc(r).locator('> p').first()).toHaveText('开头一');
+  await expect(doc(r).locator('td')).toHaveText(['二', '三', '四', '五']);
+  await back();
+  // 只有一格的表格是排版用的：要的是里面那一张
+  await paste('<table><tr><td><table><tr><td>一</td><td>二</td></tr><tr><td>三</td><td>四</td></tr></table></td></tr></table>', '一\t二\n三\t四');
+  await rich().click();
+  await expect(doc(r).locator('table')).toHaveCount(1);
+  await expect(doc(r).locator('td')).toHaveText(['一', '二', '三', '四']);
+});
+
+/**
+ * 随机拼一份网页上的内容：表格（套着表格、带标题、有合并的格子、各行格子不一样多），格子里有列表、横线、小标题、引用块、散字、链接、图片、空行。
+ * 每个字只用一次（从“一”往后数），好核对一个不少、先后不变。
+ */
+function randomPage(seed: number): string {
+  let code = 0x4e00;
+  const rand = (): number => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32;
+  const pick = <T>(...of: T[]): T => of[Math.floor(rand() * of.length)]!;
+  const word = (): string => String.fromCharCode(code++);
+  const inline = (): string => pick(word, word, () => `<b>${word()}</b>`, () => `<a href="https://example.com/">${word()}</a>`, () => `${word()}<br>${word()}`, () => `${word()}<img alt="图">${word()}`)();
+  const list = (depth: number): string => `<ol>${[1, 2].map(() => `<li>${inline()}${depth < 2 && rand() < 0.3 ? list(depth + 1) : ''}</li>`).join('')}</ol>`;
+  const cell = (depth: number): string =>
+    pick(inline, inline, () => `<p>${inline()}</p><p>${inline()}</p>`, () => (depth < 2 ? `${inline()}${table(depth + 1)}${inline()}` : inline()), () => `${inline()}${list(depth)}${inline()}`, () => `<h3>${inline()}</h3>${inline()}<hr><blockquote>${inline()}</blockquote>`, () => '', () => `<div><br></div><div>${inline()}</div>`)();
+  const table = (depth: number): string => {
+    const row = (): string => `<tr>${Array.from({ length: pick(1, 2, 2, 3) }, () => `<td${pick('', '', '', ' colspan="2"')}>${cell(depth)}</td>`).join('')}</tr>`;
+    return `<table>${rand() < 0.3 ? `<caption>${inline()}</caption>` : ''}${Array.from({ length: pick(1, 2, 3) }, row).join('')}</table>`;
+  };
+  const block = (): string => pick(() => table(0), () => table(0), () => `<p>${inline()}</p>`, inline, () => list(0), () => '<hr>')();
+  return Array.from({ length: pick(1, 2, 3) }, block).join('');
+}
+
+test('随便什么样的网页内容，粘贴（再改成带格式）、从别的软件拖进哪儿（一段话、列表、名字、消息、题注、格子）：每个字都在、先后不变，原有的字一个不动，撤销就回去', async () => {
+  r = await launch();
+  await createFile(r);
+  await writeArticle(r, '随便', '');
+  // 多试一些：PASTE_SEEDS=500 PASTE_START=1000 npx playwright test tests/e2e/paste.e2e.ts -g 随便
+  const pages = Array.from({ length: Number(process.env.PASTE_SEEDS ?? 40) }, (_, i) => randomPage(Number(process.env.PASTE_START ?? 1) + i));
+  test.setTimeout(90_000 + pages.length * 400);
+  const failures = await doc(r).evaluate(async (el, pages) => {
+    type Node = { isTextblock: boolean; content: { size: number }; textContent: string; check(): void; eq(other: Node): boolean; descendants(f: (node: Node, pos: number) => boolean): void };
+    type Editor = {
+      schema: { nodeFromJSON(json: unknown): Node };
+      view: { state: { doc: Node; tr: { replaceWith(from: number, to: number, content: unknown): { setMeta(key: string, value: unknown): unknown } } }; dispatch(tr: unknown): void; coordsAtPos(pos: number): { left: number; top: number; bottom: number } };
+      commands: { setTextSelection(pos: number): void; undo(): void };
+    };
+    const { editor } = el as unknown as { editor: Editor };
+    const { schema, view } = editor;
+    const block = (type: string, text = ''): object => ({ type, ...(text && { content: [{ type: 'text', text }] }) });
+    // 原有的字都是字母。格子空着：粘贴进去的格子是一格对一格地顶替，里面有字也会换掉
+    const base = schema.nodeFromJSON({
+      type: 'doc',
+      content: [
+        block('paragraph', 'AB'),
+        { type: 'bulletList', content: [{ type: 'listItem', content: [block('paragraph', 'CD')] }] },
+        { type: 'figure', content: [{ type: 'chat', content: [block('chatName', 'EF'), block('chatMessage', 'GH')] }, block('caption', 'IJ')] },
+        { type: 'figure', content: [{ type: 'table', content: [{ type: 'tableRow', content: [{ type: 'tableCell', content: [block('paragraph')] }] }] }, block('caption')] },
+      ],
+    });
+    const reset = (): void => view.dispatch(view.state.tr.replaceWith(0, view.state.doc.content.size, base.content).setMeta('addToHistory', false));
+    reset();
+    const start = view.state.doc;
+    const places: number[] = [];
+    start.descendants((node, pos) => {
+      if (node.isTextblock) places.push(pos + 1 + Math.min(1, node.content.size)); // 两个字中间
+      return !node.isTextblock;
+    });
+    const letters = (text: string, old: boolean): string => [...text].filter((ch) => (old ? /[A-Z]/.test(ch) : ch >= '一')).join('');
+    /** 正文现在有什么不对。source：放进来的字该是这些，照这个先后。 */
+    const wrong = (source: string): string[] => {
+      const now = view.state.doc;
+      const found: string[] = [];
+      try {
+        now.check();
+      } catch {
+        found.push('正文坏了');
+      }
+      if (letters(now.textContent, false) !== letters(source, false)) found.push(`放进来的字成了“${letters(now.textContent, false)}”`);
+      if (letters(now.textContent, true) !== 'ABCDEFGHIJ') found.push('原有的字变了');
+      return found;
+    };
+    const failures: string[] = [];
+    let switched = 0;
+    for (const html of pages) {
+      // 浏览器会给这份内容配上的纯文字，和里面的字在页面上的先后
+      const box = document.body.appendChild(document.createElement('div'));
+      box.innerHTML = html;
+      const [text, order] = [box.innerText, box.textContent!];
+      box.remove();
+      for (const at of places) {
+        for (const how of ['paste', 'drop'] as const) {
+          editor.commands.setTextSelection(at);
+          const data = new DataTransfer();
+          data.setData('text/html', html);
+          data.setData('text/plain', text);
+          const { left, top, bottom } = view.coordsAtPos(at);
+          el.dispatchEvent(how === 'paste' ? new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }) : new DragEvent('drop', { dataTransfer: data, clientX: left, clientY: (top + bottom) / 2, bubbles: true, cancelable: true }));
+          await new Promise((done) => setTimeout(done)); // 那两个按钮下一刻才画出来；编辑器里也有几样东西只在这一次粘贴、拖放的处理过程中有效
+          const found = wrong(how === 'paste' ? text : order);
+          const rich = how === 'paste' ? document.querySelector<HTMLElement>('[data-testid="paste-rich"]') : null;
+          if (rich) {
+            rich.click();
+            switched++;
+            found.push(...wrong(order).map((what) => `带格式，${what}`));
+            editor.commands.undo();
+          }
+          editor.commands.undo();
+          if (!view.state.doc.eq(start)) found.push('撤销不回去');
+          if (found.length) failures.push(`${how} 到 ${at}：${found.join('，')}　${html}`);
+          if (found.length) reset();
+        }
+      }
+    }
+    return switched ? failures : ['一次都没有点到“带格式”'];
+  }, pages);
+  expect(failures).toEqual([]);
 });
 
 test('带格式：苹果的软件、Excel 把格式写在自带的样式表里，也跟过来；字上自己写着的优先，链接的样子不要', async () => {
