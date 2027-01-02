@@ -423,7 +423,7 @@ export const zh = {
     discardRecoveryQuestion: '确定放弃这些未保存的内容吗？',
     discardRecoveryDetail: '放弃之后无法再找回。文件会保持上次保存时的样子。',
     discard: '放弃',
-    restoreRefused: '没有恢复：这个版本属于另一篇文章，或者这篇文章现在不能编辑。',
+    restoreRefused: '没有恢复：这个版本里有这一版软件不认识的内容，或者它属于另一篇文章，或者这篇文章现在不能编辑。',
     restoredVersion: '已恢复到所选版本。这是一步普通的修改：可以撤销，也需要保存后才会写入文件。',
     trashed: '已移到回收站。',
     restored: '已还原。',

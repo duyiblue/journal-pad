@@ -406,7 +406,7 @@ export const en: Messages = {
     discardRecoveryQuestion: 'Discard these unsaved changes?',
     discardRecoveryDetail: 'Once discarded, they can’t be brought back. The file will stay as it was when last saved.',
     discard: 'Discard',
-    restoreRefused: 'Not restored: that version belongs to another entry, or this entry can’t be edited right now.',
+    restoreRefused: 'Not restored: that version contains content this version of the app doesn’t recognize, or it belongs to another entry, or this entry can’t be edited right now.',
     restoredVersion: 'Restored the selected version. It’s an ordinary change: you can undo it, and it’s written to the file only when you save.',
     trashed: 'Moved to the Trash.',
     restored: 'Restored.',

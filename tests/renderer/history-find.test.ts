@@ -275,6 +275,27 @@ describe('恢复历史版本', () => {
     expect(r.main.text(a)).toBe('甲的第一版，后来又改了');
   });
 
+  it('旧版本里有这一版软件不认识的东西（更新的软件存的）：不恢复，说明原因；照着恢复会把它们悄悄丢掉', async () => {
+    let a = '';
+    const future = { type: 'doc', content: [...paraDoc('重要内容').content!, { type: 'futureWidget', attrs: { payload: '不认识的东西' } }] };
+    const r = (rig = await bootRenderer(async (main, categoryId) => {
+      a = main.vault.createArticle({ categoryId, title: '旧版', doc: future }, Date.now() - 1000).id;
+      main.session.noteMutation();
+      await main.session.save();
+      main.vault.updateArticle(a, { title: '新版', doc: paraDoc('后来写的') }, Date.now());
+    }));
+    await r.actions.selectArticle(a);
+    expect(r.controller.getSnapshot()).toMatchObject({ editable: true, degraded: false });
+    const version = r.main.vault.getVersionDoc(a, r.main.vault.getHistory(a).versions[0]!.t);
+    expect(JSON.stringify(version.doc)).toContain('futureWidget');
+    expect(r.actions.restoreVersion(a, version)).toBe(false);
+    await r.main.settle();
+    expect(r.getState().toasts.at(-1)).toMatchObject({ level: 'warn', message: expect.stringContaining('不认识') });
+    expect(r.screen()).toBe('后来写的');
+    expect(r.main.vault.getMeta(a)).toMatchObject({ title: '新版', dirty: false });
+    expect(r.controller.getSnapshot().canUndo).toBe(false);
+  });
+
   it('切到另一篇文章时，上一篇的“历史版本”对话框随之关闭', async () => {
     const { r, a, b } = await twoArticles();
     rig = r;

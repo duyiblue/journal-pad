@@ -327,6 +327,7 @@ Example:
 The app opens the address of a link only if it begins with `http:`, `https:` or `mailto:`. `tools/decrypt.py --text` writes the address after the words, as in `this article〔https://example.com〕`, unless the words are the address.
 
 A new kind of node or mark (`link` and `horizontalRule` came later) doesn’t need a new payload version: an app that doesn’t know it opens the entry read-only and writes its text back unchanged, so nothing is lost.
+It also refuses to restore an earlier version that contains one (`replaceContent`): the entry itself may be editable by then, and the restored text would be that version without what the app didn’t recognize.
 A new attribute on a known node does need one: an app that doesn’t know it would open the entry as usual and leave the attribute out as soon as the entry is edited (`time` is why there is a version 5).
 
 ### 4.1 Citations

@@ -1557,11 +1557,13 @@ export class EditorController {
    * 用给定内容整体替换正文，可以连标题一起换（恢复历史版本时使用）。
    * 这是一步普通的编辑，可以撤销：撤销时正文和标题一起回到替换之前。
    * 返回是否可以替换（内容和标题本来就一样时什么都不做，也算可以）。
+   * 内容里有这一版软件不认识的东西（更新的软件存的）就不换：照着换会把它们悄悄丢掉。
    */
   replaceContent(doc: DocJson, title?: string): boolean {
     const id = this.currentId;
     if (id === null || !this.canEdit) return false;
-    const { node } = buildDoc(this.editor.schema, doc);
+    const { node, exact } = buildDoc(this.editor.schema, doc);
+    if (!exact) return false;
     const state = this.editor.state;
     const sameDoc = node.content.eq(state.doc.content);
     const retitle = title !== undefined && title !== this.titleNow;

@@ -184,6 +184,7 @@ So:
 ### Read-only
 
 Entries in the Trash, and entries opened “read-only in degraded mode” because they contain content this version doesn’t recognize, can’t be edited.
+An earlier version with such content can be looked at but not restored, even when the entry as it is now can be edited: restoring would drop that content without a word.
 The toolbar is already greyed out, but menus and shortcuts don’t look at the toolbar, so every command in `EditorController` that changes content checks `canEdit` first,
 and document changes made while editing isn’t allowed are not synced out.
 
