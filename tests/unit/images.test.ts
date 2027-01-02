@@ -1122,6 +1122,54 @@ describe('FileSession：图片', () => {
     await s.close('discard');
   });
 
+  it('没保存过的图片文件还在、只是一时读不出来：保存不成，但不会把它当成坏了的丢掉，读得出来之后照样存进去；另存为才不等它', async () => {
+    if (process.platform === 'win32' || process.getuid?.() === 0) return;
+    const { s, id, a } = await seed(); // 文件里已经有一张图：文件开着，别处都是好的
+    const b = await addUnsaved(s, id, 2, [a]);
+    const ofB = join(t.env.recoveryDir, (await beside())[0]!);
+    await chmod(ofB, 0);
+    expect(await rejection(s.save())).toBe('EACCES');
+    expect(background).toEqual([]);
+    await chmod(ofB, 0o600);
+    await s.save();
+    expect((await onDisk()).index.assets.map((x) => x.id)).toEqual([a, b]);
+    expect(await opens(s, b, 2)).toBe(true);
+
+    const c = await addUnsaved(s, id, 3, [a, b]);
+    await chmod(join(t.env.recoveryDir, (await beside())[0]!), 0);
+    await s.saveAs(t.file('别处.jp')); // 用户不等了：能存多少存多少，少了的说一声
+    expect(background).toEqual(['image']);
+    expect((await onDisk(t.file('别处.jp'))).index.assets.map((x) => x.id)).toEqual([a, b]);
+    expect(s.vault.hasImage(c)).toBe(false);
+    await s.close('discard');
+  });
+
+  it('文件里坏了一张（不能克隆的盘上）的同时，还有一张没保存过的一时读不出来：坏的那张不要了，没保存过的那张也不因此丢掉', async () => {
+    if (process.platform === 'win32' || process.getuid?.() === 0) return;
+    const { s, id, a } = await seed();
+    const b = await addUnsaved(s, id, 2, [a]);
+    const ofB = join(t.env.recoveryDir, (await beside())[0]!);
+    const bad = FILE_HEADER_SIZE + (await onDisk()).index.assets[0]!.at;
+    const real = OpenFile.prototype.read;
+    const spy = vi.spyOn(OpenFile.prototype, 'read').mockImplementation(function (this: OpenFile, pos: number, length: number) {
+      return pos === bad && (this as unknown as { path: string }).path === t.file() ? Promise.reject(Object.assign(new Error('bad sector'), { code: 'EIO' })) : real.call(this, pos, length);
+    });
+    disk.noClone = true;
+    await chmod(ofB, 0);
+    try {
+      expect(await rejection(s.save())).toBe('EACCES');
+      expect(s.vault.hasImage(a) && s.vault.hasImage(b)).toBe(true); // 没存成，就什么都没有忘掉
+      await chmod(ofB, 0o600);
+      await s.save();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(background).toEqual(['image']);
+    expect((await onDisk()).index.assets.map((x) => x.id)).toEqual([b]);
+    expect(await opens(s, b, 2)).toBe(true);
+    await s.close('discard');
+  });
+
   it('找不到了的图片，照原样重新放一次（正文和存过的一模一样）：算有改动，存得进文件；中途崩溃也恢复得出来', async () => {
     const { s, id, a } = await seed();
     const b = await addUnsaved(s, id, 2, [a]);

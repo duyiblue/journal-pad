@@ -611,7 +611,7 @@ export class FileSession {
           image: { ...image, at: layout.at.get(image.id)! },
           load: () =>
             this.images.sealed(image).catch(async (err: unknown) => {
-              if (!opts.fresh && (opts.force || (await this.images.fileIsFine()))) throw new UnreadableImage(image.id);
+              if (!opts.fresh && (opts.force || (await this.images.onBadSpot(image.id)))) throw new UnreadableImage(image.id);
               throw err;
             }),
         }));

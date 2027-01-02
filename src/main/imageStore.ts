@@ -101,10 +101,10 @@ export class ImageStore {
     return succeeds(this.read(image));
   }
 
-  /** 这些图片里，连封好的那一段都取不来的（id）。取得来、却解不开的不算：坏了的照原样带着，将来也许修得好。 */
+  /** 这些图片里，在现在这一版文件里、却连封好的那一段都取不来的（id）。取得来、却解不开的不算：坏了的照原样带着，将来也许修得好。 */
   async unloadable(images: readonly ImageRecord[]): Promise<string[]> {
     const out: string[] = [];
-    for (const image of images) if (!(await succeeds(this.sealed(image)))) out.push(image.id);
+    for (const image of images) if (this.here(image.id) !== null && !(await succeeds(this.sealed(image)))) out.push(image.id);
     return out;
   }
 
@@ -161,9 +161,12 @@ export class ImageStore {
     if (!found) await other.close(); // 找到了的话，存进新的一版之后再关（见 adopt）
   }
 
-  /** 文件别的地方都好好的（所以只有个别图片读不出来，是磁盘坏了一小块，不是整个文件读不了）。 */
-  async fileIsFine(): Promise<boolean> {
-    return this.file !== null && this.file.isIntact().catch(() => false);
+  /**
+   * 这张图片在现在这一版文件里，而文件别的地方都好好的：它读不出来，是磁盘坏了一小块，不是整个文件读不了。
+   * 单独放着、还没保存过的图片不算：文件还在（见 missing），只是一时读不出来，不要它就真的丢了。
+   */
+  async onBadSpot(id: string): Promise<boolean> {
+    return this.here(id) !== null && this.file!.isIntact().catch(() => false);
   }
 
   // ---- 保存 ----------------------------------------------------------------

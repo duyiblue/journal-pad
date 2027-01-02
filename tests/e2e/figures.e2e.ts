@@ -7,7 +7,7 @@
 
 import { expect, test, type Locator } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { chmod, readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createFile, doc, launch, MOD, openFile, save, sendCommand, writeArticle, writePng, type Running } from './helpers';
 
@@ -926,6 +926,35 @@ test('磁盘上没有明文；没保存就被强行杀掉：重新打开时连�
   expect(await readdir(recovery).catch(() => [])).toEqual([]);
   expect((await readFile(r2.file())).includes(probe)).toBe(false);
   void page;
+});
+
+test('还没保存的图片一时读不出来：保存不成，说出原因，图片不会因此丢掉；读得出来之后照常存进去', async () => {
+  test.skip(process.platform === 'win32', '依赖 POSIX 权限');
+  await writeArticle(r, '两张图', '第一张存过了。');
+  await insertPhoto(r, (await photo(r)).path);
+  await shown(r);
+  await save(r); // 文件里已经有一张图：文件开着，别处都是好的
+  const second = await photo(r, '第二张.png', 300, 200);
+  await insertPhoto(r, second.path);
+  await shown(r, 1);
+  const recovery = join(r.userData, 'recovery');
+  const unsaved = async (): Promise<string[]> => (await readdir(recovery).catch(() => [] as string[])).filter((n) => n.endsWith('.jpa'));
+  await expect.poll(unsaved).toHaveLength(1);
+  const file = join(recovery, (await unsaved())[0]!);
+
+  await chmod(file, 0);
+  try {
+    await r.page.keyboard.press(`${MOD}+s`);
+    await expect.poll(async () => (await r.shownMessages()).map((m) => m.message)).toEqual(['保存没有成功']);
+    expect((await r.shownMessages())[0]!.detail).toContain('没有读写权限');
+    await expect(r.page.getByTestId('save-state')).toHaveClass(/dirty/);
+    expect(await unsaved()).toHaveLength(1);
+  } finally {
+    await chmod(file, 0o600);
+  }
+  await save(r);
+  expect(await unsaved()).toEqual([]); // 搬进文件里了
+  expect((await stored(r, (await imageIds(r))[1]!)).bytes.equals(second.bytes)).toBe(true);
 });
 
 test('历史版本的预览里照样显示图片', async () => {
