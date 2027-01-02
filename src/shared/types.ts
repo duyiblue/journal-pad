@@ -200,6 +200,8 @@ export interface RecoveryInfo {
   baseMatches: boolean;
   /** 恢复数据所基于的那次保存的时间。 */
   baseSavedAt: number;
+  /** 这些改动当时是在别的位置上的文件里写的：那个文件的路径。就是现在这个位置的话，没有这一项。 */
+  elsewhere?: string;
 }
 
 export interface OpenResult {

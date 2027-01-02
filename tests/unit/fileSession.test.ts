@@ -454,6 +454,7 @@ describe('FileSession：崩溃恢复', () => {
     const info = again.recoveryInfo;
     expect(info).not.toBeNull();
     expect(info).toMatchObject({ articleCount: 2, baseMatches: true });
+    expect(info).not.toHaveProperty('elsewhere');
     // 用户做决定之前，内容还是磁盘上那一版
     expect(docToText(again.vault.getDoc(id))).toBe('已保存的内容');
     expect(again.vault.isDirty).toBe(false);
@@ -651,7 +652,7 @@ describe('FileSession：崩溃恢复', () => {
     await rename(t.file(), moved);
 
     const later = await FileSession.open(moved, PW, t.env);
-    expect(later.recoveryInfo).toMatchObject({ articleCount: 1, baseMatches: true });
+    expect(later.recoveryInfo).toMatchObject({ articleCount: 1, baseMatches: true, elsewhere: t.file() }); // 告诉用户当时是在哪儿写的
     // 还没做决定就关掉：原样留着
     await later.close('discard');
     expect(await listDir(t.env.recoveryDir)).toEqual([oldName]);
@@ -679,6 +680,37 @@ describe('FileSession：崩溃恢复', () => {
     expect(later.recoveryInfo).not.toBeNull();
     await later.discardRecovery();
     expect(await listDir(t.env.recoveryDir)).toEqual([]);
+    await later.close('discard');
+  });
+
+  it('崩溃之后只改了文件名的大小写（diary.jp → Diary.jp）：还是同一个位置上的同一个文件，恢复数据照样找得到', async () => {
+    const { s, id } = await seed();
+    s.vault.updateArticle(id, { doc: doc('改名之前没保存的内容') }, t.clock.now + 1);
+    s.noteMutation();
+    await s.flushJournal();
+    await crash(s);
+    await rename(t.file(), t.file('Diary.jp'));
+    if (!(await stat(t.file()).catch(() => null))) return; // 区分大小写的磁盘上，这就是普通的改名
+
+    const later = await FileSession.open(t.file('Diary.jp'), PW, t.env);
+    expect(later.path).toBe(t.file('Diary.jp'));
+    expect(later.recoveryInfo).toMatchObject({ articleCount: 1, baseMatches: true });
+    expect(later.recoveryInfo).not.toHaveProperty('elsewhere');
+    later.applyRecovery();
+    expect(docToText(later.vault.getDoc(id))).toBe('改名之前没保存的内容');
+    await later.close('discard');
+  });
+
+  it('恢复文件夹里别的文件的日志再多，挪了位置的文件也找得回自己的那份', async () => {
+    const { s, id } = await seed();
+    s.vault.updateArticle(id, { doc: doc('搬家之前没保存的内容') }, t.clock.now + 1);
+    s.noteMutation();
+    await s.flushJournal();
+    await crash(s);
+    for (let i = 0; i < 80; i++) await writeFile(join(t.env.recoveryDir, `${String(i).padStart(32, '0')}.00000000.jpj`), 'x');
+    await rename(t.file(), t.file('moved.jp'));
+    const later = await FileSession.open(t.file('moved.jp'), PW, t.env);
+    expect(later.recoveryInfo).toMatchObject({ articleCount: 1, baseMatches: true });
     await later.close('discard');
   });
 

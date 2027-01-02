@@ -251,6 +251,15 @@ function RecoveryDialog(): React.JSX.Element | null {
       <p>
         <Rich text={t.recovery.explain} />
       </p>
+      {recovery.elsewhere !== undefined && (
+        <div className="callout">
+          {t.recovery.elsewhere}
+          <dl className="kv">
+            <dt>{t.about.location}</dt>
+            <dd className="selectable">{recovery.elsewhere}</dd>
+          </dl>
+        </div>
+      )}
       {!recovery.baseMatches && (
         <div className="callout warn">{t.recovery.olderBase(recovery.baseSavedAt ? formatInstant(recovery.baseSavedAt) : null)}</div>
       )}

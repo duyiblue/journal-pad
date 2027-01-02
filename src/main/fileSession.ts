@@ -20,7 +20,7 @@
 
 import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
-import { mkdir, readdir, readFile, rename, stat, statfs } from 'node:fs/promises';
+import { mkdir, readdir, readFile, realpath, rename, stat, statfs } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { MAX_IMAGE_BYTES, sniffImage, type ImageInfo, type ImageType } from '../shared/assets';
 import { JournalPadError } from '../shared/errors';
@@ -69,8 +69,6 @@ const MAX_PASSWORD_LENGTH = 1024;
 /** 文件头里盐的位置（见 storage/container.ts）。 */
 const SALT_START = 16;
 const SALT_END = 48;
-/** 恢复目录里的日志多到这个数就不再逐个尝试（正常情况下只有寥寥几个）。 */
-const MAX_JOURNAL_SCAN = 64;
 /** 重新摆图片区要先多占一份地方：磁盘上至少还剩下这么多，才值得做，免得把磁盘挤满。 */
 const ROOM_LEFT_BYTES = 1024 ** 3;
 
@@ -840,25 +838,28 @@ export class FileSession {
     } catch {
       return null;
     }
-    if (names.length > MAX_JOURNAL_SCAN) return null;
     for (const name of names) {
       const candidate = join(this.env.recoveryDir, name);
       if (candidate === own || openOwners.has(ownerOf(candidate))) continue;
       const data = await this.readJournalFile(candidate);
       if (!data) continue;
-      if (data.path !== undefined && data.path !== this.path) {
-        const head = await readHead(data.path, FILE_HEADER_SIZE).catch(() => null);
-        const sameKey = head !== null && head.length >= SALT_END && head.subarray(SALT_START, SALT_END).equals(this.km.salt);
-        if (sameKey) continue;
-      }
-      return { path: candidate, data };
+      if (data.path === undefined || (await realpath(data.path).catch(() => null)) === this.path) return { path: candidate, data: { ...data, path: this.path } };
+      const head = await readHead(data.path, FILE_HEADER_SIZE).catch(() => null);
+      const sameKey = head !== null && head.length >= SALT_END && head.subarray(SALT_START, SALT_END).equals(this.km.salt);
+      if (!sameKey) return { path: candidate, data };
     }
     return null;
   }
 
-  /** 打开文件后，如果发现上次异常退出留下了未保存的改动，这里不为 null。 */
+  /**
+   * 打开文件后，如果发现上次异常退出留下了未保存的改动，这里不为 null。
+   * elsewhere：那些改动是在别的位置上写的。多半是文件后来搬到了这里；但原件一时不在（硬盘没接上）、打开的是它的一份拷贝时，
+   * 看上去也是这样，分不出来，所以把那个位置告诉用户，由他判断。
+   */
   get recoveryInfo(): RecoveryInfo | null {
-    return this.pendingRecovery ? this.vault.describeJournal(this.pendingRecovery) : null;
+    const data = this.pendingRecovery;
+    if (!data) return null;
+    return { ...this.vault.describeJournal(data), ...(data.path !== this.path && { elsewhere: data.path }) };
   }
 
   /** 把恢复数据套用到当前状态（成为“未保存的改动”，是否保存仍由用户决定）。 */

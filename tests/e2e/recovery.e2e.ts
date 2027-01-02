@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createFile, doc, launch, MOD, openFile, save, writeArticle, type Running } from './helpers';
 
@@ -37,6 +37,7 @@ test('程序被强行杀掉：重新打开时可以恢复没保存的内容', as
   await openFile(r2);
   await expect(p2.getByTestId('dlg-recovery')).toBeVisible();
   await expect(p2.getByTestId('dlg-recovery')).toContainText('2');
+  await expect(p2.getByTestId('dlg-recovery')).not.toContainText('另一个位置'); // 文件没挪过：不必说当时是在哪儿写的
   await r2.shot('10-recovery-dialog');
   await p2.getByTestId('recovery-apply').click();
   await expect(p2.getByTestId('dlg-recovery')).toHaveCount(0);
@@ -71,6 +72,26 @@ test('崩溃后选择放弃恢复：文件保持上次保存的样子', async ()
   await expect(doc(r2)).toHaveText('保存过的内容。');
   await expect(r2.page.getByTestId('save-state')).not.toHaveClass(/dirty/);
   expect(await recoveryFiles(r2)).toEqual([]);
+});
+
+test('崩溃之后文件挪了位置：恢复提示里写明这些修改当时是在哪个文件里写的', async () => {
+  r = await launch();
+  await createFile(r);
+  await writeArticle(r, '搬家', '保存过的内容。');
+  await save(r);
+  await r.page.keyboard.type('搬家之前没保存的一句。');
+  await r.page.waitForTimeout(2500);
+  await r.kill();
+  await rename(r.file(), r.file('搬过来的.jp'));
+
+  r2 = await launch({ dir: r.dir });
+  await openFile(r2, r.file('搬过来的.jp'));
+  const dlg = r2.page.getByTestId('dlg-recovery');
+  await expect(dlg).toContainText('这些修改是在另一个位置的文件里写下的');
+  await expect(dlg.locator('dd')).toHaveText(r.file());
+  await r2.shot('10-recovery-elsewhere');
+  await r2.page.getByTestId('recovery-apply').click();
+  await expect(doc(r2)).toHaveText('保存过的内容。搬家之前没保存的一句。');
 });
 
 test('界面重新加载后回到原来的文件，未保存的内容还在', async () => {
