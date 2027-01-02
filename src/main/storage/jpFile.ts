@@ -41,7 +41,7 @@ export interface ImageMove {
  * 把新的一版写进 tmp，刷盘，再读回来核对。返回开着的 tmp：改名之后，它就是现在这一版文件。
  *
  *   sealed  文件头 ‖ 正文块（sealFile 的结果），新的图片区有多长就记在文件头里；
- *   cloned  tmp 已经是上一版的克隆，原有的图片原地不动，只写 moves；否则 tmp 还不存在，moves 就是全部图片；
+ *   cloned  tmp 已经是上一版的克隆，不在 moves 里的图片原地不动；否则 tmp 还不存在，moves 就是全部图片；
  *   mode    文件权限。
  *
  * 图片一张一张地过，内存里最多同时有一张。

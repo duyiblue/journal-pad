@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { chmodSync, readdirSync } from 'node:fs';
 import { chmod, copyFile, lstat, mkdir, readdir, readFile, rename, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
@@ -405,6 +406,24 @@ describe('FileSession：新建、打开、保存', () => {
     await s.close('discard');
     const again = await FileSession.open(t.file(), PW, t.env);
     expect(docToText(again.vault.getDoc(id))).toBe('磁盘出问题时正在写的内容');
+    await again.close('discard');
+  });
+});
+
+describe('FileSession：访达里的信息', () => {
+  it('保存之后，创建日期、标签都还在，没有图片的文件也一样', async () => {
+    if (process.platform !== 'darwin') return;
+    const { s, id } = await seed();
+    const { birthtimeMs } = await stat(t.file());
+    const tags = (...args: string[]): string => execFileSync('/usr/bin/xattr', [args[0]!, 'com.apple.metadata:_kMDItemUserTags', ...args.slice(1), t.file()], { encoding: 'utf8' }).trim();
+    tags('-w', '红色');
+    s.vault.updateArticle(id, { title: '改过' }, t.clock.now + 1);
+    await s.save();
+    expect(tags('-p')).toBe('红色');
+    expect((await stat(t.file())).birthtimeMs).toBe(birthtimeMs);
+    await s.close('discard');
+    const again = await FileSession.open(t.file(), PW, t.env);
+    expect(again.vault.getMeta(id).title).toBe('改过');
     await again.close('discard');
   });
 });

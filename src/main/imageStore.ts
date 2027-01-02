@@ -194,13 +194,13 @@ export class ImageStore {
     return kept > 0 && (this.imageBytes - kept) * 4 > kept;
   }
 
-  /** 摆好新的一版。cloned：新文件是从现在这一版克隆来的，已经在里面的图片原地不动；否则一张挨着一张从头摆。 */
-  arrange({ images, spare }: Wanted, cloned: boolean): Layout {
+  /** 摆好新的一版。inPlace：新文件是从现在这一版克隆来的，已经在里面的图片原地不动；否则一张挨着一张从头摆。 */
+  arrange({ images, spare }: Wanted, inPlace: boolean): Layout {
     const at = new Map<string, number>();
     const moved: ImageRecord[] = [];
-    let end = cloned ? this.imageBytes : 0;
+    let end = inPlace ? this.imageBytes : 0;
     for (const image of [...images, ...spare.filter(({ id }) => this.here(id) !== null)]) {
-      const here = cloned ? this.here(image.id) : null;
+      const here = inPlace ? this.here(image.id) : null;
       at.set(image.id, here ?? end);
       if (here !== null) continue;
       moved.push(image);

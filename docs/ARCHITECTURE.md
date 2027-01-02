@@ -658,6 +658,7 @@ These were all learned the hard way; please keep them when changing the interfac
   The recovery folder has a queue of its own (`enqueueRecovery`), apart from the one for the `.jp` file: on a slow disk a save can take minutes, and what is typed or added meanwhile must be protected without waiting for it.
   *A save* (`writeFile`) starts from a clone of the current file. A clone shares its data with the original on disk (`cloneFile`: APFS, through `cp -c`, since Node’s `copyFile` can’t clone on macOS), so it costs no time and no space
   whatever its size; then the new images are appended, the text block is written after them, the header is updated, and the result replaces the old file like any other atomic write. The old file stays intact until the rename.
+  The clone also keeps what Finder knows about the file (creation date, tags, comments), so a file without images starts from one too.
   *When it can’t clone* (a disk that isn’t APFS, or the file on disk is no longer ours because it was deleted or replaced), every image is copied into a new file, one at a time. It is slower, a full copy per save, but the result is the same.
   *Giving space back* works the same way: when images that nobody needs any more take up more than a quarter of the space of the others (`isWasteful`), a save lays out the image area anew (`tidyUp`).
   That needs room for a second copy for a moment, so it is only tried when the disk has plenty, and if it fails the save goes ahead with a clone: not being able to tidy up must never be a reason why the text can’t be saved.

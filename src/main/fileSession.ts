@@ -595,13 +595,13 @@ export class FileSession {
     }
   }
 
-  /** writeFile 的一次尝试。fresh：不克隆，图片都搬进一个全新的文件。 */
+  /** writeFile 的一次尝试。fresh：图片都从头摆，一张也不留在原处。 */
   private async writeOnce(target: string, km: KeyMaterial, content: SaveContent, opts: { fresh: boolean; force: boolean }): Promise<Written> {
     const written: Partial<Written> = {};
     try {
       await replaceFile(target, async (tmp, mode) => {
-        const cloned = !opts.fresh && this.images.bytesKept(content) > 0 && (await this.cloneCurrent(tmp));
-        const layout = this.images.arrange(content, cloned);
+        const cloned = await this.cloneCurrent(tmp); // 没有图片也克隆：访达里的创建日期、标签都还在
+        const layout = this.images.arrange(content, cloned && !opts.fresh && this.images.bytesKept(content) > 0);
         const built = content.build(layout.at);
         const sealed = sealFile(built.parts, km, layout.imageBytes);
         selfCheck(sealed, km, built, content.images, layout);
@@ -630,7 +630,8 @@ export class FileSession {
   private async cloneCurrent(tmp: string): Promise<boolean> {
     if (!(await cloneFile(this.path, tmp))) return false;
     const head = await readHead(tmp, FILE_HEADER_SIZE);
-    if (head?.equals(this.diskHead!) && (await stat(tmp)).size === this.images.fileSize) return true;
+    const size = this.images.fileSize; // null：里面没有还用得着的图片
+    if (head?.equals(this.diskHead!) && (size === null || (await stat(tmp)).size === size)) return true;
     await removeIfExists(tmp);
     return false;
   }
