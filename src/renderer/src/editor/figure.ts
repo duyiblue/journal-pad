@@ -30,7 +30,7 @@ import { closeHistory } from '@tiptap/pm/history';
 import { GapCursor } from '@tiptap/pm/gapcursor';
 import { Fragment, Slice, type Node as PMNode, type ResolvedPos } from '@tiptap/pm/model';
 import { NodeSelection, Plugin, PluginKey, Selection, TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state';
-import { isInTable } from '@tiptap/pm/tables';
+import { cellAround, inSameTable } from '@tiptap/pm/tables';
 import { ReplaceAroundStep } from '@tiptap/pm/transform';
 import { Decoration, DecorationSet, type EditorProps, type EditorView, type NodeView, type ViewMutationRecord } from '@tiptap/pm/view';
 import { t } from '../../../shared/i18n';
@@ -80,6 +80,15 @@ export function figureAt(selection: Selection): FigureRef | null {
 /** 光标（或选区）在题注里。 */
 export function inCaption(selection: Selection): boolean {
   return selection.$from.parent.type.name === 'caption' && selection.$to.parent === selection.$from.parent;
+}
+
+/**
+ * 选区在一张表格里：粘贴的格子可以一格对一格地放（prosemirror-tables）。两头都在这张表格的格子里才算，它自己只看一头：
+ * 从正文拖着选进第一格的，那样放会把没选中的邻格盖掉，选中的字反倒留着。
+ */
+export function inOneTable({ selection: { $anchor, $head } }: EditorState): boolean {
+  const [a, b] = [cellAround($anchor), cellAround($head)];
+  return !!a && !!b && inSameTable(a, b);
 }
 
 /** 对齐按钮现在管的是哪个物体：选中了它，或者光标在它里面。表格的格子里是一段段文字，各有各的对齐，不算；都不是就是 null。 */
@@ -376,7 +385,7 @@ export function fitPasted(pasted: Slice, $pos: ResolvedPos): Slice {
  */
 export function pasteAfterFigure(state: EditorState, slice: Slice): Transaction | null {
   const host = figureOf(state.selection.$from);
-  const isObject = (node: PMNode): boolean => standsAlone(node) || (node.type.name === 'table' && !isInTable(state));
+  const isObject = (node: PMNode): boolean => standsAlone(node) || (node.type.name === 'table' && !inOneTable(state));
   if (!host || figureOf(state.selection.$to)?.pos !== host.pos || !slice.content.content.some(isObject)) return null;
   const tr = state.tr.deleteSelection();
   const at = tr.mapping.map(host.pos + host.node.nodeSize);

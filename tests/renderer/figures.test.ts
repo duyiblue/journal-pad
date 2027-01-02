@@ -7,7 +7,7 @@
 
 import { closeHistory } from '@tiptap/pm/history';
 import { Fragment, Slice } from '@tiptap/pm/model';
-import { NodeSelection } from '@tiptap/pm/state';
+import { NodeSelection, TextSelection } from '@tiptap/pm/state';
 import { CellSelection, TableMap } from '@tiptap/pm/tables';
 import type { DecorationSet } from '@tiptap/pm/view';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -250,6 +250,31 @@ it('网页的表格：粘贴到题注中间，题注不动，表格放在物体�
   intoCell(r, 1, 0);
   paste(r, web(r, table(row('子', '丑'))), fromWeb('子\t丑')); // 这一样不用改成带格式
   expect(cells(r)).toEqual(['日期', '地点', '子', '丑']);
+});
+
+it('选中的字从正文、题注伸进了格子，再粘贴几个格子：换掉的只有选中的字，不是一格对一格地放，没选中的邻格一个字不少；带不带格式都一样，撤销就回去', async () => {
+  const { r, screen } = await trip();
+  const { editor } = r.controller;
+  const { doc } = editor.state;
+  const at = (needle: string, offset: number): number => rangeOf(r, needle).from + offset;
+  const letters = (text: string): string => [...text.replace(/\s/g, '')].sort().join('');
+  // 选区是从前一个位置拖到后一个位置的：后一头在格子里，prosemirror-tables 只看这一头
+  const drags = [[at('前面这段', 2), at('日期', 1)], [at('后面这段', 2), at('海边', 1)], [at('行程表', 1), at('日期', 1)]] as const;
+  const looks: string[][] = [];
+  for (const [from, to] of drags) {
+    for (const how of [paste, pasteRich]) {
+      editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, from, to)));
+      how(r, web(r, table(row('子', '丑'))), fromWeb('子\t丑'));
+      const kept = doc.textBetween(0, Math.min(from, to)) + doc.textBetween(Math.max(from, to), doc.content.size);
+      expect(letters(editor.state.doc.textContent)).toBe(letters(`${kept}子丑`));
+      looks.push([...screen(), cells(r).join('|')]);
+      while (!editor.state.doc.eq(doc)) r.controller.undo();
+    }
+  }
+  expect(looks.slice(0, 2)).toEqual([
+    ['p:前面子\t丑期', 'table2x2[行程表]', 'p:后面这段', '|地点|周六|海边'],
+    ['p:前面', 'table1x2[]', 'table2x2[行程表]', 'p:后面这段', '子|丑'],
+  ]);
 });
 
 it('从题注中间选到下面的段落，复制：题注那一截也是文字，粘贴到哪儿都不会多出一张空图片；从上面的段落选到题注：是文字和一个完整的表格，后面的字不会接进它的题注', async () => {

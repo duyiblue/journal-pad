@@ -17,12 +17,12 @@
 import { Extension } from '@tiptap/core';
 import { DOMParser, Fragment, Mark, Slice, type Node as PMNode, type ParseOptions, type Schema, type TagParseRule } from '@tiptap/pm/model';
 import { Plugin, PluginKey, Selection, TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state';
-import { isInTable } from '@tiptap/pm/tables';
+import { tableEditingKey } from '@tiptap/pm/tables';
 import { ReplaceStep } from '@tiptap/pm/transform';
 import type { EditorView } from '@tiptap/pm/view';
 import { DEFAULT_ALIGN, docToLines, isAlign, LEAF_PLACEHOLDER, type Align } from '../../../shared/text';
 import type { DocJson } from '../../../shared/types';
-import { fitPasted, reopen, standsAlone } from './figure';
+import { fitPasted, inOneTable, reopen, standsAlone } from './figure';
 import { onlyFiles } from './image';
 import { linkOf } from './link';
 
@@ -166,7 +166,7 @@ function asTyped(state: EditorState, slice: Slice): Slice {
   const textAlign = alignAt(state.doc, $from.pos);
   const plain = (node: PMNode): PMNode | PMNode[] => {
     if (node.isInline) return node.mark(linkOf(node.marks)?.addToSet(marks) ?? marks);
-    if (standsAlone(node) || (node.type === table && !isInTable(state))) return node;
+    if (standsAlone(node) || (node.type === table && !inOneTable(state))) return node;
     const inside = node.children.flatMap(plain);
     if (node.type === paragraph) return paragraph.create({ textAlign }, inside);
     return node.isTextblock || node.type.spec.tableRole ? node.type.create(node.attrs, inside) : inside; // 列表：剩下一段段文字
@@ -182,7 +182,7 @@ function asTyped(state: EditorState, slice: Slice): Slice {
 /** 粘贴成纯文本，放进去的是什么。rich：带格式的那一份（剪贴板上只有纯文字的，就是那些文字）。 */
 function plainSlice(state: EditorState, rich: Slice, html: string, text: string): Slice {
   // 这个软件里复制的，里面的东西都认得出来，只去掉格式；几个格子粘贴到表格里也一样，还是一格对一格。别处复制的，要的是它自己给的纯文字
-  const cells = isInTable(state) && !!rich.content.firstChild?.type.spec.tableRole;
+  const cells = inOneTable(state) && !!rich.content.firstChild?.type.spec.tableRole;
   if (!text || cells || isOurs(html)) return asTyped(state, rich);
   return asTyped(state, fitPasted(paragraphs(state.schema, linesOf(text, html ? rich.content : null)), state.selection.$from));
 }
@@ -195,13 +195,14 @@ const pasteKey = new PluginKey('jpPaste');
 
 /**
  * 在选区处粘贴 slice 的那一步，做法和编辑器自己的一样：先看有没有哪个插件接手（表格的格子、几条消息、物体……），没有就直接放。
+ * 选区只有一头在表格里的，不问表格的那一个（见 inOneTable）。
  * 只是算出来，不执行：交给插件的不是真的 view，只有它们用得到的 state 和 dispatch。
  * 剪贴板也是空的，要放的只有 slice：不然 TipTap 会自己去看，把“1. ……”“2. ……”这样的几行换成编号列表，不管光标在哪儿。
  */
 function put(state: EditorState, slice: Slice): Transaction {
   let { tr } = state;
   const view = { state, dispatch: (made: Transaction) => void (tr = made) } as unknown as EditorView;
-  const others = state.plugins.filter((plugin) => plugin !== pasteKey.get(state));
+  const others = state.plugins.filter((plugin) => plugin !== pasteKey.get(state) && (inOneTable(state) || plugin !== tableEditingKey.get(state)));
   if (!others.some((plugin) => plugin.props.handlePaste?.call(plugin, view, {} as ClipboardEvent, slice))) {
     const { firstChild, childCount } = slice.content;
     if (childCount === 1 && !slice.openStart && !slice.openEnd) tr.replaceSelectionWith(firstChild!, false);
