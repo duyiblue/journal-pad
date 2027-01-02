@@ -686,10 +686,22 @@ describe('历史版本的保留策略', () => {
     expect(thinVersions(list, now)).toBe(list);
   });
 
-  it('1~30 天：每个整点小时只留最后一个', () => {
-    const base = new Date(2026, 11, 5, 9, 0, 0).getTime();
+  it('1~30 天：每个小时只留最后一个', () => {
+    const base = Date.UTC(2026, 11, 5, 1);
     const list = [v(base + 60_000), v(base + 120_000), v(base + 50 * 60_000), v(base + 61 * 60_000), v(now - 1000)];
     expect(thinVersions(list, now).map((x) => x.t)).toEqual([base + 50 * 60_000, base + 61 * 60_000, now - 1000]);
+  });
+
+  it('夏令时拨回去的那一小时，钟面上过了两遍：前后两遍各留各的', () => {
+    const zone = process.env.TZ;
+    process.env.TZ = 'America/Los_Angeles';
+    try {
+      const list = [v(Date.parse('2026-11-01T01:30:00-07:00')), v(Date.parse('2026-11-01T01:30:00-08:00'))];
+      expect(thinVersions(list, Date.parse('2026-11-03T12:00:00-08:00'))).toBe(list);
+    } finally {
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+    }
   });
 
   it('30 天以前：每天只留最后一个', () => {

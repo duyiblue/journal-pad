@@ -193,7 +193,7 @@ About these fields:
 
 - The **entry date** (`inherent`) is “which day and moment this entry is about”. The user decides it and it’s unrelated to physical time, so it’s stored as a string without a time zone; lexicographic order is chronological order.
 - **modified** is appended to on each save: an item is recorded only if the title or the text actually changed (the time is when the content was last edited). Changing only the category, tags, stars, entry date or notes doesn’t count as a modification.
-- **versions** holds the “previous version” replaced at each save. To limit file size they’re thinned out automatically: all are kept within 24 hours; between 24 hours and 30 days, the last one in each whole hour is kept; beyond 30 days, the last one of each calendar day is kept. `modified` isn’t affected by thinning.
+- **versions** holds the “previous version” replaced at each save. To limit file size they’re thinned out automatically: all are kept within 24 hours; between 24 hours and 30 days, the last one in each hour is kept (hours are counted from the Unix epoch, so they don’t depend on the time zone or on daylight saving time); beyond 30 days, the last one of each calendar day is kept. `modified` isn’t affected by thinning.
 - The order of categories and tags is the array order (the user can rearrange it).
 - **assets** lists the images. An image’s `id` is the first 16 bytes of the SHA-256 of its bytes, in base64url (22 characters), so the same image used any number of times,
   in any number of entries and versions, is stored once. The text refers to an image by its id (the `image` node, section 4.2).

@@ -5,8 +5,9 @@
  * 为了不让文件无限膨胀，较旧的版本会逐渐稀疏（和 macOS 时间机器的思路一样）：
  *
  *   - 最近 24 小时内的版本：全部保留；
- *   - 24 小时 ~ 30 天：每个整点小时只保留最后一个；
- *   - 30 天以前：每个自然日只保留最后一个。
+ *   - 24 小时 ~ 30 天：每个小时只保留最后一个。小时从 1970 年起一格一格地数，不看钟面：
+ *     夏令时拨回去的那一小时钟面上过了两遍，前后两遍各算各的；
+ *   - 30 天以前：每个自然日（按电脑现在的时区）只保留最后一个。
  *
  * 注意被稀疏掉的只是“可恢复的完整内容”；历次修改的时间记录是完整保留的。
  */
@@ -18,11 +19,6 @@ export const KEEP_HOURLY_WINDOW = 30 * DAY_MS;
 
 interface Timed {
   readonly t: number;
-}
-
-function hourBucket(t: number): string {
-  const d = new Date(t);
-  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}-${d.getHours()}`;
 }
 
 function dayBucket(t: number): string {
@@ -43,7 +39,7 @@ export function thinVersions<T extends Timed>(versions: readonly T[], now: numbe
     const age = now - v.t;
     let bucket: string;
     if (age <= KEEP_ALL_WINDOW) bucket = `a${i}`;
-    else if (age <= KEEP_HOURLY_WINDOW) bucket = `h${hourBucket(v.t)}`;
+    else if (age <= KEEP_HOURLY_WINDOW) bucket = `h${Math.floor(v.t / HOUR_MS)}`;
     else bucket = `d${dayBucket(v.t)}`;
     if (bucket !== lastBucket) {
       kept.push(v);
