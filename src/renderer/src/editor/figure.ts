@@ -307,18 +307,28 @@ function partOfFigure({ content }: Slice): PMNode | null {
   return figure?.childCount === 1 ? figure.firstChild : null;
 }
 
-/** 内容里的一段段文字，不管套在列表、格子、题注里多深，都成为普通的段落。没有套着段落的散字也算：连着的几个是一段。 */
-function paragraphsIn(content: Fragment): PMNode[] {
-  const out: PMNode[] = [];
-  let loose = false; // 上一个是不是散字
+/**
+ * 内容里的一段段文字，不管套在列表、格子、题注里多深，都成为普通的段落。没有套着段落的散字也算：连着的几个是一段。
+ * beside：要放到一个物体的旁边去，所以列表和物体（单独的一张表格也是）都留着。
+ */
+function paragraphsIn(content: Fragment, beside = false): PMNode[] {
+  const { paragraph, figure, table } = content.firstChild?.type.schema.nodes ?? {};
+  const out: (PMNode | PMNode[])[] = []; // 一段，或者要成为一段的那些字：攒齐了再做成一段，几万个散字一个个接上去要接很久
+  let loose: PMNode[] | null = null; // 正在攒的散字
   content.descendants((node) => {
-    const paragraph = node.type.schema.nodes.paragraph!;
-    if (node.isInline) out.push(paragraph.create(null, loose ? out.pop()!.content.addToEnd(node) : node));
-    else if (node.isTextblock) out.push(node.type === paragraph ? node : paragraph.create(null, node.content));
-    loose = node.isInline;
-    return !node.isTextblock;
+    if (!node.isInline) loose = null;
+    else if (loose) loose.push(node);
+    else out.push((loose = [node]));
+    if (node.isTextblock) out.push(node.type === paragraph ? node : [...node.children]);
+    else if (beside && !node.isInline) out.push(node.type === table ? figure!.createAndFill(null, whole(node))! : whole(node));
+    return !beside && !node.isTextblock;
   });
-  return out;
+  return out.map((line) => (Array.isArray(line) ? paragraph!.create(null, line) : line));
+}
+
+/** 只要里面的一段段文字，表格、列表都不要了。 */
+export function textOnly(slice: Slice): Slice {
+  return reopen(slice, paragraphsIn(slice.content));
 }
 
 /** slice 里的内容换成了 nodes：两头还照原来那样和粘贴处的字接上，只是物体接不上，它总是单独的一个。 */
@@ -350,7 +360,7 @@ function tidy(slice: Slice): Slice {
  * 粘贴、拖放的内容，换成放的地方（$pos）装得下的样子。装不下的话，编辑器会把 $pos 所在的物体从那里拆成两个。
  *   - 从聊天记录里复制的几句：放进一句话里，还是一句一句的，各是谁说的不变（见 chat.ts 的 pasteMessages；名字不是一句话，不带进来）；
  *     放到聊天记录外面，是一段新的聊天记录。
- *   - 别的内容里有物体（放进题注的一张表格也算）：$pos 在物体里的话，整个放到那个物体旁边（粘贴见 pasteAfterFigure）。
+ *   - 别的内容里有物体（放进题注的一张表格、后面还跟着别的表格也算）：$pos 在物体里的话，整个放到那个物体旁边（粘贴见 pasteAfterFigure）。
  *   - 只有文字：放进题注、一句话里，不管几段都写在里面，段与段之间换行；放进名字里，连成一行；
  *     放进格子里，一段还是一段，列表的一项成为一段（复制的是格子的不改：prosemirror-tables 一格对一格地放）。
  */
@@ -374,13 +384,13 @@ export function fitPasted(pasted: Slice, $pos: ResolvedPos): Slice {
   const slice = tidy(pasted);
   const first = slice.content.firstChild;
   if (!first || !figureOf($pos)) return slice;
-  if (slice.content.content.some(standsAlone)) return closed(slice.content.content.map(whole));
+  if (slice.content.content.some((node) => standsAlone(node) || (node.type === table && slice.content.childCount > 1))) return closed(paragraphsIn(slice.content, true));
   if (place === caption || place === chatMessage || place === chatName) {
     const lines = paragraphsIn(slice.content).map((p) => p.content).filter((line) => line.size > 0);
     const inline = lines.flatMap((line, i) => (i ? [hardBreak!.create(), ...line.content] : line.content));
     return closed(place === chatName ? inline.map((n) => (n.type === hardBreak ? schema.text(' ') : n)) : inline);
   }
-  return first.isInline || first.type.spec.tableRole ? slice : reopen(slice, paragraphsIn(slice.content));
+  return first.isInline || first.type.spec.tableRole ? slice : textOnly(slice);
 }
 
 /**

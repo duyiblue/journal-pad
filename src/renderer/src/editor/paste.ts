@@ -22,7 +22,7 @@ import { ReplaceStep } from '@tiptap/pm/transform';
 import type { EditorView } from '@tiptap/pm/view';
 import { DEFAULT_ALIGN, docToLines, isAlign, LEAF_PLACEHOLDER, type Align } from '../../../shared/text';
 import type { DocJson } from '../../../shared/types';
-import { fitPasted, inOneTable, reopen, standsAlone } from './figure';
+import { fitPasted, inOneTable, reopen, standsAlone, textOnly } from './figure';
 import { onlyFiles } from './image';
 import { linkOf } from './link';
 
@@ -86,7 +86,7 @@ function applyStyleSheets(dom: Element): void {
  * 网页上的表格，先理成这里放得下的样子。这里的格子只放得下一段段文字；碰到放不下的，编辑器把外面的表格从那里拆开，
  * 后面的字、后面的格子没了着落，有的就丢了。邮件的版面是表格一层套一层排出来的，正是这样。
  *   - 表格的标题（<caption>）成为它前面的一段；只有一格、里面又是表格的，是排版用的，只要里面的内容；
- *   - 别的格子里的表格，一行是一段，格子之间隔一个制表符；列表一项是一段；横线不要。
+ *   - 别的格子里的表格，一行是一段，格子之间空一格；列表一项是一段；横线不要。
  */
 function fitTables(dom: Element): void {
   const block = (nodes: Iterable<Node | string>): Element => {
@@ -108,10 +108,8 @@ function fitTables(dom: Element): void {
 class ClipboardParser extends DOMParser {
   override parseSlice(dom: Node, options: ParseOptions = {}): Slice {
     const ours = options.preserveWhitespace; // 这个软件里复制的（见 isOurs）：每一个 <br> 都是换行
-    if (!ours) {
-      applyStyleSheets(dom as Element);
-      fitTables(dom as Element);
-    }
+    if (!ours) applyStyleSheets(dom as Element);
+    fitTables(dom as Element); // 不分是不是：用同一种编辑器的网页，格子里也会有列表、表格
     return super.parseSlice(dom, { ...options, ruleFromNode: ours ? undefined : lineBreak } as ParseOptions);
   }
 }
@@ -229,7 +227,14 @@ function put(state: EditorState, slice: Slice): Transaction {
   let { tr } = state;
   const view = { state, dispatch: (made: Transaction) => void (tr = made) } as unknown as EditorView;
   const others = state.plugins.filter((plugin) => plugin !== pasteKey.get(state) && (inOneTable(state) || plugin !== tableEditingKey.get(state)));
-  if (!others.some((plugin) => plugin.props.handlePaste?.call(plugin, view, {} as ClipboardEvent, slice))) {
+  let taken = false;
+  try {
+    taken = others.some((plugin) => plugin.props.handlePaste?.call(plugin, view, {} as ClipboardEvent, slice));
+  } catch {
+    // prosemirror-tables 放不了右下角被上面的合并格占着的几格（放完去选中它们的时候出错）。由它去的话，浏览器会自己粘贴：只放里面的字，一格一段
+    slice = textOnly(slice);
+  }
+  if (!taken) {
     const { firstChild, childCount } = slice.content;
     if (childCount === 1 && !slice.openStart && !slice.openEnd) tr.replaceSelectionWith(firstChild!, false);
     else tr.replaceSelection(slice);

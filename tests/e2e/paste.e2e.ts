@@ -201,12 +201,47 @@ test('网页上的表格里又有表格、列表，或者带着标题（邮件�
   await expect(doc(r).locator('td')).toHaveText(['一', '二', '三', '四']);
 });
 
+test('粘贴到表格的格子里，放不成一格对一格的，也不把原来的表格拆开：后面还跟着字的表格、右下角是上下合并的一格的表格、别的编辑器里格子中有列表的表格', async () => {
+  r = await launch();
+  await createFile(r);
+  await writeArticle(r, '行程', '');
+  await r.page.getByTestId('tb-table').click();
+  await r.page.getByTestId('grid-2-2').click();
+  await r.page.keyboard.type('上午');
+  const cells = doc(r).locator('td, th');
+  const first = cells.first().locator('p');
+  const back = async (): Promise<void> => {
+    await sendCommand(r, 'undo');
+    await expect(cells).toHaveText(['上午', '', '', '']);
+  };
+  // 后面还跟着字：只有文字，写在这一格里；改成带格式，那张表格是另外一张，放在下面
+  await paste('<table><tr><td>甲</td><td>乙</td></tr></table><span>后面的话</span>', '甲\t乙\n后面的话');
+  await expect(first).toHaveText(['上午甲 乙', '后面的话']);
+  await expect(doc(r).locator('table')).toHaveCount(1);
+  await rich().click();
+  await expect(cells).toHaveText(['上午', '', '', '', '甲', '乙']);
+  await expect(doc(r).locator('figcaption')).toHaveText(['', '']);
+  await expect(doc(r).locator('> p').first()).toHaveText('后面的话');
+  await sendCommand(r, 'undo');
+  await back();
+  // 右下角是上下合并的一格（Excel 里常有）：一格一段，都写在这一格里
+  await paste('<table><tr><td><b>甲</b></td><td rowspan="2">乙</td></tr><tr><td>丙</td></tr></table>', '甲\t乙\n丙');
+  await expect(first).toHaveText(['上午', '甲', '乙', '丙']);
+  await expect(doc(r).locator('strong')).toHaveCount(0);
+  await back();
+  // 用同一种编辑器的网页，看上去和这个软件里复制的一样，可是它的格子里能有列表：照样一格对一格
+  await paste('<table data-pm-slice="1 1 []"><tr><td><ul><li>甲</li><li>乙</li></ul></td><td>丙</td></tr></table>', '甲\n乙\t丙');
+  await expect(first).toHaveText(['甲', '乙']);
+  await expect(cells).toHaveText(['甲乙', '丙', '', '']);
+});
+
 /**
- * 随机拼一份网页上的内容：表格（套着表格、带标题、有合并的格子、各行格子不一样多），格子里有列表、横线、小标题、引用块、散字、链接、图片、空行。
+ * 随机拼一份网页上的内容：表格（套着表格、带标题、左右和上下合并的格子、各行格子不一样多），格子里有列表、横线、小标题、引用块、散字、链接、图片、空行。
  * 每个字只用一次（从“一”往后数），好核对一个不少、先后不变。
  */
 function randomPage(seed: number): string {
   let code = 0x4e00;
+  seed = Math.imul(seed, 2654435761) >>> 0; // 种子一个挨一个的，拼出来的也要很不一样
   const rand = (): number => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32;
   const pick = <T>(...of: T[]): T => of[Math.floor(rand() * of.length)]!;
   const word = (): string => String.fromCharCode(code++);
@@ -215,14 +250,14 @@ function randomPage(seed: number): string {
   const cell = (depth: number): string =>
     pick(inline, inline, () => `<p>${inline()}</p><p>${inline()}</p>`, () => (depth < 2 ? `${inline()}${table(depth + 1)}${inline()}` : inline()), () => `${inline()}${list(depth)}${inline()}`, () => `<h3>${inline()}</h3>${inline()}<hr><blockquote>${inline()}</blockquote>`, () => '', () => `<div><br></div><div>${inline()}</div>`)();
   const table = (depth: number): string => {
-    const row = (): string => `<tr>${Array.from({ length: pick(1, 2, 2, 3) }, () => `<td${pick('', '', '', ' colspan="2"')}>${cell(depth)}</td>`).join('')}</tr>`;
+    const row = (): string => `<tr>${Array.from({ length: pick(1, 2, 2, 3) }, () => `<td${pick('', '', '', ' colspan="2"', ' rowspan="2"')}>${cell(depth)}</td>`).join('')}</tr>`;
     return `<table>${rand() < 0.3 ? `<caption>${inline()}</caption>` : ''}${Array.from({ length: pick(1, 2, 3) }, row).join('')}</table>`;
   };
-  const block = (): string => pick(() => table(0), () => table(0), () => `<p>${inline()}</p>`, inline, () => list(0), () => '<hr>')();
+  const block = (): string => pick(() => table(0), () => table(0), () => `<p>${inline()}</p>`, () => `<div>${inline()}</div>`, inline, () => list(0), () => '<hr>')();
   return Array.from({ length: pick(1, 2, 3) }, block).join('');
 }
 
-test('随便什么样的网页内容，粘贴（再改成带格式）、从别的软件拖进哪儿（一段话、列表、名字、消息、题注、格子）：每个字都在、先后不变，原有的字一个不动，撤销就回去', async () => {
+test('随便什么样的网页内容，粘贴（再改成带格式）、从别的软件拖进哪儿（一段话、列表、名字、消息、题注、格子）：每个字都在、先后不变，原有的字一个不动，原有的物体不拆开，撤销就回去', async () => {
   r = await launch();
   await createFile(r);
   await writeArticle(r, '随便', '');
@@ -230,7 +265,7 @@ test('随便什么样的网页内容，粘贴（再改成带格式）、从别�
   const pages = Array.from({ length: Number(process.env.PASTE_SEEDS ?? 40) }, (_, i) => randomPage(Number(process.env.PASTE_START ?? 1) + i));
   test.setTimeout(90_000 + pages.length * 400);
   const failures = await doc(r).evaluate(async (el, pages) => {
-    type Node = { isTextblock: boolean; content: { size: number }; textContent: string; check(): void; eq(other: Node): boolean; descendants(f: (node: Node, pos: number) => boolean): void };
+    type Node = { isTextblock: boolean; content: { size: number }; children: Node[]; textContent: string; check(): void; eq(other: Node): boolean; descendants(f: (node: Node, pos: number) => boolean): void };
     type Editor = {
       schema: { nodeFromJSON(json: unknown): Node };
       view: { state: { doc: Node; tr: { replaceWith(from: number, to: number, content: unknown): { setMeta(key: string, value: unknown): unknown } } }; dispatch(tr: unknown): void; coordsAtPos(pos: number): { left: number; top: number; bottom: number } };
@@ -239,14 +274,15 @@ test('随便什么样的网页内容，粘贴（再改成带格式）、从别�
     const { editor } = el as unknown as { editor: Editor };
     const { schema, view } = editor;
     const block = (type: string, text = ''): object => ({ type, ...(text && { content: [{ type: 'text', text }] }) });
-    // 原有的字都是字母。格子空着：粘贴进去的格子是一格对一格地顶替，里面有字也会换掉
+    const cell = (text: string): object => ({ type: 'tableCell', content: [block('paragraph', text)] });
+    // 原有的字都是字母。粘贴进去的格子是一格对一格地顶替，所以放到的是右下角那一格，只有它里面的字（OP）会换掉
     const base = schema.nodeFromJSON({
       type: 'doc',
       content: [
         block('paragraph', 'AB'),
         { type: 'bulletList', content: [{ type: 'listItem', content: [block('paragraph', 'CD')] }] },
         { type: 'figure', content: [{ type: 'chat', content: [block('chatName', 'EF'), block('chatMessage', 'GH')] }, block('caption', 'IJ')] },
-        { type: 'figure', content: [{ type: 'table', content: [{ type: 'tableRow', content: [{ type: 'tableCell', content: [block('paragraph')] }] }] }, block('caption')] },
+        { type: 'figure', content: [{ type: 'table', content: [{ type: 'tableRow', content: [cell('KL'), cell('OP')] }] }, block('caption', 'MN')] },
       ],
     });
     const reset = (): void => view.dispatch(view.state.tr.replaceWith(0, view.state.doc.content.size, base.content).setMeta('addToHistory', false));
@@ -254,7 +290,7 @@ test('随便什么样的网页内容，粘贴（再改成带格式）、从别�
     const start = view.state.doc;
     const places: number[] = [];
     start.descendants((node, pos) => {
-      if (node.isTextblock) places.push(pos + 1 + Math.min(1, node.content.size)); // 两个字中间
+      if (node.isTextblock && node.textContent !== 'KL') places.push(pos + 1 + Math.min(1, node.content.size)); // 两个字中间
       return !node.isTextblock;
     });
     const letters = (text: string, old: boolean): string => [...text].filter((ch) => (old ? /[A-Z]/.test(ch) : ch >= '一')).join('');
@@ -268,7 +304,8 @@ test('随便什么样的网页内容，粘贴（再改成带格式）、从别�
         found.push('正文坏了');
       }
       if (letters(now.textContent, false) !== letters(source, false)) found.push(`放进来的字成了“${letters(now.textContent, false)}”`);
-      if (letters(now.textContent, true) !== 'ABCDEFGHIJ') found.push('原有的字变了');
+      if (!['ABCDEFGHIJKLOPMN', 'ABCDEFGHIJKLMN'].includes(letters(now.textContent, true))) found.push('原有的字变了');
+      if (['EFGHIJ', 'KLOPMN'].some((own) => now.children.filter((node) => [...own].some((ch) => node.textContent.includes(ch))).length !== 1)) found.push('原有的物体拆开了');
       return found;
     };
     const failures: string[] = [];
