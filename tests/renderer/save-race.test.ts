@@ -54,8 +54,8 @@ afterEach(async () => {
   rig = undefined;
 });
 
-async function onDisk(r: Rig, id: string): Promise<string> {
-  const disk = await FileSession.open(r.main.env.file(), 'correct-horse-battery', {
+async function onDisk(r: Rig, id: string, path = r.main.env.file()): Promise<string> {
+  const disk = await FileSession.open(path, 'correct-horse-battery', {
     ...r.main.env.env,
     recoveryDir: `${r.main.env.dir}/elsewhere-recovery`,
     backupRoot: `${r.main.env.dir}/elsewhere-backups`,
@@ -423,4 +423,89 @@ it('“放弃修改”因为保存没成功而没有执行：屏幕不动，只�
   expect(controller.getSnapshot().canUndo).toBe(true);
   expect(main.vault.getMeta(a).title).toBe('甲（改过标题）');
   expect(main.vault.isDirty).toBe(true);
+});
+
+it('另存为还在写新文件时又按了保存：新文件写好之后接着再存一次，这期间写的也进了新文件；“放弃修改”等的是这两次', async () => {
+  rig = await bootRenderer();
+  const { main, actions, controller, getState } = rig;
+  await actions.newArticle();
+  const a = rig.current();
+  typeText(controller, '起点');
+  await main.settle();
+  expect(await actions.saveFile()).toBe(true);
+  typeText(controller, '甲');
+  await main.settle();
+  const saves = (): number => main.log.filter((l) => l.startsWith('> save(')).length;
+
+  // 在“保存到…”里点了取消：什么都没存，这期间按的保存也不补
+  const choosing = main.gateReply('saveAs');
+  const cancelled = actions.runCommand('saveAs');
+  await choosing.arrived;
+  expect(await actions.saveFile()).toBe(false);
+  choosing.release();
+  await cancelled;
+  await main.settle();
+  expect(saves()).toBe(1);
+  expect(getState()).toMatchObject({ saving: false, info: { dirty: true } });
+
+  const copy = main.env.file('另存.jp');
+  main.savePaths.push(copy);
+  const gate = holdNextFileWrite();
+  const savingAs = actions.runCommand('saveAs'); // ⇧⌘S，选好了位置，新文件写得慢
+  await gate.arrived;
+  typeText(controller, '乙');
+  expect(await actions.saveFile()).toBe(false); // ⌘S：正在保存，记下来
+  main.confirmAnswers.push(0); // “放弃修改”
+  const reverting = actions.revertFile();
+  await sleep(40);
+  expect(main.log.some((l) => l.startsWith('> revert('))).toBe(false);
+  gate.release();
+  await savingAs;
+  await reverting;
+  await main.settle();
+
+  // 以前：那次保存没有做。新文件里没有“乙”，状态栏一直说“未保存”；“放弃修改”只等了另存为，把“乙”丢了
+  expect(main.session.path).toBe(copy);
+  expect(await onDisk(rig, a, copy)).toBe('起点甲乙');
+  expect(await onDisk(rig, a)).toBe('起点'); // 原来的文件不动
+  expect(rig.screen()).toBe('起点甲乙');
+  expect(getState()).toMatchObject({ saving: false, busy: null, info: { dirty: false } });
+  expect(saves()).toBe(2);
+});
+
+it('保存还在写盘时接着打字，存完按一次撤销：回到刚存进文件的样子，不会一下子越过它（另存为也一样）', async () => {
+  rig = await bootRenderer();
+  const { main, actions, controller } = rig;
+  await actions.newArticle();
+  const a = rig.current();
+  typeText(controller, '起点');
+  await main.settle();
+  expect(await actions.saveFile()).toBe(true);
+
+  typeText(controller, '甲');
+  const gate = holdNextFileWrite();
+  const saving = actions.saveFile(); // ⌘S，写盘较慢
+  await gate.arrived;
+  typeText(controller, '乙'); // 紧接着打的：平时它和“甲”并成一步撤销
+  gate.release();
+  expect(await saving).toBe(true);
+  await main.settle();
+  expect(await onDisk(rig, a)).toBe('起点甲');
+  controller.undo();
+  expect(rig.screen()).toBe('起点甲'); // 以前：一下子回到“起点”
+  controller.redo();
+
+  typeText(controller, '丙');
+  const copy = main.env.file('另存.jp');
+  main.savePaths.push(copy);
+  const writing = holdNextFileWrite();
+  const savingAs = actions.runCommand('saveAs');
+  await writing.arrived;
+  typeText(controller, '丁');
+  writing.release();
+  await savingAs;
+  await main.settle();
+  expect(await onDisk(rig, a, copy)).toBe('起点甲乙丙');
+  controller.undo();
+  expect(rig.screen()).toBe('起点甲乙丙');
 });

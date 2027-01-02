@@ -119,6 +119,10 @@ The ● in the window title is the main process’s own and follows within a sec
 **Invariant: the document on screen == the content of that entry in the main process** (lagging by at most one sync).
 The notes on the entry are part of this. They are sent in the same call as the text whenever they differ from what the main process has, which an edit of the text can cause too: each note records where its passage is, and that is only right together with the text it was measured in.
 
+**A save is of the text as it was handed over.** Undo grouping is cut at that moment (`handOverToSave` in `actions.ts`), not when the write has finished:
+what is typed while the file is being written starts a new undo step, so one undo never goes back past what was just saved.
+Pressing Save during a save, or during a Save As, saves once more when that one is done (into the new file); not after a Save As that was cancelled or failed.
+
 ### Switching entries
 
 Switching requires fetching content from the main process, which takes one (sometimes several) asynchronous round trips, and the user’s hands don’t stop. There is only one rule:

@@ -1588,7 +1588,7 @@ export class EditorController {
 
   /**
    * 让接下来的编辑另起一步撤销（而不是并入刚才那一步）。
-   * 保存之后调用：这样“撤销”不会一下子越过保存点。
+   * 把要保存的内容交出去时调用：这样“撤销”不会一下子越过保存点。
    */
   closeUndoGroup(): void {
     const view = this.editor.view;

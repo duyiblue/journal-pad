@@ -71,6 +71,8 @@ export class FakeMain {
   imageChoices: { name: string; bytes: Uint8Array }[][] = [];
   /** “图片另存为”存出去的图片（id）。 */
   savedImages: string[] = [];
+  /** “另存为”依次选中的路径；用完了就按“取消”算。 */
+  savePaths: string[] = [];
   /** 界面要求导出过什么；“存到哪儿”依次选中的文件名，用完了就按“取消”算。 */
   exported: ExportRequest[] = [];
   exportNames: string[] = [];
@@ -280,6 +282,15 @@ export class FakeMain {
       const s = this.need();
       const repairs = s.vault.repairCount;
       await s.save();
+      this.emit('session-info', s.info());
+      return saveResultOf(s, s.takeSavedIds(), repairs);
+    },
+    saveAs: async () => {
+      const s = this.need();
+      const target = this.savePaths.shift();
+      if (!target) return null;
+      const repairs = s.vault.repairCount;
+      await s.saveAs(target);
       this.emit('session-info', s.info());
       return saveResultOf(s, s.takeSavedIds(), repairs);
     },

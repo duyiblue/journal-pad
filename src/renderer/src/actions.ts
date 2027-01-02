@@ -302,10 +302,20 @@ export async function removeRecent(path: string): Promise<void> {
 // 保存
 // ---------------------------------------------------------------------------
 
+/**
+ * 把要存的交给主进程：正在写的那条批注也算上。撤销历史在这一刻断开，这之后打的字另起一步——
+ * 写盘要一会儿，等它写完再断的话，这期间接着打的字已经和存进去的并成了一步，按一次撤销就越过了刚存的内容。
+ */
+function handOverToSave(): Promise<void> {
+  controller.keepNote();
+  const sent = controller.flush();
+  controller.closeUndoGroup();
+  return sent;
+}
+
 function applySaveResult(result: SaveResult): void {
   applyChange({ info: result.info, articles: result.articles, categories: result.categories, tags: result.tags });
   setState({ savedFlashAt: Date.now() });
-  controller.closeUndoGroup();
 }
 
 /**
@@ -352,8 +362,7 @@ async function runSave(): Promise<boolean> {
   try {
     for (;;) {
       saveAgain = false;
-      controller.keepNote();
-      await controller.flush();
+      await handOverToSave();
       if (!(await confirmSaveWithoutUnsynced())) return false;
       applySaveResult(await api.save());
       if (!saveAgain) return true;
@@ -378,20 +387,22 @@ async function saveFileAs(): Promise<void> {
 async function runSaveAs(): Promise<boolean> {
   setState({ saving: true });
   try {
-    controller.keepNote();
-    await controller.flush();
+    await handOverToSave();
     if (!(await confirmSaveWithoutUnsynced())) return true;
     const result = await api.saveAs();
     if (result) {
       applySaveResult(result);
       void refreshRecent();
       toast(t().actions.savedAs(result.info.name));
+      // 写新文件的这会儿又按过保存：接着存一次（存进新文件），把这期间写的也存进去。没另存成的（取消了、出了错）不接着存。
+      if (saveAgain) return await runSave();
     }
     return true;
   } catch (err) {
     fail('saveAs', err);
     return false;
   } finally {
+    saveAgain = false;
     setState({ saving: false });
   }
 }
