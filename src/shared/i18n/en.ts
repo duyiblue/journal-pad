@@ -382,6 +382,8 @@ export const en: Messages = {
     },
     bootFailed: 'Something went wrong while starting up. Please reopen the app.',
     passwordChanged: 'Password changed. Automatic backups encrypted with the old password have been removed.',
+    oldBackupsLeft: 'The password was changed, but not all backups encrypted with the old one could be removed',
+    oldBackupsLeftDetail: 'From now on this file opens with the new password.\nThe backups that are still there can be opened with the old password: please open the backups folder and delete the files in it yourself.',
     unsyncedSave: 'Some changes couldn’t be synced, so this save won’t include them',
     unsyncedWhich: (title, n) => `“${title}”${n > 1 ? ` and ${count(n - 1, 'other entry', 'other entries')}` : ''}`,
     unsyncedSaveDetail: (which) =>

@@ -67,7 +67,8 @@ export interface InvokeApi {
   closeFile(): boolean;
   /** 丢弃全部未保存的改动。 */
   revert(): SessionState;
-  changePassword(oldPassword: string, newPassword: string): void;
+  /** 返回旧密码加密的自动备份是不是都删掉了。 */
+  changePassword(oldPassword: string, newPassword: string): boolean;
   /** skipped：恢复数据里有几篇文章没能恢复（它们的正文不在恢复数据里，文件里也没有）。 */
   applyRecovery(): { state: SessionState; skipped: number };
   discardRecovery(): void;

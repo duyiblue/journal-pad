@@ -244,12 +244,15 @@ export async function backupDaily(source: string, backupDir: string, day: string
   return true;
 }
 
-export async function clearBackups(backupDir: string): Promise<void> {
+/** 删掉一个文件的全部备份。返回是不是一份都没剩下（本来就没有这个文件夹也算）：删不掉的，不能当作删掉了。 */
+export async function clearBackups(backupDir: string): Promise<boolean> {
+  let cleared = true;
   try {
     for (const name of await readdir(backupDir)) {
-      if (BACKUP_RE.test(name) || name.endsWith('.part')) await unlink(join(backupDir, name)).catch(() => undefined);
+      if (BACKUP_RE.test(name) || name.endsWith('.part')) await removeIfExists(join(backupDir, name)).catch(() => (cleared = false));
     }
-  } catch {
-    /* 目录不存在 */
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT';
   }
+  return cleared;
 }

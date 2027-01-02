@@ -733,9 +733,9 @@ export class FileSession {
    * 顺序很要紧：先用新密钥把恢复日志写好（名字里带着新盐，和旧日志并存），再换文件，最后删旧日志。
    * 这样无论在哪一步断电，磁盘上都有一份“和文件用同一把密钥”的恢复日志；
    * 新日志写不成（磁盘满……）就整个放弃，什么都不改。
-   * 用旧密码加密的自动备份会被清除。
+   * 用旧密码加密的自动备份会被清除。返回是不是都清掉了：没清干净，密码也已经改成了，但旧密码还打得开剩下的那几份，得告诉用户。
    */
-  changePassword(oldPassword: string, newPassword: string): Promise<void> {
+  changePassword(oldPassword: string, newPassword: string): Promise<boolean> {
     return this.enqueue(async () => {
       this.assertOpen();
       assertPasswordOk(newPassword);
@@ -770,8 +770,8 @@ export class FileSession {
         await removeIfExists(oldJournal).catch(this.background('journal'));
         await this.dropForeignJournal();
       });
-      await clearBackups(this.backupDir).catch(this.background('backup'));
       this.lastBackupKey = '';
+      return clearBackups(this.backupDir);
     });
   }
 

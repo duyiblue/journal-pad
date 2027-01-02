@@ -400,6 +400,8 @@ export const zh = {
     },
     bootFailed: '启动时出了点问题，请重新打开软件。',
     passwordChanged: '密码已修改。旧密码加密的自动备份已清除。',
+    oldBackupsLeft: '密码已修改，但旧密码加密的自动备份没能全部删掉',
+    oldBackupsLeftDetail: '从现在起，这个文件要用新密码打开。\n没删掉的那几份备份，用旧密码仍然打得开：请打开自动备份文件夹，把里面的文件手动删掉。',
     unsyncedSave: '有修改没能存进后台，这次保存不会包含它们',
     unsyncedWhich: (title: string, n: number) => `“${title}”${n > 1 ? ` 等 ${n} 篇文章` : ''}`,
     unsyncedSaveDetail: (which: string) =>

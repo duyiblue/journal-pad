@@ -762,6 +762,7 @@ The interface has Chinese and English text, both compiled into the program (the 
 - Opening a link is the only thing that reaches outside, and it is the browser that goes online, not the app: the address is handed to the system (`openLink` in `ipc.ts`). Only `http:`, `https:` and `mailto:` are accepted there, whatever the interface asks for,
   because a file, and with it a link, may come from someone else. Nothing is opened without the user’s ⌘-click or menu command, and no address goes into the logs.
 - Keys exist only in the main process’s memory and are zeroed when the file is closed. Changing the password changes the salt and the key, re-encrypts everything but the images (their keys are inside what is re-encrypted), and removes backups encrypted with the old password.
+  If some of those can’t be removed, the password is changed all the same and the user is told that the old one still opens them (`clearBackups` reports it, `submitChangePassword` asks with the backups folder one click away).
 
 Not protected against: malware that already controls your computer (key loggers, memory readers); the operating system’s swap file / hibernation image; passwords that are too weak.
 

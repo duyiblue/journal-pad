@@ -1,5 +1,5 @@
 import { chmod, copyFile, lstat, mkdir, readdir, readFile, rename, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
-import { basename } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FileSession } from '../../src/main/fileSession';
 import { tmpPathFor } from '../../src/main/storage/atomic';
@@ -778,7 +778,34 @@ describe('FileSession：修改密码', () => {
     s.vault.updateArticle(id, { doc: doc('第二天的修改') }, t.clock.now);
     await s.save();
     expect((await listDir(s.backupDir)).length).toBeGreaterThan(0);
-    await s.changePassword(PW, NEW_PW);
+    expect(await s.changePassword(PW, NEW_PW)).toBe(true);
+    expect(await listDir(s.backupDir)).toEqual([]);
+    expect(await s.changePassword(NEW_PW, PW)).toBe(true); // 没有备份可清，也算清干净了
+    await s.close('discard');
+  });
+
+  it('旧密码加密的自动备份删不掉（文件夹不让动）：密码照样改成，但要照实说没清干净——旧密码还打得开它们', async () => {
+    if (process.platform === 'win32' || process.getuid?.() === 0) return;
+    const { s, id } = await seed();
+    t.clock.now += 86_400_000;
+    s.vault.updateArticle(id, { doc: doc('第二天的修改') }, t.clock.now);
+    await s.save();
+    const [backup] = await listDir(s.backupDir);
+    for (const mode of [0o500, 0o300]) {
+      // 删不掉里面的文件；连里面有什么都看不了
+      await chmod(s.backupDir, mode);
+      try {
+        expect(await s.changePassword(PW, NEW_PW)).toBe(false);
+        expect(await s.changePassword(NEW_PW, PW)).toBe(false);
+      } finally {
+        await chmod(s.backupDir, 0o700);
+      }
+    }
+    await copyFile(join(s.backupDir, backup!), t.file('from-backup.jp'));
+    const old = await FileSession.open(t.file('from-backup.jp'), PW, t.env); // 那份备份确实还打得开
+    expect(docToText(old.vault.getDoc(id))).toBe('已保存的内容');
+    await old.close('discard');
+    expect(await s.changePassword(PW, NEW_PW)).toBe(true); // 文件夹又能动了：再改一次密码就清掉
     expect(await listDir(s.backupDir)).toEqual([]);
     await s.close('discard');
   });

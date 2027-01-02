@@ -224,9 +224,17 @@ export async function submitCreate(path: string, password: string): Promise<void
 }
 
 export async function submitChangePassword(oldPassword: string, newPassword: string): Promise<void> {
-  await api.changePassword(oldPassword, newPassword);
+  const cleared = await api.changePassword(oldPassword, newPassword);
   closeDialog();
-  toast(t().actions.passwordChanged);
+  const m = t();
+  if (cleared) {
+    toast(m.actions.passwordChanged);
+    return;
+  }
+  // 旧密码还打得开没删掉的那几份备份：这句话要等用户看过才算数，一晃就没的提示条不行；顺便带他去删。
+  const buttons = [m.about.openBackups, m.common.ok];
+  const choice = await api.confirm({ type: 'warning', message: m.actions.oldBackupsLeft, detail: m.actions.oldBackupsLeftDetail, buttons, defaultId: 0, cancelId: 1 });
+  if (choice === 0) await api.showBackups();
 }
 
 async function leaveSession(): Promise<void> {

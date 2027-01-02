@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { readdir, readFile } from 'node:fs/promises';
+import { chmod, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { clickMenu, createFile, doc, launch, openFile, PW, save, sendCommand, windowCount, writeArticle, type Running } from './helpers';
 
@@ -69,6 +69,38 @@ test('修改密码：需要旧密码；之后旧密码失效', async () => {
   await r2.page.getByTestId('pw-submit').click();
   await expect(r2.page.getByTestId('workspace')).toBeVisible();
   await expect(doc(r2)).toHaveText('只有知道密码的人能看到。这句还没保存。');
+});
+
+test('修改密码时，旧密码加密的自动备份删不掉：密码照样改成，但照实说没删干净，不说“已清除”', async () => {
+  r = await launch();
+  await createFile(r);
+  await writeArticle(r, '机密', '第一天写的。');
+  await save(r);
+  await r.close();
+  r2 = await launch({ dir: r.dir });
+  await openFile(r2);
+  const { page } = r2;
+  await doc(r2).click();
+  await page.keyboard.type('又写了一句。');
+  await save(r2); // 这次打开后头一回覆盖保存：留下一份旧密码加密的备份
+  const root = join(r.userData, 'backups');
+  const dir = join(root, (await readdir(root))[0]!);
+  expect((await readdir(dir)).length).toBe(1);
+
+  await chmod(dir, 0o500); // 里面的文件删不掉
+  try {
+    await sendCommand(r2, 'changePassword');
+    await page.getByTestId('pw-old').fill(PW);
+    await page.getByTestId('pw-input').fill(NEW_PW);
+    await page.getByTestId('pw-again').fill(NEW_PW);
+    await page.getByTestId('pw-submit').click();
+    await expect(page.getByTestId('dlg-change-pw')).toHaveCount(0);
+    await expect.poll(async () => (await r2!.shownMessages()).map((m) => m.message)).toEqual(['密码已修改，但旧密码加密的自动备份没能全部删掉']);
+    await expect(page.locator('.toast')).toHaveCount(0);
+  } finally {
+    await chmod(dir, 0o700);
+  }
+  expect((await readdir(dir)).length).toBe(1);
 });
 
 test('磁盘上不留任何明文：文件、恢复数据、配置、日志', async () => {

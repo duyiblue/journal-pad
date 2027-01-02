@@ -298,8 +298,9 @@ export function registerIpc(deps: Deps): void {
     },
 
     async changePassword(ctx, oldPassword, newPassword) {
-      await need(ctx).changePassword(oldPassword, newPassword);
+      const cleared = await need(ctx).changePassword(oldPassword, newPassword);
       refresh(ctx);
+      return cleared;
     },
 
     applyRecovery(ctx) {

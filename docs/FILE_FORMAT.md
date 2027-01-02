@@ -473,7 +473,7 @@ Both parts mix in `fileId` (which exists only inside the encrypted content), so 
 
 Before the first save that overwrites the file on each calendar day, the app copies the existing file on disk **as is** to
 `<application data folder>/backups/<the first 32 characters of SHA-256("journal-pad-backup:" + fileId + ":" + the file's real path)>/YYYY-MM-DD.jp`, keeping the latest 7.
-A backup is simply the `.jp` file as it was at that time: copy it elsewhere and open it with the password from that time. When the password is changed, backups encrypted with the old password are removed.
+A backup is simply the `.jp` file as it was at that time: copy it elsewhere and open it with the password from that time. When the password is changed, backups encrypted with the old password are removed (the ones made at the file’s current location; if one can’t be removed, the app says so).
 
 Where the file system can clone files (APFS, when the `.jp` file is on the same volume as the application data folder), a backup is a clone: it shares its data with the original on disk and takes up almost no space of its own, however many images there are.
 Elsewhere it is a full copy, and then all the backups of a file may take up at most 10 GiB (`BACKUP_COPIES_BYTES` in `src/main/storage/atomic.ts`): older ones are dropped first, and the latest one is always kept.
