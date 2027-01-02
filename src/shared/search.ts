@@ -16,6 +16,12 @@ export interface SearchOptions {
   wholeWord?: boolean;
 }
 
+/**
+ * 检索词最长这么多个字符：两个输入框（在所有文章里搜、文内查找）只收这么长。再长的只会是程序填进来的，一概当作找不到，
+ * 不截短了去找（列表里搜到的、点开之后文内标出来的就不是同一句了）；几万个字的词也编不成正则。
+ */
+export const MAX_QUERY_LENGTH = 500;
+
 const WORD_CHAR = '[\\p{Script=Latin}\\p{Script=Greek}\\p{Script=Cyrillic}\\p{Nd}_]';
 const WORD_CHAR_RE = new RegExp(`^${WORD_CHAR}$`, 'u');
 
@@ -29,9 +35,9 @@ function lastCodePoint(s: string): string {
   return s.slice(-1);
 }
 
-/** 把查询编译成全局正则；空查询返回 null。 */
+/** 把查询编译成全局正则；空的、太长的（见 MAX_QUERY_LENGTH）返回 null。 */
 export function compileQuery(query: string, opts: SearchOptions = {}): RegExp | null {
-  if (typeof query !== 'string' || query.length === 0) return null;
+  if (typeof query !== 'string' || query.length === 0 || query.length > MAX_QUERY_LENGTH) return null;
   // Unicode 模式下只能转义语法字符。
   let src = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   if (opts.wholeWord) {

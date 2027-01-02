@@ -570,6 +570,10 @@ These were all learned the hard way; please keep them when changing the interfac
   *Search* covers notes in both places with the same rules, and Find goes through them in the order they are on the page (`computeMatches`). This is why the `Notes` extension is listed after `Find` in `createExtensions`:
   TipTap runs later extensions first, and Find needs the state of the notes for the same transaction. Replace never touches a note.
   *Hiding them* (`showNotes`, a preference of this computer) leaves only the original text; Find then doesn’t see them either. Writing a note, or opening a search result that is in a note, shows them again.
+- **The list and the entry look for the same words.** Search across entries (main process) and Find in the entry share one matching rule (`src/shared/search.ts`), so the third hit in the list is the third one on the page.
+  That holds only while both are given the same query. Both inputs stop at `MAX_QUERY_LENGTH` characters, never in the middle of an emoji; a longer query, which only code could put there, finds nothing in either place (`compileQuery`).
+  The main process used to search for the first 500 characters of whatever came: an entry that merely began the same way was listed, and opening it found nothing. And a query of tens of thousands of characters can’t be compiled at all,
+  which left the previous matches in place for Replace All. `FindBar` now searches before it shows the new query, so that the two can’t drift apart whatever goes wrong.
 - **Words are counted by one rule, and statistics only look.** `countText` (`src/shared/text.ts`) is the only place that decides what a word is. The main process runs it
   when an entry changes and keeps the result in the entry’s record (`words`, `chars`, cached in the file); the interface runs it on what’s on screen.
   Both must hand it the same plain text (`docToText`; `plainText` in `EditorController`), down to a hard break being a line break, because the rule looks at one line at a time:

@@ -1,6 +1,6 @@
 import { CaseSensitive, ChevronDown, ChevronRight, ChevronUp, WholeWord, X } from 'lucide-react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import type { SearchOptions } from '../../../shared/search';
+import { MAX_QUERY_LENGTH, type SearchOptions } from '../../../shared/search';
 import { closeFind } from '../actions';
 import { controller } from '../editor/controller';
 import { useFittingPlaceholder } from '../fit';
@@ -44,9 +44,9 @@ export function FindBar(): React.JSX.Element {
   }, [snap.articleId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const apply = (q: string, o: SearchOptions): void => {
+    controller.find(q, o); // 先找：万一出了错，框里还是上一次的词，和正文里标着的、“替换”要换的对得上
     setQueryText(q);
     setOptions(o);
-    controller.find(q, o);
   };
 
   const position = snap.findCount === 0 ? (query ? t.find.noResults : '') : `${snap.findActive + 1} / ${snap.findCount}`;
@@ -74,6 +74,7 @@ export function FindBar(): React.JSX.Element {
             ref={inputRef}
             className="find-input"
             value={query}
+            maxLength={MAX_QUERY_LENGTH}
             placeholder={findHint}
             spellCheck={false}
             data-testid="find-input"

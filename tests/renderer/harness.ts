@@ -391,7 +391,7 @@ export class FakeMain {
 
     search: (req: { query: string; options?: { caseSensitive?: boolean; wholeWord?: boolean }; includeTrash?: boolean }) =>
       searchVault(this.need().vault, {
-        query: String(req.query).slice(0, 500),
+        query: String(req.query),
         options: { caseSensitive: req.options?.caseSensitive === true, wholeWord: req.options?.wholeWord === true },
         includeTrash: req.includeTrash === true,
       }),

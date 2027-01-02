@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { bootRenderer, typeText, type Rig } from './harness';
+import { bootRenderer, paraDoc, typeText, type Rig } from './harness';
 
 let rig: Rig | undefined;
 afterEach(async () => {
@@ -319,6 +319,36 @@ describe('文内查找与替换', () => {
     // 每次替换是独立的一步撤销
     controller.undo();
     expect(rig.screen()).toBe('-b-a-b-a');
+  });
+
+  it('查找词长得离谱（几万个字，只会是程序填进来的）：当作找不到，不报错；上一次找到的不会留着，被“替换”换掉', async () => {
+    rig = await bootRenderer((main, categoryId) => {
+      for (const name of ['甲', '乙']) main.vault.createArticle({ categoryId, title: name, doc: paraDoc(`${'日'.repeat(500)}${name}`) }, Date.now());
+    });
+    const { actions, controller, getState } = rig;
+    await actions.newArticle();
+    typeText(controller, '会议会议纪要');
+    controller.find('会议', {});
+    await tick();
+    expect(controller.getSnapshot().findCount).toBe(2);
+    controller.find('今'.repeat(40_000), {});
+    await tick();
+    expect(controller.getSnapshot().findCount).toBe(0);
+    expect(controller.replaceOne('今晚')).toBe(false);
+    expect(controller.replaceEvery('今晚')).toBe(0);
+    expect(rig.screen()).toBe('会议会议纪要');
+    controller.find('纪要', {});
+    expect(controller.replaceEvery('记录')).toBe(1);
+    expect(rig.screen()).toBe('会议会议记录');
+
+    // 在所有文章里搜也一样：不会截成前 500 个字去搜，把只是开头一样的文章也列出来
+    actions.setQuery(`${'日'.repeat(500)}甲`);
+    await rig.main.settle();
+    expect(getState().search?.hits).toEqual([]);
+    actions.setQuery(`${'日'.repeat(499)}甲`);
+    await rig.main.settle();
+    expect(getState().search?.hits.map((h) => getState().articles.get(h.id)?.title)).toEqual(['甲']);
+    expect(rig.main.reported).toEqual([]);
   });
 
   it('很长的文章里一次替换两万处，再撤销：一两秒就好，不会卡住', async () => {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { searchVault } from '../../src/main/search';
 import { Vault } from '../../src/main/vault';
-import { compileQuery, countMatches, findAll, makeSnippet } from '../../src/shared/search';
+import { compileQuery, countMatches, findAll, makeSnippet, MAX_QUERY_LENGTH } from '../../src/shared/search';
 import { countText, DEFAULT_ALIGN, describeText, docToLines, docToText, EMPTY_DOC, hasContent, makeExcerpt } from '../../src/shared/text';
 import {
   addDays,
@@ -276,6 +276,19 @@ describe('精确检索', () => {
     // 编辑之后立刻能搜到新内容
     v.updateArticle(b.id, { doc: doc('今天加班。', '突然想到爱情。') }, 5);
     expect(searchVault(v, { query: '爱情', options: {} }).hits.length).toBe(2);
+  });
+
+  it('检索词有个上限：正好那么长的照常找；再长的一概找不到，不截短了去找（也不会编不成正则、报错）', () => {
+    const long = '日'.repeat(MAX_QUERY_LENGTH - 1);
+    expect(all(`${long}甲 ${long}乙`, `${long}乙`)).toEqual([[MAX_QUERY_LENGTH + 1, 2 * MAX_QUERY_LENGTH + 1]]);
+    expect(compileQuery(`${long}甲乙`)).toBeNull();
+    expect(compileQuery('今'.repeat(40_000))).toBeNull();
+    const v = Vault.createEmpty(0);
+    const cat = v.addCategory('日记', 0).id;
+    const a = v.createArticle({ categoryId: cat, title: '甲', doc: doc(`日${long}甲`) }, 1);
+    v.createArticle({ categoryId: cat, title: '乙', doc: doc(`日${long}乙`) }, 2);
+    expect(searchVault(v, { query: `${long}甲`, options: {} }).hits.map((h) => h.id)).toEqual([a.id]);
+    expect(searchVault(v, { query: `日${long}甲`, options: {} }).hits).toEqual([]); // 截成前 500 个字的话，两篇都“搜到”了
   });
 });
 

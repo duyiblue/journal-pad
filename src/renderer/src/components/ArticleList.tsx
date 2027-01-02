@@ -1,6 +1,6 @@
 import { ArrowDownWideNarrow, ArrowUpNarrowWide, CaseSensitive, PenLine, Plus, Search, Trash2, WholeWord, X } from 'lucide-react';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { Range } from '../../../shared/search';
+import { MAX_QUERY_LENGTH, type Range } from '../../../shared/search';
 import { formatStampCompact, stampWeekday } from '../../../shared/time';
 import type { ArticleMeta, SearchHit, SortKey } from '../../../shared/types';
 import {
@@ -288,6 +288,7 @@ export function ArticleList(): React.JSX.Element {
           <input
             ref={searchInput}
             value={query}
+            maxLength={MAX_QUERY_LENGTH}
             placeholder={searchHint}
             title={t.list.searchTitle}
             spellCheck={false}

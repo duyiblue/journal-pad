@@ -159,6 +159,43 @@ test('文内查找与替换', async () => {
   await expect(page.getByTestId('find-input')).not.toHaveValue('');
 });
 
+test('两个查找框都只收 500 个字，多出来的进不去；在所有文章里搜到的，点开之后文内找的是同一句；硬填进去几万个字也只是“无结果”', async () => {
+  const { page } = r;
+  const long = '日'.repeat(500);
+  await writeArticle(r, '甲', '');
+  await page.keyboard.insertText(`${long}甲`);
+  await writeArticle(r, '乙', '');
+  await page.keyboard.insertText(`${long}乙`);
+  const search = page.getByTestId('search-input');
+  await search.click();
+  await page.keyboard.insertText(`${long}甲`); // 像粘贴那样，一口气放进 501 个字
+  await expect(search).toHaveValue(long);
+  await expect(page.getByTestId('article-row')).toHaveCount(2);
+  await page.getByTestId('article-row').filter({ has: page.locator('.row-title-text', { hasText: '乙' }) }).click();
+  const find = page.getByTestId('find-input');
+  await expect(find).toHaveValue(long);
+  await expect(page.getByTestId('find-count')).toHaveText('1 / 1');
+
+  // 499 个字再接一个表情（占两个位置）：表情整个进不去，不是留下半个
+  await find.fill('');
+  await page.keyboard.insertText('日'.repeat(499) + String.fromCodePoint(0x1f600));
+  await expect(find).toHaveValue('日'.repeat(499));
+  await expect(page.getByTestId('find-count')).toHaveText('1 / 1');
+
+  // 程序硬填进去的（输入框的限制管不到）：就是“无结果”，换不了东西，页面也不出错
+  await page.getByTestId('find-toggle-replace').click();
+  await page.getByTestId('replace-input').fill('月');
+  await find.evaluate((el: HTMLInputElement, text) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, text);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  }, '今'.repeat(40_000));
+  await expect(page.getByTestId('find-count')).toHaveText('无结果');
+  await expect(page.getByTestId('replace-all')).toBeDisabled();
+  await page.getByTestId('replace-input').press('Enter');
+  await expect(page.getByTestId('fatal-reload')).toHaveCount(0);
+  await expect(doc(r)).toHaveText(`${long}乙`);
+});
+
 test('加了格式的文字照样能搜到（匹配可以跨越格式边界）', async () => {
   const { page } = r;
   await writeArticle(r, '格式', '重要');

@@ -497,9 +497,8 @@ export function registerIpc(deps: Deps): void {
     // ---- 检索 ----------------------------------------------------------------
     search(ctx, req) {
       const s = need(ctx);
-      const query = str(req?.query, 'invalidQuery').slice(0, 500);
       return searchVault(s.vault, {
-        query,
+        query: str(req?.query, 'invalidQuery'),
         options: { caseSensitive: req.options?.caseSensitive === true, wholeWord: req.options?.wholeWord === true },
         includeTrash: req.includeTrash === true,
       });
