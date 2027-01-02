@@ -13,7 +13,7 @@
 import { commands as builtin, Extension, getMarkType, type Extensions } from '@tiptap/core';
 import TextAlign from '@tiptap/extension-text-align';
 import { TextStyle } from '@tiptap/extension-text-style';
-import { Placeholder } from '@tiptap/extensions';
+import { Placeholder, UndoRedo } from '@tiptap/extensions';
 import { isHistoryTransaction } from '@tiptap/pm/history';
 import { Fragment, Slice, type Mark, type Node as PMNode, type ResolvedPos, type TagParseRule } from '@tiptap/pm/model';
 import { AllSelection, NodeSelection, Plugin, PluginKey, Selection, TextSelection, type Transaction } from '@tiptap/pm/state';
@@ -679,7 +679,7 @@ export function createExtensions(host: {
       link: false,
       // 正文以横线结尾的，下面补一个空行：总得有地方接着写。以别的东西结尾的都不补
       trailingNode: { notAfter: ['bulletList', 'orderedList', 'figure'] },
-      undoRedo: { depth: UNDO_DEPTH, newGroupDelay: 500 },
+      undoRedo: false,
       bulletList: { keepMarks: true },
       orderedList: { keepMarks: true },
     }),
@@ -719,6 +719,7 @@ export function createExtensions(host: {
     ExtraKeys,
     Find,
     ...(notes ? [Notes(notes)] : []),
+    UndoRedo.configure({ depth: UNDO_DEPTH, newGroupDelay: 500 }),
     ...(painter ? [Painter(painter)] : []),
     ...(paste ? [Paste(paste)] : []),
   ];

@@ -19,7 +19,7 @@
  */
 
 import { Extension } from '@tiptap/core';
-import { isHistoryTransaction } from '@tiptap/pm/history';
+import { isHistoryTransaction, undoDepth } from '@tiptap/pm/history';
 import type { Node as PMNode } from '@tiptap/pm/model';
 import { Plugin, PluginKey, Selection, type EditorState, type Transaction } from '@tiptap/pm/state';
 import type { Mapping } from '@tiptap/pm/transform';
@@ -50,10 +50,14 @@ export interface PlacedNote {
   readonly near: number;
 }
 
-/** 正文的改动动到了哪条批注批的那段话：动之前正文是什么样，批注各在哪儿。撤销、重做回到这个样子时照着放。 */
+/**
+ * 正文的改动动到了哪条批注批的那段话：动之前正文是什么样，批注各在哪儿。撤销、重做回到这个样子时照着放。
+ * depth：那时还能撤销几步。光看正文认不准是哪一次：“甲乙甲乙”剪下前一个、贴到末尾，正文和原来一字不差，批注却在后一个上。
+ */
 interface Waypoint {
   readonly doc: PMNode;
   readonly placed: readonly PlacedNote[];
+  readonly depth: number;
 }
 
 /** 批的是同一段话的几条批注，按写的先后排；画在一起。 */
@@ -206,8 +210,8 @@ interface Change {
   readonly flat: FlatText;
   /** 第 i 步之前的正文。 */
   readonly before: (i: number) => { doc: PMNode; flat: FlatText };
-  /** 这次往正文里放进了哪几截文字。 */
-  readonly put: () => readonly Span[];
+  /** 从第 from 步起，往正文里放进了哪几截文字。 */
+  readonly put: (from: number) => readonly Span[];
   /** 放进来的是粘贴、拖过来的，不是打的字。 */
   readonly moved: boolean;
 }
@@ -216,7 +220,7 @@ function changeOf(tr: Transaction): Change {
   const { doc, docs, mapping } = tr;
   const flat = flatten(doc);
   const flats = new Map<number, FlatText>();
-  let put: Span[] | null = null;
+  const puts = new Map<number, Span[]>();
   return {
     doc,
     flat,
@@ -225,13 +229,14 @@ function changeOf(tr: Transaction): Change {
       if (!flats.has(i)) flats.set(i, flatten(was));
       return { doc: was, flat: flats.get(i)! };
     },
-    put() {
+    put(from) {
+      let put = puts.get(from);
       if (put) return put;
-      put = [];
-      for (const [i, map] of mapping.maps.entries()) {
+      puts.set(from, (put = []));
+      for (let i = from; i < mapping.maps.length; i++) {
         const rest = mapping.slice(i + 1);
-        map.forEach((_from, _to, from, to) => {
-          const span = from < to && spanOf(flat, rest.map(from, -1), rest.map(to, 1), isGap);
+        mapping.maps[i]!.forEach((_from, _to, start, end) => {
+          const span = start < end && spanOf(flat, rest.map(start, -1), rest.map(end, 1), isGap);
           if (span) put!.push(span);
         });
       }
@@ -283,10 +288,13 @@ function restored({ doc, flat }: Change, [start, end]: Span, whole: Piece): Span
   return null;
 }
 
-/** 不在正文里的那段话，是不是又回来了。只看这一次放进正文的东西：别处本来就有一模一样的话，那也是另一处，不是它。 */
-function cameBack({ note, whole, cut, near }: PlacedNote, change: Change): Span | null {
+/**
+ * 不在正文里的那段话，是不是又回来了。只看这一次（从第 from 步起）放进正文的东西：别处本来就有一模一样的话，那也是另一处，不是它。
+ * 撤销时照着记下来的样子放的（见 followAll），那个样子之前的几步放回来的字不算：那时它就不在正文里。
+ */
+function cameBack({ note, whole, cut, near }: PlacedNote, change: Change, from: number): Span | null {
   const { doc, flat, moved } = change;
-  const put = change.put();
+  const put = change.put(from);
   // 连同它一起没的那一截，原样粘贴、拖到了这里
   if (cut && moved) {
     for (const span of put) {
@@ -317,22 +325,27 @@ function follow(placed: PlacedNote, mapping: Mapping, change: Change): PlacedNot
     if (span) return placeAt(doc, flat, restored(change, span, whole) ?? span, note, whole);
     if ('step' in mapped) cut = cutOf(mapped, change);
   }
-  const found = cameBack({ ...placed, cut }, change);
+  const found = cameBack({ ...placed, cut }, change, mapping.from);
   if (found) return placeAt(doc, flat, found, note, whole);
   if (note.passage.at === null) return placed;
   return { ...placed, note: { ...note, passage: { ...note.passage, quote: whole.text, at: null } }, range: null, cut };
 }
 
-/** 正文改了（tr）之后的批注。 */
-function followAll(tr: Transaction, { placed, waypoints }: NotesState): Pick<NotesState, 'placed' | 'waypoints'> {
+/** 正文改了（tr）之后的批注。depth、arrived：改之前、之后还能撤销几步。 */
+function followAll(tr: Transaction, { placed, waypoints: all }: NotesState, depth: number, arrived: number): Pick<NotesState, 'placed' | 'waypoints'> {
   const { doc, docs, mapping } = tr;
   const change = changeOf(tr);
   // 撤销、重做：一路上经过的正文里要是有记下来的，从那里接着跟，和当初分毫不差（一步撤销可能合着好几次改动）
   const path = isHistoryTransaction(tr) ? [...docs, doc] : [];
+  // 自己动手改的（不是撤销、重做，也不是插件跟在后面补的）：撤销掉的那几步从此重做不回去，那时记下的留着只会认错
+  const waypoints = path.length || tr.getMeta('appendedTransaction') ? all : all.filter((w) => w.depth <= depth);
+  const last = path.length - 1;
   let back: ReadonlyMap<string, PlacedNote> = new Map();
   let rest: Mapping = mapping;
-  for (let i = path.length - 1; i >= 0 && !back.size; i--) {
-    const here = waypoints.findLast((w) => w.doc.eq(path[i]!));
+  for (let i = last; i > 0 && !back.size; i--) {
+    // 半路上经过的，都在撤销（重做）的那一步里面
+    const when = i === last ? arrived : Math.max(depth, arrived);
+    const here = waypoints.findLast((w) => w.depth === when && w.doc.eq(path[i]!));
     if (!here) continue;
     back = new Map(here.placed.map((p) => [p.note.id, p]));
     rest = mapping.slice(i);
@@ -347,7 +360,7 @@ function followAll(tr: Transaction, { placed, waypoints }: NotesState): Pick<Not
     // 整个没了，或者没了又在别处回来了（拖走、剪切了再粘贴）；剩下一截；原来没有、现在回来了
     return (range ? 'step' in mapRange(range, mapping) : passage?.at !== note.passage?.at) || passage?.quote !== note.passage?.quote;
   });
-  return { placed: next, waypoints: touched ? [...waypoints, { doc: tr.before, placed }].slice(-WAYPOINT_LIMIT) : waypoints };
+  return { placed: next, waypoints: touched ? [...waypoints, { doc: tr.before, placed, depth }].slice(-WAYPOINT_LIMIT) : waypoints };
 }
 
 // ---------------------------------------------------------------------------
@@ -425,11 +438,11 @@ function notesPlugin(host: NotesHost): Plugin<NotesState> {
     key: notesKey,
     state: {
       init: () => EMPTY,
-      apply(tr, prev, _old, next): NotesState {
+      apply(tr, prev, old, next): NotesState {
         const change = tr.getMeta(notesKey) as NotesMeta | undefined;
         const { shown, hot } = { ...prev, ...change };
         let { placed, waypoints } = { ...prev, ...change };
-        if (tr.docChanged && placed.length) ({ placed, waypoints } = followAll(tr, { ...prev, placed }));
+        if (tr.docChanged && placed.length) ({ placed, waypoints } = followAll(tr, { ...prev, placed }, undoDepth(old), undoDepth(next)));
         else if (placed === prev.placed && shown === prev.shown && hot === prev.hot) return prev;
         if (!placed.length) return { ...EMPTY, shown };
         const groups = placed === prev.placed ? prev.groups : groupNotes(next.doc, placed);
@@ -448,7 +461,10 @@ function notesPlugin(host: NotesHost): Plugin<NotesState> {
   });
 }
 
-/** 正文编辑器里的批注。它要排在文内查找（find.ts）后面写：后写的插件先算好自己的状态，查找要用到这里的批注。 */
+/**
+ * 正文编辑器里的批注。它要排在文内查找（find.ts）后面、撤销历史前面写：后写的插件先算好自己的状态，
+ * 查找要用到这里的批注，这里要用到撤销历史。
+ */
 export function Notes(host: NotesHost): Extension {
   return Extension.create({
     name: 'jpNotes',

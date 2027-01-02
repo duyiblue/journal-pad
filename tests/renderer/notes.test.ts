@@ -495,6 +495,80 @@ describe('正文以后改了，批注跟着那段话走', () => {
     expect(at()).toBe(r.screen().lastIndexOf('小林'));
   });
 
+  it('两处一样的话，批的那一处剪下来贴到另一处后面：正文和原来一字不差，批注换了地方。撤销、重做到哪一步，它就在那一步时的地方', async () => {
+    const r = await open('甲乙甲乙');
+    const { controller } = r;
+    const { view } = controller.editor;
+    controller.editor.commands.setTextSelection({ from: 1, to: 3 });
+    annotate(r, '前一个');
+    await r.main.settle();
+    await r.actions.saveFile();
+    const saved = inMain(r);
+    const { notesIn } = await import('../../src/renderer/src/editor/notes');
+    const at = (): number | null | undefined => notesIn(view.state).placed[0]!.note.passage?.at;
+    const edit = (from: number, to: number, text = ''): void => {
+      view.dispatch(text ? view.state.tr.insertText(text, from, to) : view.state.tr.delete(from, to));
+      controller.closeUndoGroup();
+    };
+    const undo = (times: number): void => Array.from({ length: times }).forEach(() => controller.undo());
+    // 先走一条后来撤销掉的岔路：也是改了两步、正文和原来一字不差，批注还在前一个上；第三步才动到它
+    edit(5, 5, '丙');
+    edit(5, 6);
+    edit(1, 3);
+    undo(3);
+    expect(at()).toBe(0);
+    // 剪下前一个，贴到末尾
+    const piece = view.state.doc.slice(1, 3);
+    view.dispatch(view.state.tr.delete(1, 3).setMeta('uiEvent', 'cut'));
+    controller.closeUndoGroup();
+    controller.editor.commands.setTextSelection(3);
+    paste(r, piece);
+    controller.closeUndoGroup();
+    expect(r.screen()).toBe('甲乙甲乙');
+    expect(at()).toBe(2);
+    // 在别处打了字又撤销：岔路上记着的“改了两步、批注在前一个上”已经回不去了，不能照它放
+    edit(5, 5, '丁');
+    undo(1);
+    expect(at()).toBe(2);
+    const steps = [0, null, 2];
+    for (const step of [1, 0]) {
+      controller.undo();
+      expect(at(), `撤销到第 ${step} 步`).toBe(steps[step]);
+    }
+    for (const step of [1, 2]) {
+      controller.redo();
+      expect(at(), `重做到第 ${step} 步`).toBe(steps[step]);
+    }
+    undo(2);
+    await r.main.settle();
+    expect(inMain(r)).toEqual(saved);
+    expect(r.getState().info?.dirty).toBe(false);
+  });
+
+  it('撤销回到一个批的话已经不在了的样子：放回来的字里正好有一样的话、后文也一样，批注也不挂上去', async () => {
+    const r = await open('早上去了海边。后来又去了海边，听了一下午的海浪，什么也没想。');
+    const { controller } = r;
+    const { view } = controller.editor;
+    const second = r.screen().lastIndexOf('海边') + 1;
+    controller.editor.commands.setTextSelection({ from: second, to: second + 2 });
+    annotate(r, '第二次');
+    select(r, '早上');
+    annotate(r, '哪天');
+    const cut = (from: string, to: string): void => {
+      view.dispatch(view.state.tr.delete(rangeOf(r, from).from, rangeOf(r, to).to));
+      controller.closeUndoGroup();
+    };
+    cut('。后来', '又去了海边'); // 批的那个“海边”没了；前一个“海边”后面接上了它原来的后文
+    expect(r.screen()).toBe('早上去了海边，听了一下午的海浪，什么也没想。');
+    expect(await shown(r)).toEqual([['早上', '哪天'], ['[没了：海边]', '第二次']]);
+    cut('早上', '听了');
+    controller.undo();
+    expect(await shown(r)).toEqual([['早上', '哪天'], ['[没了：海边]', '第二次']]);
+    controller.undo();
+    await r.main.settle();
+    expect(inMain(r).map((n) => [n.text, n.passage?.at])).toEqual([['第二次', second - 1], ['哪天', 0]]);
+  });
+
   it('批的那句话拖到了别的段落里，撤销：批注跟着它回到原处', async () => {
     const r = await open('下午去看海。', '晚上回家了。');
     const { controller } = r;

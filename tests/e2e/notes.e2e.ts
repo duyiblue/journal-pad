@@ -366,6 +366,43 @@ test('把批的那段话删掉：批注挪到文末，写明批的是哪句；�
   expect(await marked()).toEqual(['海浪', '听了一下午的']);
 });
 
+test('两处一样的话，批的那一处剪下来贴到另一处后面，再撤销两次：批注回到原来那一处，不落到另一处上', async () => {
+  r = await launch();
+  await createFile(r);
+  const { page } = r;
+  await writeArticle(r, '重复', '甲乙甲乙');
+  await dragOver(r, '甲乙');
+  await page.getByTestId('tb-annotate').click();
+  await page.keyboard.type('前一个');
+  await page.keyboard.press('Escape');
+  /** 标着的那两个字前面有几个字；没有标着的就是 null。 */
+  const at = (): Promise<number | null> =>
+    doc(r).evaluate((el) => {
+      const mark = el.querySelector('.jp-noted');
+      if (!mark) return null;
+      const range = document.createRange();
+      range.setStart(el.querySelector('p')!, 0);
+      range.setEndBefore(mark);
+      return range.toString().length;
+    });
+  expect(await at()).toBe(0);
+  await dragOver(r, '甲乙');
+  await page.keyboard.press(`${MOD}+x`);
+  await expect(page.getByTestId('notes-gone')).toHaveCount(1);
+  await page.keyboard.press(DOC_END);
+  await page.keyboard.press(`${MOD}+v`);
+  await expect(doc(r).locator('p').first()).toHaveText('甲乙甲乙');
+  await expect.poll(at).toBe(2);
+  await page.keyboard.press(`${MOD}+z`);
+  await expect(page.getByTestId('notes-gone')).toHaveCount(1);
+  await page.keyboard.press(`${MOD}+z`);
+  await expect(doc(r).locator('p').first()).toHaveText('甲乙甲乙');
+  await expect.poll(at).toBe(0);
+  await sendCommand(r, 'redo');
+  await sendCommand(r, 'redo');
+  await expect.poll(at).toBe(2);
+});
+
 test('只写了批注、还没保存就被强行杀掉：重新打开，恢复回来', async () => {
   await diary();
   await annotate('听了一下午的海浪', '没来得及保存');
