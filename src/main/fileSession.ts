@@ -107,6 +107,8 @@ export interface SessionEnv {
   journalDelayMs?: number;
   /** 持续改动时，最长多久必须写一次恢复日志。 */
   journalMaxWaitMs?: number;
+  /** 恢复日志没写成之后，隔多久再试一次。 */
+  journalRetryMs?: number;
   /** 后台任务（写日志、备份）出错时的回调；这些错误不应打断用户。 */
   onBackgroundError?: (where: string, err: unknown) => void;
 }
@@ -213,6 +215,7 @@ export class FileSession {
    */
   private foreignJournal: string | null = null;
   private journalTimer: ReturnType<typeof setTimeout> | null = null;
+  /** 从什么时候起有改动等着写进恢复日志；0：没有在等。 */
   private journalWaitingSince = 0;
   /** 磁盘上的恢复日志对应的 vault.mutationCount。 */
   private journaledAt: number;
@@ -502,10 +505,7 @@ export class FileSession {
       for (const [id] of this.images.beside()) this.forgetImage(id);
       // 恢复日志当场跟上（此刻没有未保存的修改了，也就是把它删掉），不等定时器：
       // 否则这之后一两秒内程序崩溃，下次打开会提示“恢复”那些刚刚放弃的修改。
-      if (this.journalTimer !== null) {
-        clearTimeout(this.journalTimer);
-        this.journalTimer = null;
-      }
+      this.cancelFlush();
       await this.enqueueRecovery(() => this.syncJournal(true)).catch((err: unknown) => {
         this.background('journal')(err);
         this.noteMutation(); // 这次没删成：稍后再试
@@ -894,22 +894,32 @@ export class FileSession {
     const now = Date.now();
     const delayMs = this.env.journalDelayMs ?? 800;
     const maxWaitMs = this.env.journalMaxWaitMs ?? 3000;
-    if (this.journalTimer === null) this.journalWaitingSince = now;
-    else clearTimeout(this.journalTimer);
-    const delay = Math.max(0, Math.min(delayMs, this.journalWaitingSince + maxWaitMs - now));
-    this.journalTimer = setTimeout(() => {
-      this.journalTimer = null;
-      this.enqueueRecovery(() => this.syncJournal(false)).catch(this.background('journal'));
-    }, delay);
+    this.journalWaitingSince ||= now;
+    this.flushAfter(Math.max(0, Math.min(delayMs, this.journalWaitingSince + maxWaitMs - now)));
   }
 
-  /** 立刻把恢复日志写到最新（窗口失焦、即将退出等时机调用）。 */
+  private flushAfter(ms: number): void {
+    if (this.journalTimer !== null) clearTimeout(this.journalTimer);
+    this.journalTimer = setTimeout(() => void this.flushJournal().catch(this.background('journal')), ms);
+  }
+
+  private cancelFlush(): void {
+    if (this.journalTimer !== null) clearTimeout(this.journalTimer);
+    this.journalTimer = null;
+    this.journalWaitingSince = 0;
+  }
+
+  /**
+   * 立刻把恢复日志写到最新（窗口失焦、即将退出等时机调用）。
+   * 没写成（磁盘满了、一时没有权限……）就隔一阵自己再试，写那时最新的内容，直到写成或者文件关了：
+   * 不然要等到下一次改动才会再写，这期间崩溃，丢的就不止最后几秒。
+   */
   flushJournal(): Promise<void> {
-    if (this.journalTimer !== null) {
-      clearTimeout(this.journalTimer);
-      this.journalTimer = null;
-    }
-    return this.enqueueRecovery(() => this.syncJournal(false));
+    this.cancelFlush();
+    return this.enqueueRecovery(() => this.syncJournal(false)).catch((err: unknown) => {
+      if (!this.closed && this.journalTimer === null) this.flushAfter(this.env.journalRetryMs ?? 15_000);
+      throw err;
+    });
   }
 
   /**
@@ -994,10 +1004,7 @@ export class FileSession {
    */
   async close(mode: 'discard' | 'keep'): Promise<void> {
     if (this.closed) return;
-    if (this.journalTimer !== null) {
-      clearTimeout(this.journalTimer);
-      this.journalTimer = null;
-    }
+    this.cancelFlush();
     const failuresBefore = this.saveFailures;
     await this.enqueue(async () => {
       if (this.closed) return;

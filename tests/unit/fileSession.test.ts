@@ -543,6 +543,29 @@ describe('FileSession：崩溃恢复', () => {
     await s.close('discard');
   });
 
+  it('恢复日志一时写不进去（磁盘满了、没有权限）：不等下一次改动，隔一阵自己再试，写进去的是那时最新的内容', async () => {
+    if (process.platform === 'win32' || process.getuid?.() === 0) return;
+    const failed: string[] = [];
+    Object.assign(t.env, { journalRetryMs: 20, onBackgroundError: (where: string) => failed.push(where) });
+    const { s, id } = await seed();
+    s.vault.updateArticle(id, { title: '第一版' }, t.clock.now + 1);
+    s.noteMutation();
+    await s.flushJournal();
+    await chmod(t.env.recoveryDir, 0o500);
+    s.vault.updateArticle(id, { title: '第二版' }, t.clock.now + 2);
+    s.noteMutation();
+    await expect.poll(() => failed, { timeout: 5000 }).toContain('journal');
+    const written = async (): Promise<number> => (await stat(s.journalPath)).ino;
+    const old = await written();
+    await chmod(t.env.recoveryDir, 0o700); // 又写得进去了。这之后没有再改，也没有切走窗口
+    await expect.poll(written, { timeout: 5000 }).not.toBe(old);
+    await crash(s);
+    const again = await FileSession.open(t.file(), PW, t.env);
+    again.applyRecovery();
+    expect(again.vault.getMeta(id).title).toBe('第二版');
+    await again.close('discard');
+  });
+
   it('保存成功但日志没来得及删（断电）：下次打开不会多此一问', async () => {
     const { s, id } = await seed();
     s.vault.updateArticle(id, { doc: doc('已经保存成功的内容') }, t.clock.now + 1);

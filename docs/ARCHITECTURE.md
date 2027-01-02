@@ -196,6 +196,8 @@ and the one that finished first was overwritten while its window said “Saved�
 
 Recovery journals and automatic backups both belong to “a particular file at a particular location” (their names are derived from the file’s identity plus its real path): copying a file or saving it under another name gives two unrelated files. If a file is moved or renamed after a crash, the next time it’s opened it reclaims the journal filed under the old path (but never one that belongs to a file that is open right now: a file can also be renamed while it is open, and then opened again from its new place). Details in sections 5 and 6 of [`FILE_FORMAT.md`](FILE_FORMAT.md).
 
+**A journal that couldn’t be written is tried again** every 15 seconds (`flushJournal`), with whatever the content is by then, until it works or the file is closed: otherwise the next attempt would only come with the next change, and a crash before that would lose more than the last few seconds.
+
 ## 6. Rules for the interface
 
 These were all learned the hard way; please keep them when changing the interface:
