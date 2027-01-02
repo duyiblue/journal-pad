@@ -81,6 +81,9 @@ test('点对话框外面也关掉，点的那一下不会落到后面的页面�
   for (let i = 0; i < 2; i++) await page.keyboard.press('Shift+ArrowLeft'); // 选中“正文”
   const count = page.getByTestId('word-count');
   const dialog = page.getByTestId('dlg-stats');
+  // 人是看到状态栏上写着选中了两个字才去点的。键一按完、十毫秒之内就点，浏览器还没来得及把新的选区告诉编辑器，
+  // 焦点一进对话框，它就不再听了：统计的、关掉之后留着的都是少一个字的选区。手做不到这么快，测试做得到。
+  await expect(count).toHaveText('已选 2 / 4 字');
   const middle = async (target: Locator): Promise<[number, number]> => {
     const box = (await target.boundingBox())!;
     return [box.x + box.width / 2, box.y + box.height / 2];
