@@ -212,7 +212,7 @@ export interface SaveStatus {
 }
 
 /**
- * 只要还有交不出去的修改——不管那篇文章此刻在不在屏幕上——就不能显示“已保存”。
+ * 只要还有修改没到主进程手里——刚打的字还没交出去、交出去了还没有回执，或者怎么也交不出去（不管那篇文章此刻在不在屏幕上）——就不能显示“已保存”。
  */
 export function saveStatus(input: {
   saving: boolean;
@@ -222,11 +222,13 @@ export function saveStatus(input: {
   syncFailed: boolean;
   /** 一共有几篇文章的修改没能同步过去。 */
   unsyncedCount: number;
+  /** 有修改还没交给主进程，或者还没有回执。 */
+  pending: boolean;
 }): SaveStatus {
   const stuckHere = input.syncFailed;
   const stuckElsewhere = !stuckHere && input.unsyncedCount > 0;
   const stuck = stuckHere || stuckElsewhere;
-  const dirty = input.fileDirty || stuck;
+  const dirty = input.fileDirty || stuck || input.pending;
   const kind = input.saving ? 'saving' : stuckHere ? 'stuck-here' : stuckElsewhere ? 'stuck-elsewhere' : dirty ? 'dirty' : 'saved';
   return { kind, dirty, stuck, disabled: !dirty || input.saving };
 }

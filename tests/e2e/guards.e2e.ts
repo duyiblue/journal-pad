@@ -1056,6 +1056,9 @@ test('关窗口时界面迟迟交不出最后的修改（正忙着同步）：�
     });
   });
   await page.keyboard.type('最后这一句还在路上。');
+  // 主进程要好几秒才收得完这一句，状态栏却当场就不再说“已保存”，按钮也点得了
+  await expect(page.getByTestId('save-state')).toHaveClass(/dirty/, { timeout: 2000 });
+  await expect(page.getByTestId('save-state')).toBeEnabled();
   await clickWindowClose(r); // 话音未落就关窗口
   await expect
     .poll(async () => (await r.shownMessages()).some((m) => m.message.includes('界面没有及时回应')), { timeout: 10_000 })
@@ -1068,7 +1071,7 @@ test('关窗口时界面迟迟交不出最后的修改（正忙着同步）：�
   await r.app.evaluate(() => {
     (globalThis as unknown as { __slowSync: boolean }).__slowSync = false;
   });
-  await expect(page.getByTestId('save-state')).toHaveClass(/dirty/, { timeout: 15_000 });
+  await expect.poll(() => r.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.getTitle()), { timeout: 15_000 }).toContain('●');
   await r.queueAnswer(0);
   await clickWindowClose(r);
   await expect.poll(() => windowCount(r).catch(() => 0)).toBe(0);

@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { JournalPadError } from '../../src/shared/errors';
 import type { DocJson } from '../../src/shared/types';
 import { saveStatus } from '../../src/renderer/src/derive';
-import { bootRenderer, typeText, type Rig } from './harness';
+import { bootRenderer, sleep, typeText, type Rig } from './harness';
 
 let rig: Rig | undefined;
 afterEach(async () => {
@@ -25,7 +25,66 @@ function expectStoreMatchesMain(r: Rig): void {
   expect(getState().info?.dirty).toBe(main.vault.isDirty);
 }
 
+/** 状态栏右边那个按钮现在是什么样（接法照着 StatusBar.tsx）。 */
+function statusOf(r: Rig): ReturnType<typeof saveStatus> {
+  const snap = r.controller.getSnapshot();
+  const { saving, info } = r.getState();
+  return saveStatus({ saving, fileDirty: info?.dirty ?? false, syncFailed: snap.syncFailed, unsyncedCount: snap.unsynced.length, pending: snap.pending });
+}
+
 describe('保存', () => {
+  it('刚打的字主进程还没收到，状态栏就不再说“已保存”，按钮也点得了；交出去、等回执的那一会儿也不闪回去', async () => {
+    rig = await bootRenderer();
+    const { main, actions, controller, getState, store } = rig;
+    await actions.newArticle();
+    typeText(controller, '存过的。');
+    await main.settle();
+    expect(await actions.saveFile()).toBe(true);
+    expect(statusOf(rig)).toMatchObject({ kind: 'saved', disabled: true });
+
+    // 从这里起，状态栏每变一次都记下来
+    const seen: string[] = [];
+    const look = (): number => seen.push(statusOf(rig!).kind);
+    const stops = [controller.subscribe(look), store.useStore.subscribe(look)];
+    const gate = main.gateReply('updateArticle');
+    typeText(controller, '刚打的字');
+    await Promise.resolve(); // 状态是下一刻才更新的
+    expect(statusOf(rig)).toMatchObject({ kind: 'dirty', disabled: false });
+    expect(getState().info?.dirty).toBe(false); // 主进程还不知道
+    void controller.flush();
+    await gate.arrived; // 交出去了，回执扣在路上
+    await sleep(20);
+    expect(statusOf(rig).kind).toBe('dirty');
+    gate.release();
+    await main.settle();
+    expect(getState().info?.dirty).toBe(true);
+    expect(seen).not.toContain('saved');
+    expect(seen).toContain('dirty');
+    for (const stop of stops) stop();
+
+    // 标题、批注也一样
+    expect(await actions.saveFile()).toBe(true);
+    expect(statusOf(rig).kind).toBe('saved');
+    actions.changeTitle('起个标题');
+    await Promise.resolve();
+    expect(statusOf(rig).kind).toBe('dirty');
+    expect(await actions.saveFile()).toBe(true);
+    expect(statusOf(rig).kind).toBe('saved');
+    actions.annotate();
+    controller.writeNote('一条批注');
+    await Promise.resolve();
+    expect(statusOf(rig).kind).toBe('dirty');
+    expect(await actions.saveFile()).toBe(true);
+
+    // 打了又撤销，和存着的一样：交过去之后主进程说没有改动，回到“已保存”
+    typeText(controller, '不要的');
+    controller.undo();
+    await Promise.resolve();
+    expect(statusOf(rig).kind).toBe('dirty');
+    await main.settle();
+    expect(statusOf(rig).kind).toBe('saved');
+  });
+
   it('只新建了一篇空白文章就按保存：文件一个字节都不变，也不显示“有未保存的修改”', async () => {
     rig = await bootRenderer();
     const { main, actions, getState } = rig;
@@ -178,7 +237,7 @@ describe('同步失败（主进程拒收某篇文章的修改，例如内容过�
     expect(snap.unsynced).toEqual([a]); // 但还有一篇的修改只在窗口里
     // 状态栏：不显示“已保存”，按钮可点（即使文件本身此刻没有别的未保存修改）
     for (const fileDirty of [true, false]) {
-      const bar = saveStatus({ saving: false, fileDirty, syncFailed: snap.syncFailed, unsyncedCount: snap.unsynced.length });
+      const bar = saveStatus({ saving: false, fileDirty, syncFailed: snap.syncFailed, unsyncedCount: snap.unsynced.length, pending: snap.pending });
       expect(bar).toEqual({ kind: 'stuck-elsewhere', dirty: true, stuck: true, disabled: false });
     }
     expect(r.controller.getUnsynced()).toBe(snap.unsynced);
@@ -192,7 +251,7 @@ describe('同步失败（主进程拒收某篇文章的修改，例如内容过�
     await r.main.settle();
     const back = r.controller.getSnapshot();
     expect(back.syncFailed).toBe(true);
-    expect(saveStatus({ saving: false, fileDirty: false, syncFailed: back.syncFailed, unsyncedCount: back.unsynced.length }).kind).toBe(
+    expect(saveStatus({ saving: false, fileDirty: false, syncFailed: back.syncFailed, unsyncedCount: back.unsynced.length, pending: back.pending }).kind).toBe(
       'stuck-here',
     );
   });

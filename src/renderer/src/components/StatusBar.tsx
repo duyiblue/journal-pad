@@ -32,6 +32,7 @@ export function StatusBar({ meta }: { meta: ArticleMeta | null }): React.JSX.Ele
     fileDirty: info?.dirty ?? false,
     syncFailed: snap.syncFailed,
     unsyncedCount: snap.unsynced.length,
+    pending: snap.pending,
   });
   const { dirty, stuck } = status;
   const stuckElsewhere = status.kind === 'stuck-elsewhere';

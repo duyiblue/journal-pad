@@ -7,7 +7,7 @@
  *               写下的批注，不亲手删就一直在，正文怎么改都不会少一条
  *   全部停下后  每篇文章在主进程里的内容，正是它最后一次在屏幕上时的样子（正文、标题和批注）
  *               有内容的文章一篇都不会少；没人碰过的空白草稿一篇都不会多
- *               界面记着的元数据、“有改动”标记和主进程一致
+ *               界面记着的元数据、“有改动”标记和主进程一致，状态栏不再当作还有修改没交出去
  *               没有任何报错
  *   最后保存    从磁盘上重新打开文件，读到的就是上面这些内容，正文用到的每一张图片都在文件里
  *
@@ -596,6 +596,7 @@ async function run(seed: number, mode: Mode, steps: number): Promise<{ problems:
         .join('、');
       problems.push(`有内容没能同步：${detail}`);
     }
+    if (controller.getSnapshot().pending) problems.push('都交完了，状态栏却还当作有修改没交出去');
     const complaints = getState()
       .toasts.filter((t) => t.level !== 'info')
       .map((t) => t.message)

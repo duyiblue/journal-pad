@@ -57,7 +57,8 @@ The code should stay short and easy to follow. Three rules:
   in the main process it also waits in the same queue as saving (`FileSession.revert()`).
 - **A confirmation asks about the situation at the moment of asking**: while a prompt is open, menu commands don’t run and close / quit are abandoned (`isAsking` in `dialogs.ts`);
   after confirming, the objects to act on are checked again as they are now (permanent deletion removes only entries still in the Trash at that moment: `Vault.purgeTrashed`).
-- **As long as any change hasn’t reached the main process, the interface must not show “Saved”**, whether or not that entry is on screen (`saveStatus` in `derive.ts`).
+- **As long as any change hasn’t reached the main process, the interface must not show “Saved”**, whether or not that entry is on screen (`saveStatus` in `derive.ts`):
+  not yet sent, sent and not yet answered (`pending` in the editor snapshot), or refused.
 - **Dialogs are modal**, with the background `inert`; before acting on an entry, check that it’s exactly the one on screen. These interface rules are in section 6 of `docs/ARCHITECTURE.md`.
 - **The three columns always fit in the window and the two splitters never cross**: every column keeps its minimum width, whatever the preferences hold and however the splitters are dragged or the window resized.
   The rule is only in the style sheet (`.workspace` in `app.css`), with the numbers from `src/shared/layout.ts` (`tests/e2e/layout.e2e.ts` checks it in the running app).

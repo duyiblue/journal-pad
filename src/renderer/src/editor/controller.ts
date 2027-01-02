@@ -128,6 +128,8 @@ export interface EditorSnapshot {
   paste: { readonly style: PasteStyle } | null;
   canUndo: boolean;
   canRedo: boolean;
+  /** 有修改还没交给主进程，或者交出去了还没有回执：主进程还不知道有没有“未保存的修改”，状态栏这时不能说“已保存”。 */
+  pending: boolean;
   /** 这篇文章有修改没能交给主进程（同步失败）：内容目前只在这个窗口里。 */
   syncFailed: boolean;
   /** 所有有修改没能交给主进程的文章（不只是屏幕上这一篇）。内容不变时是同一个数组对象。 */
@@ -269,6 +271,8 @@ export class EditorController {
   private syncTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingSince = 0;
   private inflight: Promise<void> = Promise.resolve();
+  /** 交出去了、还没有回执的同步有几次。 */
+  private sending = 0;
   /** 已经不存在的文章（被永久删除、被清掉的空白草稿）：迟到的同步结果与它们无关了。 */
   private readonly forgotten = new Set<string>();
   private unsyncedIdsCache: readonly string[] = [];
@@ -524,6 +528,7 @@ export class EditorController {
       paste: this.pasted,
       canUndo: undoDepth(state) > 0,
       canRedo: redoDepth(state) > 0,
+      pending: this.hasPending || this.sending > 0,
       syncFailed: this.currentId !== null && this.unsynced.has(this.currentId),
       unsynced: this.unsyncedList(),
       words: this.stats.words,
@@ -573,6 +578,7 @@ export class EditorController {
       this.syncTimer = null;
       void this.flush();
     }, delay);
+    if (!this.snapshot.pending) this.scheduleEmit(); // 状态栏这就得知道有修改还没交出去
   }
 
   get hasPending(): boolean {
@@ -620,7 +626,13 @@ export class EditorController {
         this.onError(t().actions.syncFailed(errorMessage(err)));
       },
     );
-    this.inflight = this.inflight.then(() => send);
+    // 有了结果，回执也并进界面了（上面的 onChange）：“有没有未保存的修改”从这里起听主进程的。
+    this.sending++;
+    const settled = send.finally(() => {
+      this.sending--;
+      this.scheduleEmit();
+    });
+    this.inflight = this.inflight.then(() => settled);
     return this.inflight;
   }
 

@@ -111,6 +111,11 @@ EditorController ──(350 ms pause, or 1.2 s of continuous typing)──▶ IP
 
 So in the worst case (power loss, `kill -9`), only the last few seconds of typing are lost.
 
+**Until the main process has a change, the status bar doesn’t say “Saved”.** Whether there are unsaved changes is for the main process to say, and it learns of typing a moment later.
+So the editor’s snapshot has `pending`: something is waiting to be sent, or was sent and not yet answered. `saveStatus` (`derive.ts`) counts that as unsaved, and the Save button works at once
+(saving hands the text over first). The answer is merged into the interface before `pending` is dropped, so the status doesn’t flicker back to “Saved” in between.
+The ● in the window title is the main process’s own and follows within a second or so.
+
 **Invariant: the document on screen == the content of that entry in the main process** (lagging by at most one sync).
 The notes on the entry are part of this. They are sent in the same call as the text whenever they differ from what the main process has, which an edit of the text can cause too: each note records where its passage is, and that is only right together with the text it was measured in.
 
@@ -177,7 +182,7 @@ and document changes made while editing isn’t allowed are not synced out.
 | Same, but the interface holds changes it couldn’t hand to the main process | First warn that closing will lose them (Go Back / Close Anyway), then proceed as in the rows below |
 | Same, with unsaved changes | Ask: Save / Don’t Save / Cancel. “Don’t Save” → throw away working, delete the recovery journal; the file stays as it was when last saved |
 | Saving fails (disk full, no permission…) | Explain why; the window stays open and the changes are still there |
-| The interface process crashes or hangs | The content is in the main process; after a notice, reload the interface and go straight back to the file, without entering the password again. An interface that hangs doesn’t react to a reload either, so its process is ended first (`restarting` in `windows.ts`) |
+| The interface process crashes or hangs | What the main process has is intact; the last second or two of typing may not have been handed over, and the notice says so. After it, reload the interface and go straight back to the file, without entering the password again. An interface that hangs doesn’t react to a reload either, so its process is ended first (`restarting` in `windows.ts`) |
 | The interface itself fails (a React rendering error) | The “Reload” button on the error page reloads the same page and likewise returns to the file |
 | A close / quit is requested while the window is asking something else (“save changes?”, or an interface prompt such as “delete permanently?”) | This close is abandoned, and the quit is cancelled with it: no “save changes?” is stacked behind a question that hasn’t been answered |
 | A menu command is clicked, or its shortcut pressed, while a prompt is open (waiting for an answer) | It isn’t executed. The main process tracks whether each window is asking (`isAsking` in `dialogs.ts`), and during that time no menu command is passed to the interface (macOS itself blocks most of them, but this layer doesn’t rely on that) |

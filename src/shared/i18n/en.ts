@@ -164,10 +164,10 @@ export const en: Messages = {
   mainDialogs: {
     rendererGone: 'The interface quit unexpectedly',
     rendererGoneDetail:
-      'Nothing was lost: every change that had been synced is still there and has been written to the crash-recovery data.\nClick “Reload” to return to your file and keep editing.',
+      'What you wrote is still there, except perhaps the last second or two of typing before this happened.\nClick “Reload” to return to your file, and check that the last few words are there.',
     reload: 'Reload',
     unresponsive: 'The interface isn’t responding',
-    unresponsiveDetail: 'You can keep waiting, or reload the interface (changes that have already been synced won’t be lost).',
+    unresponsiveDetail: 'You can keep waiting, or reload the interface: what you wrote is still there, except perhaps the last second or two of typing.',
     keepWaiting: 'Keep Waiting',
     externalChangeDetail:
       'If you save anyway, the version on disk will be overwritten with what’s in this window.\nIf you’re not sure, cancel and use “Save As” to save it somewhere else.',
@@ -192,7 +192,7 @@ export const en: Messages = {
     backupFile: 'This file is in the automatic backups folder',
     backupFileDetail: 'Backups are cleaned up regularly, so files can’t be opened directly from that folder.\nCopy the file to another folder first, then open the copy.',
     fatal: 'An internal error occurred',
-    fatalDetail: 'Your work is safe: unsaved changes have been written to the crash-recovery data.\nIt’s a good idea to save now (⌘S / Ctrl+S) and then restart the app.',
+    fatalDetail: 'What you wrote is still there.\nIt’s a good idea to save now (⌘S / Ctrl+S) and then restart the app.',
   },
 
   notices: {
@@ -340,7 +340,7 @@ export const en: Messages = {
 
   fatal: {
     title: 'Something went wrong with the interface',
-    safe: 'Nothing was lost: changes that had been synced are safe and have been written to the crash-recovery data.',
+    safe: 'What you wrote is still there; nothing was lost.',
     hint: 'Click the button below to reload the interface and get back to your file.',
     reload: 'Reload Interface',
   },
