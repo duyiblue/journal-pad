@@ -110,7 +110,8 @@ export function FindBar(): React.JSX.Element {
             <button className="icon-btn" title={t.common.shortcut(t.find.next, 'Enter')} disabled={snap.findCount === 0} onClick={() => controller.findStep(1)} data-testid="find-next">
               <ChevronDown />
             </button>
-            <button className="icon-btn" title={t.common.shortcut(t.common.close, 'Esc')} onClick={closeFind} data-testid="find-close">
+            {/* 点 × 不拿走焦点：关掉之后光标去哪儿，要看它原来在不在查找条里 */}
+            <button className="icon-btn" title={t.common.shortcut(t.common.close, 'Esc')} onMouseDown={(e) => e.preventDefault()} onClick={closeFind} data-testid="find-close">
               <X />
             </button>
           </div>

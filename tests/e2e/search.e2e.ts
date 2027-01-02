@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { addTag, createFile, doc, launch, MOD, rowTitles, writeArticle, type Running } from './helpers';
+import { addTag, createFile, doc, DOC_END, launch, MOD, rowTitles, writeArticle, type Running } from './helpers';
 
 let r: Running;
 test.beforeEach(async () => {
@@ -157,6 +157,44 @@ test('文内查找与替换', async () => {
   await doc(r).locator('p').first().dblclick();
   await page.keyboard.press(`${MOD}+f`);
   await expect(page.getByTestId('find-input')).not.toHaveValue('');
+});
+
+test('关掉查找条，光标回到正文里找到的那一处，接着打的字就在那里；开着它在正文、标题里写着的时候点 × 关掉，光标不动', async () => {
+  const { page } = r;
+  await writeArticle(r, '接着写', '苹果和梨，还有苹果');
+  const input = page.getByTestId('find-input');
+  const close = page.getByTestId('find-close');
+  await page.keyboard.press(`${MOD}+f`);
+  await input.fill('苹果');
+  await page.getByTestId('find-next').click(); // 焦点到了按钮上，也算在查找条里
+  await expect(page.getByTestId('find-count')).toHaveText('2 / 2');
+  await page.keyboard.press('Escape');
+  await expect(doc(r)).toBeFocused();
+  await page.keyboard.type('橘子');
+  await expect(doc(r)).toHaveText('苹果和梨，还有橘子');
+
+  await page.keyboard.press(`${MOD}+f`);
+  await input.fill('苹果');
+  await close.click();
+  await expect(doc(r)).toBeFocused();
+  await page.keyboard.type('桃');
+  await expect(doc(r)).toHaveText('桃和梨，还有橘子');
+
+  await page.keyboard.press(`${MOD}+f`);
+  await input.fill('梨');
+  await doc(r).click();
+  await page.keyboard.press(DOC_END);
+  await page.keyboard.type('，');
+  await close.click();
+  await expect(doc(r)).toBeFocused();
+  await page.keyboard.type('还有瓜');
+  await expect(doc(r)).toHaveText('桃和梨，还有橘子，还有瓜');
+
+  await page.keyboard.press(`${MOD}+f`);
+  await input.fill('梨');
+  await page.getByTestId('title-input').click();
+  await close.click();
+  await expect(page.getByTestId('title-input')).toBeFocused();
 });
 
 test('两个查找框都只收 500 个字，多出来的进不去；在所有文章里搜到的，点开之后文内找的是同一句；硬填进去几万个字也只是“无结果”', async () => {

@@ -1348,10 +1348,13 @@ export function openFind(): void {
   setState({ findOpen: true, findSeed: { query, options: s.searchOptions, nonce: Date.now() } });
 }
 
+/** 关掉查找条。光标在它里面的，放到正文里找到的那一处，接着打的字就在那里；正在别处写着（开着查找条改正文）的，光标不动。 */
 export function closeFind(): void {
   if (!getState().findOpen) return;
-  controller.findClear(true);
+  const searching = !!document.activeElement?.closest('.findbar');
+  controller.findClear(searching);
   setState({ findOpen: false, findSeed: null });
+  if (searching) controller.focus();
 }
 
 // ---------------------------------------------------------------------------
