@@ -198,6 +198,8 @@ export const en: Messages = {
   notices: {
     backupFailed: (reason) => `The automatic backup failed (${reason}). Saving is not affected.`,
     journalFailed: (reason) => `The crash-recovery data couldn’t be written (${reason}). Saving is not affected.`,
+    journalUnread: (reason) =>
+      `The crash-recovery data left for this file can’t be read right now (${reason}); it may hold unsaved changes. It has been kept as it is, and the app will try again the next time you open this file.`,
     imageLost: 'Some images couldn’t be found, so they weren’t saved into the file: another app deleted or overwrote the place they were stored. The text is saved as usual. Wherever “Image missing” is shown, please add the image again (or look for it in the automatic backups).',
   },
 

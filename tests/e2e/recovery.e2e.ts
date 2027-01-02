@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { readdir, readFile, rename } from 'node:fs/promises';
+import { chmod, readdir, readFile, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createFile, doc, launch, MOD, openFile, save, writeArticle, type Running } from './helpers';
 
@@ -92,6 +92,33 @@ test('崩溃之后文件挪了位置：恢复提示里写明这些修改当时�
   await r2.shot('10-recovery-elsewhere');
   await r2.page.getByTestId('recovery-apply').click();
   await expect(doc(r2)).toHaveText('保存过的内容。搬家之前没保存的一句。');
+});
+
+test('恢复数据一时读不出来：说一声，照常打开；正常退出也不删它，读得出来之后照样提示恢复', async () => {
+  r = await launch();
+  await createFile(r);
+  await writeArticle(r, '读不出来', '保存过的内容。');
+  await save(r);
+  await r.page.keyboard.type('崩溃前没保存的一句。');
+  await r.page.waitForTimeout(2500);
+  await r.kill();
+  const dir = join(r.userData, 'recovery');
+  await chmod(join(dir, (await recoveryFiles(r))[0]!), 0);
+
+  r2 = await launch({ dir: r.dir });
+  await openFile(r2);
+  await expect(r2.page.locator('.toast', { hasText: '崩溃恢复数据现在读不出来' })).toBeVisible();
+  await expect(r2.page.getByTestId('dlg-recovery')).toHaveCount(0);
+  await expect(doc(r2)).toHaveText('保存过的内容。');
+  await r2.close();
+  const kept = await recoveryFiles(r);
+  expect(kept.length).toBe(1);
+  await chmod(join(dir, kept[0]!), 0o600);
+
+  r2 = await launch({ dir: r.dir });
+  await openFile(r2);
+  await r2.page.getByTestId('recovery-apply').click();
+  await expect(doc(r2)).toHaveText('保存过的内容。崩溃前没保存的一句。');
 });
 
 test('界面重新加载后回到原来的文件，未保存的内容还在', async () => {

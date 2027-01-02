@@ -81,6 +81,8 @@ The code should stay short and easy to follow. Three rules:
   and New File, Save As, Save Image As and Export refuse a file that some window has open (`assertNotOpen`).
 - **Files are always replaced atomically** (`writeFileAtomic`; for the `.jp` file `replaceFile` with `writeVersion`), calling `prepareSave()` first and `commit()` only after the write succeeds.
   The old file must stay intact until the rename: never write into it. A save that wasn’t forced looks at the file on disk again just before the rename (`writeOnce`).
+- **Recovery data that is there but can’t be read is not “gone”**: only a missing file counts as missing. The file’s own journal is set aside, with the images beside it, before anything can overwrite or delete it (`setAside`);
+  an ordinary save fails rather than leave out an unsaved image whose file can’t be read just now (`ImageStore.onBadSpot`).
 - **An image is encrypted once, with its own key, and saving must not read, write or hold in memory the images already in the file**: `ImageStore` moves only sealed bytes, and a save works on a clone of the file.
   Images are always the original bytes; nothing may compress or convert them (the JPEG next to a HEIC photo is only for display).
 - **An export writes only the file the user chose, and only after the file’s password has been typed**, encrypted or not (`exportArticles` in `ipc.ts`). It is laid out in memory, in a hidden window, by the editor itself (`exportPage.ts`):

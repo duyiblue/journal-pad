@@ -1,3 +1,4 @@
+import { chmodSync, readdirSync } from 'node:fs';
 import { chmod, copyFile, lstat, mkdir, readdir, readFile, rename, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -726,6 +727,80 @@ describe('FileSession：崩溃恢复', () => {
     expect(docToText(again.vault.getDoc(id))).toBe('已保存的内容');
     await again.close('discard');
     expect(await listDir(t.env.recoveryDir)).toEqual([]);
+  });
+
+  /** 崩溃留下了一份恢复日志，可它读不出来（它所在的文件夹照常）。返回那篇文章和那份日志。 */
+  async function crashedUnreadable(): Promise<{ id: string; journal: string }> {
+    const { s, id } = await seed();
+    s.vault.updateArticle(id, { doc: doc('崩溃前没保存的内容') }, t.clock.now + 1);
+    s.noteMutation();
+    await s.flushJournal();
+    await crash(s);
+    await chmod(s.journalPath, 0);
+    return { id, journal: s.journalPath };
+  }
+
+  it('恢复日志还在、只是一时读不出来（没有权限、磁盘出错）：不当它没有——这次怎么编辑、保存、关闭都不碰它，下次读得出来照样恢复', async () => {
+    if (process.platform === 'win32' || process.getuid?.() === 0) return;
+    const { id } = await crashedUnreadable();
+    const told: string[] = [];
+    const blind = await FileSession.open(t.file(), PW, { ...t.env, onBackgroundError: (where) => told.push(where) });
+    expect(blind.recoveryInfo).toBeNull();
+    expect(told).toEqual(['unread']); // 告诉了用户
+    blind.vault.updateArticle(id, { title: '这次接着写' }, t.clock.now + 2);
+    blind.noteMutation();
+    await blind.flushJournal(); // 自己的日志另写一份，不盖掉读不出来的那份
+    expect((await listDir(t.env.recoveryDir)).length).toBe(2);
+    await blind.save();
+    await blind.close('discard');
+    expect((await listDir(t.env.recoveryDir)).length).toBe(1);
+
+    for (const name of await listDir(t.env.recoveryDir)) await chmod(join(t.env.recoveryDir, name), 0o600); // 又读得出来了
+    const again = await FileSession.open(t.file(), PW, t.env);
+    expect(again.recoveryInfo).toMatchObject({ articleCount: 1, baseMatches: false });
+    expect(again.recoveryInfo).not.toHaveProperty('elsewhere'); // 还是这个位置上的这个文件
+    again.applyRecovery();
+    expect(docToText(again.vault.getDoc(id))).toBe('崩溃前没保存的内容');
+    await again.save();
+    await again.close('discard');
+    expect(await listDir(t.env.recoveryDir)).toEqual([]);
+  });
+
+  it('读恢复日志只是碰巧失败了一次：当场再读就读出来了，这次打开就提示恢复', async () => {
+    if (process.platform === 'win32' || process.getuid?.() === 0) return;
+    const { id } = await crashedUnreadable();
+    const readable = (): void => readdirSync(t.env.recoveryDir).forEach((name) => chmodSync(join(t.env.recoveryDir, name), 0o600));
+    const again = await FileSession.open(t.file(), PW, { ...t.env, onBackgroundError: readable }); // 头一次没读出来之后，马上又读得出来了
+    expect(again.recoveryInfo).toMatchObject({ articleCount: 1, baseMatches: true });
+    again.applyRecovery();
+    expect(docToText(again.vault.getDoc(id))).toBe('崩溃前没保存的内容');
+    await again.close('discard');
+    expect(await listDir(t.env.recoveryDir)).toEqual([]);
+  });
+
+  it('恢复日志读不出来、整个恢复文件夹又不让动（挪不开它）：文件照样打得开、存得下，日志原封不动', async () => {
+    if (process.platform === 'win32' || process.getuid?.() === 0) return;
+    const { id, journal } = await crashedUnreadable();
+    const names = await listDir(t.env.recoveryDir);
+    await chmod(t.env.recoveryDir, 0o500);
+    const told: string[] = [];
+    try {
+      const blind = await FileSession.open(t.file(), PW, { ...t.env, onBackgroundError: (where) => told.push(where) });
+      expect(blind.recoveryInfo).toBeNull();
+      blind.vault.updateArticle(id, { title: '这次接着写' }, t.clock.now + 2);
+      expect(await codeOf(blind.flushJournal())).toBe('EACCES'); // 这期间自己的日志写不了，也删不了
+      await blind.save();
+      await blind.close('discard');
+      expect(told).toEqual(['unread', 'journal', 'journal']); // 保存之后、关闭时各想清一次日志，都没清成
+    } finally {
+      await chmod(t.env.recoveryDir, 0o700);
+    }
+    expect(await listDir(t.env.recoveryDir)).toEqual(names);
+    await chmod(journal, 0o600);
+    const again = await FileSession.open(t.file(), PW, t.env);
+    again.applyRecovery();
+    expect(docToText(again.vault.getDoc(id))).toBe('崩溃前没保存的内容');
+    await again.close('discard');
   });
 });
 

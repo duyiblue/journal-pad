@@ -1036,6 +1036,29 @@ describe('FileSession：图片', () => {
     await final.close('discard');
   });
 
+  it('崩溃之后恢复日志一时读不出来：它旁边没保存的图片跟它一起留着，这次放的新图、正常关闭都不碰它们，下次照样恢复', async () => {
+    if (process.platform === 'win32' || process.getuid?.() === 0) return;
+    const { s, id, a } = await seed();
+    const b = await addUnsaved(s, id, 2, [a]);
+    await crash(s);
+    await chmod(s.journalPath, 0);
+    const blind = await FileSession.open(t.file(), PW, t.env);
+    expect(blind.recoveryInfo).toBeNull();
+    expect(background).toEqual(['unread']);
+    await addUnsaved(blind, id, 3, [a]); // 写自己的日志时，会清掉旁边不认得的图片
+    await blind.close('discard');
+    expect(await beside()).toHaveLength(1);
+
+    for (const name of await listDir(t.env.recoveryDir)) await chmod(join(t.env.recoveryDir, name), 0o600);
+    const again = await FileSession.open(t.file(), PW, t.env);
+    again.applyRecovery();
+    expect(again.vault.getDoc(id)).toEqual(withImages(a, b));
+    expect(await opens(again, b, 2)).toBe(true);
+    await again.save();
+    expect(await listDir(t.env.recoveryDir)).toEqual([]);
+    await again.close('discard');
+  });
+
   it('一张图只写一次；正文不再用它了也先留着，重做、保存都还找得到', async () => {
     const { s, id, a } = await seed();
     const b = await addUnsaved(s, id, 2, [a]);

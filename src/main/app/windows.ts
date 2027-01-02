@@ -120,7 +120,7 @@ export function sessionEnvFor(ctx: WindowCtx): SessionEnv {
       lastNotice.set(where, now);
       const reason = toErrorInfo(err).message;
       const n = t().notices;
-      const message = { image: n.imageLost, backup: n.backupFailed(reason), journal: n.journalFailed(reason) }[where];
+      const message = { image: n.imageLost, backup: n.backupFailed(reason), journal: n.journalFailed(reason), unread: n.journalUnread(reason) }[where];
       if (message) sendEvent(ctx, 'notice', { level: 'warn', message });
     },
   };

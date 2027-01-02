@@ -1,6 +1,6 @@
 /**
  * 图片存取的模型测试：对一个真正的文件随机地放图片、改正文、撤销、永久删除、保存（包括写到一半失败、文件被删掉或换掉、
- * 磁盘不支持克隆、写盘期间又来了别的操作）、修改密码、另存为、崩溃之后恢复、过几天再存……每一步之后都核对：
+ * 磁盘不支持克隆、写盘期间又来了别的操作）、修改密码、另存为、崩溃之后恢复（包括头一回打开时恢复日志读不出来）、过几天再存……每一步之后都核对：
  *   - 正文用到的每一张图片都取得出来，一字节不差；
  *   - 保存之后，另外打开磁盘上那个文件，文章和历史版本用到的图片都在，图片区里的空地不超过还要的四分之一；
  *   - 不留下临时文件，恢复目录里不留下没人要的图片；全部关掉之后，没有忘了关的文件。
@@ -9,7 +9,7 @@
  */
 
 import { existsSync, readdirSync, rmSync } from 'node:fs';
-import { copyFile, readdir, readFile, rename, unlink } from 'node:fs/promises';
+import { chmod, copyFile, readdir, readFile, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import type { FileSession } from '../../src/main/fileSession';
@@ -99,8 +99,11 @@ async function run(seed: number, steps: number): Promise<string[]> {
   t.env.journalMaxWaitMs = 1e6;
   /** 收回空地没做成（故意让它失败的）：这次打开期间不再试，空地就一直留着。 */
   let gaps = false;
+  /** 故意让恢复日志读不出来的那一回：要告诉用户一声。 */
+  let unread = 0;
   t.env.onBackgroundError = (where, err) => {
     if (where === 'tidy') gaps = true;
+    else if (where === 'unread') unread++;
     else problem(`后台出错（${where}）：${String(err)}`);
   };
   /** 核对磁盘上的文件时用的另一套目录：不碰正在用的恢复日志。 */
@@ -272,9 +275,11 @@ async function run(seed: number, steps: number): Promise<string[]> {
     } else if (r < 0.92) {
       const move = rnd() < 0.3;
       const giveUp = rnd() < 0.2;
-      trace.push(`崩溃${move ? '，文件被移动' : ''}，重新打开${giveUp ? '，放弃恢复' : ''}`);
+      const blind = rnd() < 0.3 && s.vault.isDirty && process.getuid?.() !== 0;
+      trace.push(`崩溃${move ? '，文件被移动' : ''}${blind ? '，头一回打开时恢复日志读不出来' : ''}，重新打开${giveUp ? '，放弃恢复' : ''}`);
       await s.flushJournal();
       const owner = ownerNow();
+      const journal = s.journalPath;
       const before = texts(s);
       const dirty = s.vault.isDirty;
       await crash(s);
@@ -282,6 +287,21 @@ async function run(seed: number, steps: number): Promise<string[]> {
         const to = t.file(`${trace.length}.jp`);
         await rename(path, to);
         path = to;
+      }
+      const had = new Set(leftOf(''));
+      if (blind) {
+        // 日志一时读不出来：这一回没有东西可恢复，放一张图、照常关掉，都不碰它和它旁边的图片；读得出来之后再打开，和没出过这回事一样
+        await chmod(journal, 0);
+        unread = 0;
+        const first = await Session.open(path, password, t.env);
+        if (first.recoveryInfo) problem('日志读不出来，却有东西可恢复');
+        if (unread !== (move ? 0 : 1)) problem(`日志读不出来，告诉了用户 ${unread} 次`);
+        const { id } = await first.addImage(picture(n).bytes, picture(n).jpeg);
+        known.set(id, n++);
+        first.vault.createArticle({ categoryId: cat, doc: docOf([id], '没看到恢复提示时写的') }, t.clock.now);
+        await first.flushJournal();
+        await first.close('discard');
+        for (const name of readdirSync(t.env.recoveryDir)) await chmod(join(t.env.recoveryDir, name), 0o600);
       }
       s = await Session.open(path, password, t.env);
       gaps = false;
@@ -296,6 +316,7 @@ async function run(seed: number, steps: number): Promise<string[]> {
       }
       startOver();
       if (move && dirty && synced && leftOf(owner).length) problem('文件移动之后，旧名字下的恢复数据没有清掉');
+      if (blind && synced && leftOf('').some((name) => !had.has(name) && !name.startsWith(ownerNow()))) problem('读不出来时挪开的恢复数据，用过之后没有清掉');
     } else if (r < 0.95) {
       trace.push('放弃修改');
       await s.revert();

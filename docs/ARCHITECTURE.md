@@ -197,6 +197,10 @@ and the one that finished first was overwritten while its window said “Saved�
 Recovery journals and automatic backups both belong to “a particular file at a particular location” (their names are derived from the file’s identity plus its real path): copying a file or saving it under another name gives two unrelated files. If a file is moved or renamed after a crash, the next time it’s opened it reclaims the journal filed under the old path (but never one that belongs to a file that is open right now: a file can also be renamed while it is open, and then opened again from its new place). Details in sections 5 and 6 of [`FILE_FORMAT.md`](FILE_FORMAT.md).
 A copy opened while the original is out of reach (its disk isn’t connected) looks exactly like a file that was moved, so the recovery dialog names the place the changes were written in whenever it isn’t where the file is now (`RecoveryInfo.elsewhere`), and the user decides.
 
+**A journal that is there but can’t be read is not “no journal”.** Only a missing file or one that can’t be decrypted counts as none. When the file’s own journal exists and reading it fails (no permission, a disk error), treating it as absent would let this session overwrite it with its own journal, or delete it on a normal close, together with the images beside it.
+So `loadRecovery` renames it and those images to a name no file owns (`setAside`; a rename doesn’t need to read them), tells the user, and carries on as if there were none. The next time the file is opened, `findMovedJournal` finds it like the journal of a moved file
+(at once, if the failure was a passing one). If even the rename fails, the folder most likely can’t be written to at all, and then nothing in it can be overwritten or deleted either; the file still opens.
+
 **A journal that couldn’t be written is tried again** every 15 seconds (`flushJournal`), with whatever the content is by then, until it works or the file is closed: otherwise the next attempt would only come with the next change, and a crash before that would lose more than the last few seconds.
 
 ## 6. Rules for the interface
@@ -818,7 +822,7 @@ docs/            this document · FILE_FORMAT.md file format · OPEN_ISSUES.md k
   `images.test.ts` covers images in storage: format detection, one copy per image, keeping only the images still used (including by old versions), the index validation,
   a save leaving the images already in the file untouched, with and without cloning, giving back the space of deleted images, damaged, deleted and overwritten files, locked files and permissions,
   HEIC originals, and the image files next to the recovery journal through crashes, password changes, moves and Save As.
-  `images-model.test.ts` does all of that at random against a real file (including failed writes, a file deleted or replaced behind the app’s back, a disk that can’t clone, and days going by)
+  `images-model.test.ts` does all of that at random against a real file (including failed writes, a file deleted or replaced behind the app’s back, a disk that can’t clone, a recovery journal that can’t be read the first time, and days going by)
   and checks after every step that every image is still there byte for byte, and at the end that nothing was left behind: temporary files, recovery files, open files.
   Run more with `IMAGES_SEEDS=200 npx vitest run tests/unit/images-model.test.ts`, and replay one with `IMAGES_ONLY=<seed>`.
   `disk.test.ts` counts file handles when a file that is kept open has to be opened again (an external disk unplugged and plugged back in): with several readers at once, or a close in the middle, none may be left open.

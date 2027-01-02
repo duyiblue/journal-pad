@@ -205,6 +205,8 @@ export const zh = {
   notices: {
     backupFailed: (reason: string) => `自动备份没有成功（${reason}）。不影响正常保存。`,
     journalFailed: (reason: string) => `崩溃恢复数据没有写入成功（${reason}）。不影响正常保存。`,
+    journalUnread: (reason: string) =>
+      `这个文件上次留下的崩溃恢复数据现在读不出来（${reason}），里面也许还有没保存的修改。它原样留着，下次打开这个文件时会再试。`,
     imageLost: '有图片找不到了，没能存进文件：存着它的地方被别的程序删掉或者改写了。文字照常保存。显示“图片缺失”的地方，请重新放一次图片（也可以到自动备份里找）。',
   },
 

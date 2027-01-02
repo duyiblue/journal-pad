@@ -18,7 +18,7 @@
  * 前一条队里的事可以等后一条队，反过来不行。
  */
 
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { mkdir, readdir, readFile, realpath, rename, stat, statfs } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -775,13 +775,31 @@ export class FileSession {
 
   // ---- 崩溃恢复 -------------------------------------------------------------
 
-  /** 读一份恢复日志；读不到、解不开、不属于这个文件，都返回 null。 */
+  /** 读一份恢复日志；没有、解不开、不属于这个文件，都返回 null。文件在、却读不出来（没有权限、磁盘出错……）则抛错。 */
   private async readJournalFile(path: string): Promise<JournalData | null> {
+    const sealed = await readFile(path).catch((err: NodeJS.ErrnoException) => {
+      if (err.code !== 'ENOENT') throw err;
+    });
+    if (!sealed) return null;
     try {
-      const data = parseJournal(JSON.parse(openJournal(await readFile(path), this.km.keys).toString('utf8')));
+      const data = parseJournal(JSON.parse(openJournal(sealed, this.km.keys).toString('utf8')));
       return data.fileId === this.vault.fileId ? data : null;
     } catch {
       return null;
+    }
+  }
+
+  /**
+   * 自己名下的日志在，却读不出来：不能当它没有，不然这次一写日志、一正常关闭，它就被盖掉、删掉了，可它也许只是一时读不出来。
+   * 这个名字下的东西（日志和它旁边的图片）都改到一个谁也不用的名字下留着，改名用不着读它们：
+   * 以后打开这个文件时读得出来了，findMovedJournal 就把它找回来。
+   */
+  private async setAside(): Promise<void> {
+    const dir = this.env.recoveryDir;
+    const owner = this.owner;
+    const aside = randomBytes(16).toString('hex');
+    for (const name of await readdir(dir)) {
+      if (name.startsWith(`${owner}.`)) await rename(join(dir, name), join(dir, aside + name.slice(owner.length)));
     }
   }
 
@@ -789,7 +807,12 @@ export class FileSession {
     const own = this.journalPath;
     let from = own;
     // 自己名下的日志如果解不开（已损坏）：当作没有，下次写日志或正常关闭时会被覆盖/清除。
-    let data = await this.readJournalFile(own);
+    let data = await this.readJournalFile(own).catch(async (err: unknown) => {
+      // 挪不开的话（多半整个文件夹都不让写），那它也盖不掉、删不掉。
+      await this.setAside().catch(() => undefined);
+      this.background('unread')(err);
+      return null;
+    });
     if (!data) {
       const moved = await this.findMovedJournal(own);
       if (moved) {
@@ -830,6 +853,7 @@ export class FileSession {
    * 文件在崩溃之后被移动或改名了：它的恢复日志还挂在旧路径的名下。这里把它找回来——
    * 在恢复目录里找“用我们的密钥解得开、属于同一个文件”的日志。
    * 如果日志记录的原路径上还放着同一把密钥的文件，说明那是另一份拷贝的日志，不是我们的，不碰它。
+   * 原路径就是我们自己（只改了文件名的大小写；或者是 setAside 挪开的那份）的话，找到的日志里记的路径改成现在的写法。
    */
   private async findMovedJournal(own: string): Promise<{ path: string; data: JournalData } | null> {
     let names: string[];
@@ -841,7 +865,7 @@ export class FileSession {
     for (const name of names) {
       const candidate = join(this.env.recoveryDir, name);
       if (candidate === own || openOwners.has(ownerOf(candidate))) continue;
-      const data = await this.readJournalFile(candidate);
+      const data = await this.readJournalFile(candidate).catch(() => null);
       if (!data) continue;
       if (data.path === undefined || (await realpath(data.path).catch(() => null)) === this.path) return { path: candidate, data: { ...data, path: this.path } };
       const head = await readHead(data.path, FILE_HEADER_SIZE).catch(() => null);
