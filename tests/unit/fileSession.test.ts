@@ -584,7 +584,18 @@ describe('FileSession：崩溃恢复', () => {
     const again = await FileSession.open(t.file(), PW, t.env);
     again.applyRecovery();
     expect(again.vault.getMeta(id).title).toBe('第二版');
+
+    // 存了盘，只是旧日志一时删不掉：没有要写的了，不再一遍遍地试、一遍遍地报
+    await again.flushJournal();
+    await chmod(t.env.recoveryDir, 0o500);
+    await again.save();
+    await again.flushJournal().catch(() => undefined); // 窗口失焦
+    failed.length = 0;
+    await new Promise((done) => setTimeout(done, 200));
+    expect(failed).toEqual([]);
+    await chmod(t.env.recoveryDir, 0o700);
     await again.close('discard');
+    expect(await listDir(t.env.recoveryDir)).toEqual([]);
   });
 
   it('保存成功但日志没来得及删（断电）：下次打开不会多此一问', async () => {

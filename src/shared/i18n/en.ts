@@ -406,7 +406,7 @@ export const en: Messages = {
     discardRecoveryQuestion: 'Discard these unsaved changes?',
     discardRecoveryDetail: 'Once discarded, they can’t be brought back. The file will stay as it was when last saved.',
     discard: 'Discard',
-    restoreRefused: 'Not restored: that version contains content this version of the app doesn’t recognize, or it belongs to another entry, or this entry can’t be edited right now.',
+    restoreRefused: 'Not restored. That version may contain something this app doesn’t recognize (a newer version of the app can restore it), or this entry can’t be edited right now.',
     restoredVersion: 'Restored the selected version. It’s an ordinary change: you can undo it, and it’s written to the file only when you save.',
     trashed: 'Moved to the Trash.',
     restored: 'Restored.',
@@ -848,7 +848,7 @@ export const en: Messages = {
     newAgain: 'Enter the new password again',
     newMismatch: 'The new passwords don’t match.',
     changeNote: (dirty) =>
-      `After the change, the file on disk is immediately re-encrypted with the new password and the old one stops working; automatic backups encrypted with the old password are removed.${dirty ? ' Your current unsaved changes aren’t affected and still need to be saved.' : ''}`,
+      `After the change, the file on disk is immediately re-encrypted with the new password and the old one stops working; automatic backups encrypted with the old password are removed (except those made while the file was somewhere else or had another name).${dirty ? ' Your current unsaved changes aren’t affected and still need to be saved.' : ''}`,
     wrongCurrent: 'The current password is incorrect.',
     reencrypting: 'Re-encrypting…',
     change: 'Change Password',

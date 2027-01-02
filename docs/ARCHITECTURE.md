@@ -221,7 +221,7 @@ A copy opened while the original is out of reach (its disk isn’t connected) lo
 So `loadRecovery` renames it and those images to a name no file owns (`setAside`; a rename doesn’t need to read them), tells the user, and carries on as if there were none. The next time the file is opened, `findMovedJournal` finds it like the journal of a moved file
 (at once, if the failure was a passing one). If even the rename fails, the folder most likely can’t be written to at all, and then nothing in it can be overwritten or deleted either; the file still opens.
 
-**A journal that couldn’t be written is tried again** every 15 seconds (`flushJournal`), with whatever the content is by then, until it works or the file is closed: otherwise the next attempt would only come with the next change, and a crash before that would lose more than the last few seconds.
+**A journal that couldn’t be written is tried again** every 15 seconds (`flushJournal`), with whatever the content is by then, until it works, the file is saved or it is closed: otherwise the next attempt would only come with the next change, and a crash before that would lose more than the last few seconds.
 
 ## 6. Rules for the interface
 

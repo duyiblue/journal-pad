@@ -643,10 +643,6 @@ export function changeTitle(title: string): void {
   controller.setTitle(title);
 }
 
-/**
- * 把当前文章恢复成它的某个历史版本（正文和标题）。这是一步普通的编辑：可以撤销，也要保存才写入文件。
- * 只有当屏幕上正是这篇文章、而且它现在可以编辑时才动手——历史版本绝不能写到别的文章里去。
- */
 /** 打开一篇“修改没能存进后台”的文章（打开它时界面会再试着交一次）。 */
 export async function showUnsynced(): Promise<void> {
   const id = controller.unsyncedIds().find((x) => x !== controller.articleId && getState().articles.has(x));
@@ -657,6 +653,10 @@ export async function showUnsynced(): Promise<void> {
   await selectArticle(id);
 }
 
+/**
+ * 把当前文章恢复成它的某个历史版本（正文和标题）。这是一步普通的编辑：可以撤销，也要保存才写入文件。
+ * 只有当屏幕上正是这篇文章、而且它现在可以编辑时才动手——历史版本绝不能写到别的文章里去。
+ */
 export function restoreVersion(articleId: string, version: { title: string; doc: DocJson }): boolean {
   const s = getState();
   if (

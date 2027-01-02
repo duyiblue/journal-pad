@@ -240,6 +240,7 @@ Found and fixed by an outside review on 2027-01-01 (it listed 36 items; the ones
 40. **Recovery data can outlive a decision.** If the recovery folder can’t be written to when a file is closed with “Don’t Save”, the next opening offers the discarded changes once more. Save As over a copy of the same file, with “Replace” confirmed, also discards what a crash had left unsaved in that copy.
 41. **A list pasted with its formatting into the middle of a sentence joins it at both ends**: the first item continues the words before the cursor, the last one is followed by the words after it. That is how the editor library joins pasted pieces; no words are lost. Paste it on an empty line to keep it whole.
 42. **A table pasted into a table fills it cell by cell, and an e-mail is often one big table.** Its rows then take the place of the cells below and to the right of the cursor. There is no telling a layout table from one with data; undo, or paste outside the table.
+43. **Closing in the second or two while chosen images are still being read leaves them out.** That is after the Insert Image panel has closed and before they appear (HEIC photos take longest). Images that are pasted or dropped are waited for.
 
 ## 3. Not yet verified
 

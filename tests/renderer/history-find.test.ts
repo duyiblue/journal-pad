@@ -290,7 +290,7 @@ describe('恢复历史版本', () => {
     expect(JSON.stringify(version.doc)).toContain('futureWidget');
     expect(r.actions.restoreVersion(a, version)).toBe(false);
     await r.main.settle();
-    expect(r.getState().toasts.at(-1)).toMatchObject({ level: 'warn', message: expect.stringContaining('不认识') });
+    expect(r.getState().toasts.at(-1)).toMatchObject({ level: 'warn', message: expect.stringContaining('认不出') });
     expect(r.screen()).toBe('后来写的');
     expect(r.main.vault.getMeta(a)).toMatchObject({ title: '新版', dirty: false });
     expect(r.controller.getSnapshot().canUndo).toBe(false);

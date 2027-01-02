@@ -943,13 +943,13 @@ export class FileSession {
 
   /**
    * 立刻把恢复日志写到最新（窗口失焦、即将退出等时机调用）。
-   * 没写成（磁盘满了、一时没有权限……）就隔一阵自己再试，写那时最新的内容，直到写成或者文件关了：
+   * 没写成（磁盘满了、一时没有权限……）就隔一阵自己再试，写那时最新的内容，直到写成、存了盘或者文件关了：
    * 不然要等到下一次改动才会再写，这期间崩溃，丢的就不止最后几秒。
    */
   flushJournal(): Promise<void> {
     this.cancelFlush();
     return this.enqueueRecovery(() => this.syncJournal(false)).catch((err: unknown) => {
-      if (!this.closed && this.journalTimer === null) this.flushAfter(this.env.journalRetryMs ?? 15_000);
+      if (!this.closed && this.vault.isDirty && this.journalTimer === null) this.flushAfter(this.env.journalRetryMs ?? 15_000);
       throw err;
     });
   }
